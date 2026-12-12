@@ -1,220 +1,192 @@
-# 🛡️ SubSentry
+<div align="center">
+
+# SubSentry
 
 **Stop silent money leaks. Own your subscriptions.**
 
-SubSentry is an open-source **subscription management dashboard** that helps users track recurring payments, free trials, upcoming renewals, and automatically detect subscriptions using Gmail (read-only access).
+An open-source **subscription management dashboard** to track recurring payments, free trials, upcoming renewals, and automatically detect subscriptions from Gmail (strictly read-only).
 
-This project is built as part of **Geekhaven OpenCode** and is designed to be beginner-friendly, production-oriented, and fully open-source.
+[![OpenCode'26](https://img.shields.io/badge/GeekHaven-OpenCode'26-2563eb?style=for-the-badge)](https://github.com/opencodeiiita/Subsentry)
+[![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=nextdotjs)](https://nextjs.org/)
+[![Express](https://img.shields.io/badge/Express-Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://expressjs.com/)
+[![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose-47A248?style=for-the-badge&logo=mongodb&logoColor=white)](https://www.mongodb.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](#license)
+
+[Getting Started](#-getting-started) • [Tech Stack](#-tech-stack) • [Project Structure](#-project-structure) • [Contributing](#-contributing-opencode26) • [Privacy](#-gmail-access--privacy)
+
+</div>
 
 ---
 
-## ✨ Features (OpenCode MVP)
+> [!IMPORTANT]
+> **OpenCode'26 Contributors:** All active development for this season lives inside **`opencode-26/week1/`**. Do not modify archived folders under `opencode-25/`.
 
-- 🔐 Authentication using **Clerk**
-- 📊 Subscription dashboard with monthly & yearly spend
-- ✏️ Add, edit, and delete subscriptions
-- ⏰ Track upcoming renewals and free trials
-- 📥 Gmail email ingestion (read-only, keyword-based)
-- 🗂️ Filter subscriptions by category
-- 📈 Dashboard summary widgets
+---
+
+## ✨ What SubSentry Does
+
+| Capability | Description |
+| --- | --- |
+| 🔐 **Clerk Authentication** | Secure sign-in, sign-up, and user session management |
+| 📊 **Spend Dashboard** | Monthly and yearly spend overview with summary widgets |
+| ✏️ **Subscription CRUD** | Add, edit, pause, cancel, and delete subscriptions |
+| ⏰ **Renewals & Trials** | Track upcoming renewals, alert rules, and free-trial end dates |
+| 📥 **Gmail Ingestion (v2)** | Read-only email scanning with vendor normalization & confidence scoring |
+| 🗂️ **Filters & Analytics** | Filter by category/status/cycle and inspect spend trends |
 
 ---
 
 ## 🧱 Tech Stack
 
-### Frontend
-
-- Next.js (App Router)
-- Clerk Authentication
-- Tailwind CSS
-
-### Backend
-
-- Node.js
-- Express.js
-- MongoDB
-- Mongoose
-
-### Deployment
-
-- Frontend: Vercel
-- Backend: Local (optional cloud deployment)
+| Layer | Technologies |
+| --- | --- |
+| **Frontend** | Next.js (App Router), React, TypeScript, Tailwind CSS, Radix UI, Clerk |
+| **Backend** | Node.js (ESM), Express.js, MongoDB, Mongoose |
+| **Integrations** | Googleapis (`gmail.readonly`, `userinfo.email`) |
 
 ---
 
 ## 📁 Project Structure
 
-```
+```text
 subsentry/
-├── client/                 # Next.js frontend
-├── server/                 # Node + Express backend
+├── opencode-26/
+│   └── week1/                  # Active OpenCode'26 workspace
+│       ├── client/             # Next.js frontend
+│       └── server/             # Node.js + Express backend
+├── opencode-25/                 # Archived Season 1 snapshots (reference only)
 ├── .github/
-│   ├── ISSUE_TEMPLATE/
 │   └── pull_request_template.md
-├── README.md
-└── CONTRIBUTING.md
+├── PR_template.md              # Contribution guide & required PR format
+└── README.md
 ```
 
 ---
 
 ## 🚀 Getting Started
 
-### 1️⃣ Clone the Repository
+### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/<your-org>/subsentry.git
-cd subsentry
+git clone https://github.com/opencodeiiita/Subsentry.git
+cd Subsentry
 ```
 
----
-
-### 2️⃣ Frontend Setup
+### 2. Frontend Setup (`opencode-26/week1/client`)
 
 ```bash
-cd client
+cd opencode-26/week1/client
 npm install
+cp envExample .env.local
 npm run dev
 ```
 
-Create `.env.local`:
+<details>
+<summary>Frontend environment variables (<code>.env.local</code>)</summary>
 
 ```env
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=your_key
 CLERK_SECRET_KEY=your_secret
+NEXT_PUBLIC_API_URL=http://localhost:5000
 ```
 
----
+</details>
 
-### 3️⃣ Backend Setup
+### 3. Backend Setup (`opencode-26/week1/server`)
 
 ```bash
-cd server
+cd opencode-26/week1/server
 npm install
+cp envExample .env
 npm run dev
 ```
 
-Create `.env`:
+<details>
+<summary>Backend environment variables (<code>.env</code>)</summary>
 
 ```env
-MONGO_URI=your_mongodb_uri
 PORT=5000
+MONGO_URI=mongodb://localhost:27017/subsentry
 
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
-GOOGLE_REDIRECT_URI=http://localhost:5000/api/auth/google/callback
+GOOGLE_REDIRECT_URI=http://localhost:5000/api/gmail/callback
+
+# Generate a 32-byte hex key:
+# node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+TOKEN_ENCRYPTION_KEY=
+
+CLIENT_URL=http://localhost:3000
 ```
+
+</details>
+
+> ⚠️ **Never commit `.env` or `.env.local` files.**
+
+---
+
+## 🧪 Available Scripts
+
+| Workspace | Command | Purpose |
+| --- | --- | --- |
+| `opencode-26/week1/client` | `npm run dev` | Start Next.js dev server |
+| `opencode-26/week1/client` | `npm run build` | Build frontend for production |
+| `opencode-26/week1/client` | `npm run lint` | Run ESLint checks |
+| `opencode-26/week1/server` | `npm run dev` | Start Express server with Nodemon |
+| `opencode-26/week1/server` | `npm start` | Start Express server |
 
 ---
 
 ## 🔐 Gmail Access & Privacy
 
-SubSentry uses **Gmail read-only access** to detect subscription-related emails.
+SubSentry uses **Gmail read-only access** strictly for subscription detection:
 
-- ✔ Can read email content
-- ❌ Cannot send emails
-- ❌ Cannot delete or modify emails
+- ✅ Read transactional email headers/content for subscription parsing
+- ❌ Cannot send, modify, or delete emails
+- 🔒 OAuth tokens are encrypted at rest and never accessed without consent
 
-**Scope used:**
-
-```
+```text
 https://www.googleapis.com/auth/gmail.readonly
-```
-
-We never store email content permanently and never access emails without user consent.
-
----
-
-## 🤝 Contributing (OpenCode)
-
-- Pick an issue and comment to get assigned
-- Fork the repository
-- Create a feature branch in your fork
-- Open a Pull Request to `main`
-- One PR per issue
-
-See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for detailed guidelines.
-
----
-
-## 📜 License
-
-MIT License
-
----
-
-## 🧪 Scripts
-
-### Frontend
-
-```bash
-npm run dev       # start dev server
-npm run build     # build for production
-npm run start     # start production server
-```
-
-### Backend
-
-```bash
-npm run dev       # start server with nodemon
-npm start         # start server
+https://www.googleapis.com/auth/userinfo.email
 ```
 
 ---
 
-## 🧰 Environment Variables
+## 🤝 Contributing (OpenCode'26)
 
-### Frontend (`client/.env.local`)
+1. Wait for an issue to be **officially announced on Discord** (`#subsentry` / announcements) before participating
+2. Fork the repository and create a feature branch inside `opencode-26/week1/`
+3. Open a Pull Request targeting `main`
+4. **Line 1 of every PR must follow:** `Issue : #<Issue no.>`
+5. **One PR per issue** — keep changes focused and attach screenshots/test evidence
 
-```env
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=
-CLERK_SECRET_KEY=
-```
-
-### Backend (`server/.env`)
-
-```env
-MONGO_URI=
-PORT=5000
-GOOGLE_CLIENT_ID=
-GOOGLE_CLIENT_SECRET=
-GOOGLE_REDIRECT_URI=http://localhost:5000/api/auth/google/callback
-```
-
-> ⚠️ Never commit `.env` files. Use `.env.example` if needed.
-
----
-
-## 🔐 Security & Privacy Notes
-
-- Gmail access is **read-only** and limited to subscription detection
-- OAuth tokens are stored securely and scoped minimally
-- No emails are modified, deleted, or sent
-- No sensitive email content is persisted
+See [`PR_template.md`](./PR_template.md) for the complete contribution guide and PR checklist.
 
 ---
 
 ## 🧩 FAQ
 
-**Q: Why Gmail read-only?**
-A: It ensures maximum safety and avoids Google verification requirements.
+<details>
+<summary><strong>Where should I make my changes for OpenCode'26?</strong></summary>
+Work inside <code>opencode-26/week1/</code> (<code>client/</code> and <code>server/</code>). Do not modify archived folders under <code>opencode-25/</code>.
+</details>
 
-**Q: Can I add subscriptions manually?**
-A: Yes, manual entry is fully supported.
+<details>
+<summary><strong>Why Gmail read-only?</strong></summary>
+It ensures maximum user safety and minimal permissions.
+</details>
 
-**Q: Is this production-ready?**
-A: It is an MVP built for OpenCode with production-grade patterns.
-
----
-
-## 🌱 Roadmap (Post OpenCode)
-
-- Advanced email parsing
-- Dark-pattern detection
-- Browser extension
-- Team/workspace dashboards
+<details>
+<summary><strong>Can I add subscriptions manually?</strong></summary>
+Yes — manual entry, editing, and filtering are fully supported without connecting Gmail.
+</details>
 
 ---
 
-## 🙌 Acknowledgements
+## 📜 License
 
-Built with ❤️ during **Geekhaven OpenCode**.
+Released under the **MIT License**.
+
+<div align="center">
+Built with ❤️ during <strong>GeekHaven OpenCode</strong>
+</div>
