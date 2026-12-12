@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="./opencode-26/week1/client/public/logo.svg" alt="SubSentry Logo" width="80" height="80" />
-
-# SubSentry
+<img src="./opencode-26/week1/client/public/logo-with-text.png" alt="SubSentry" width="280" />
 
 **Stop silent money leaks. Own your subscriptions.**
 
