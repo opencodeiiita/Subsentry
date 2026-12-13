@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   client:
@@ -45,11 +45,17 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Build Next.js client
-        run: npm run build
         env:
-          # Format-valid public test key for static prerendering when no repo variable is set
-          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY || 'pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk' }}
+          CLERK_VAR_KEY: ${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
           NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || 'http://localhost:5000' }}
+        run: |
+          # Use a format-valid public dummy key when unset or set to envExample placeholder
+          if [ -z "$CLERK_VAR_KEY" ] || [ "$CLERK_VAR_KEY" = "pk_test_PLACEHOLDER" ]; then
+            export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk"
+          else
+            export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="$CLERK_VAR_KEY"
+          fi
+          npm run build
 
   server:
     name: Server (Test)
