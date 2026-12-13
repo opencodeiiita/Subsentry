@@ -13,10 +13,11 @@ import {
   isUrgentRenewal,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
+import { EmptyState, Skeleton } from '@/components/ui';
 import {
   AlertTriangle,
   ArrowRight,
-  Loader2,
+  CreditCard,
   Plus,
   TrendingUp,
 } from 'lucide-react';
@@ -103,10 +104,67 @@ export default function Dashboard() {
         title="Dashboard"
         subtitle="Overview of your subscriptions"
       >
-        <div className="flex items-center justify-center py-20">
-          <div className="flex flex-col items-center gap-4">
-            <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
-            <p className="text-gray-400">Loading dashboard...</p>
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label="Loading dashboard"
+          className="space-y-6"
+        >
+          <span className="sr-only">Loading dashboard...</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="bg-[#0f0f0f] rounded-xl border border-[#1a1a1a] p-5 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-8 w-8 rounded-lg" />
+                </div>
+                <Skeleton className="h-7 w-28" />
+                <Skeleton className="h-3 w-32" />
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 bg-[#0f0f0f] rounded-xl border border-[#1a1a1a] p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <Skeleton className="h-6 w-44" />
+                <Skeleton className="h-4 w-20" />
+              </div>
+              <div className="space-y-3">
+                {Array.from({ length: 5 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-4 p-4 rounded-xl border border-[#1a1a1a]"
+                  >
+                    <Skeleton className="w-11 h-11 rounded-xl flex-shrink-0" />
+                    <div className="flex-1 space-y-2">
+                      <Skeleton className="h-4 w-36" />
+                      <Skeleton className="h-3 w-20" />
+                    </div>
+                    <div className="space-y-2 text-right">
+                      <Skeleton className="h-4 w-16 ml-auto" />
+                      <Skeleton className="h-3 w-12 ml-auto" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-6">
+              <div className="bg-[#0f0f0f] rounded-xl border border-[#1a1a1a] p-6 space-y-4">
+                <Skeleton className="h-6 w-32" />
+                <Skeleton className="h-16 w-full rounded-lg" />
+                <Skeleton className="h-16 w-full rounded-lg" />
+              </div>
+              <div className="bg-[#0f0f0f] rounded-xl border border-[#1a1a1a] p-6 space-y-3">
+                <Skeleton className="h-5 w-36" />
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-3/4" />
+              </div>
+            </div>
           </div>
         </div>
       </DashboardLayout>
@@ -191,15 +249,13 @@ export default function Dashboard() {
           </div>
 
           {recentSubscriptions.length === 0 ? (
-            <div className="text-center py-8">
-              <p className="text-gray-400">No active subscriptions</p>
-              <Link
-                href="/subscriptions"
-                className="text-blue-400 hover:text-blue-300 text-sm mt-2 inline-block"
-              >
-                Add your first subscription
-              </Link>
-            </div>
+            <EmptyState
+              icon={CreditCard}
+              title="No active subscriptions"
+              description="Add your first subscription or connect Gmail to start tracking renewals and monthly spend."
+              actionLabel="Add your first subscription"
+              actionHref="/subscriptions"
+            />
           ) : (
             <div className="space-y-3">
               {recentSubscriptions.map((sub) => {
