@@ -1,5 +1,6 @@
 'use client';
 
+import { EmptyState, Skeleton } from '@/components/ui';
 import { Card } from '@/components/ui/card';
 import {
   CURRENCY_OPTIONS,
@@ -8,7 +9,7 @@ import {
   getCategoryColor,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
-import { Activity, BarChart3, TrendingUp } from 'lucide-react';
+import { Activity, BarChart3, PieChart, TrendingUp } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
 
@@ -120,7 +121,58 @@ export default function AnalyticsPage() {
       )}
 
       {isLoading ? (
-        <div className="py-20 text-center text-gray-400">Loading analytics...</div>
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label="Loading analytics"
+          className="space-y-8"
+        >
+          <span className="sr-only">Loading analytics...</span>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <Card
+                key={idx}
+                className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-4 w-4 rounded" />
+                </div>
+                <Skeleton className="h-8 w-24" />
+              </Card>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] space-y-4">
+              <Skeleton className="h-6 w-36" />
+              <div className="space-y-4">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <div key={idx} className="space-y-2">
+                    <div className="flex justify-between">
+                      <Skeleton className="h-4 w-24" />
+                      <Skeleton className="h-4 w-16" />
+                    </div>
+                    <Skeleton className="h-2 w-full rounded-full" />
+                  </div>
+                ))}
+              </div>
+            </Card>
+            <Card className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] space-y-4">
+              <Skeleton className="h-6 w-48" />
+              <div className="flex items-end gap-4 h-40 pt-4">
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div key={idx} className="flex flex-col items-center gap-2 flex-1">
+                    <Skeleton
+                      className="w-full rounded-lg"
+                      style={{ height: `${48 + (idx % 3) * 28}px` }}
+                    />
+                    <Skeleton className="h-3 w-8" />
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
+        </div>
       ) : (
         <>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
@@ -172,9 +224,13 @@ export default function AnalyticsPage() {
                 Top Categories
               </h3>
               {categories.length === 0 ? (
-                <p className="text-sm text-gray-400">
-                  No category data yet.
-                </p>
+                <EmptyState
+                  icon={PieChart}
+                  title="No category data yet"
+                  description="Add active subscriptions to see a breakdown of your spending by category."
+                  actionLabel="Add Subscription"
+                  actionHref="/subscriptions"
+                />
               ) : (
                 <div className="space-y-4">
                   {categories.map((cat) => {
@@ -212,7 +268,13 @@ export default function AnalyticsPage() {
                 Spend Trend (Last 6 Months)
               </h3>
               {trendSeries.length === 0 ? (
-                <p className="text-sm text-gray-400">No trend data yet.</p>
+                <EmptyState
+                  icon={BarChart3}
+                  title="No trend data yet"
+                  description="Monthly spend trends will appear here once your subscriptions are tracked."
+                  actionLabel="View Subscriptions"
+                  actionHref="/subscriptions"
+                />
               ) : (
                 <div className="flex items-end gap-4 h-40">
                   {trendSeries.map((point) => {
