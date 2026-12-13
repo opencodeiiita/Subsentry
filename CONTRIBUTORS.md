@@ -110,6 +110,8 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/astinel-prime.png?size=80" width="48" alt="astinel-prime avatar"> | **Abhishek Tripathi** | Someone who wants to learn lots of stuff but also wishes to live a leisurely life and loves reading | [@your-username](https://github.com/astinel-prime) |
 ---
 
+| <img src="https://github.com/NITISH-027.png?size=80" width="48" alt="NITISH-027 avatar"> | *Nitish Prabagaran* | Second year CSE student at Panimalar Engineering College, Chennai. I work mostly in Python and ML, and I am learning Go and systems programming through open source. | [@NITISH-027](https://github.com/NITISH-027) |
+
 ## 🧩 Notes
 
 - If your GitHub avatar/name/link looks wrong, just edit **your row** (sometimes people paste the wrong GitHub URL by mistake).
