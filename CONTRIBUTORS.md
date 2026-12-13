@@ -112,6 +112,8 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/epsilon-rbtcs.png?size=80" width="48" alt="epsilon-rbtcs avatar"> | **Ankit Bhadra** | Second year AIML undergrad | [@epsilon-rbtcs>](https://github.com/epsilon-rbtcs) |
 ---
 
+|<img src>="https://github.com/sarthakna4-dot.png?size=80" width="48" alt="sarthakna4-dot"> | **Sarthak Narang** | first year B-Tech IT student at IIIT-Allahbad exploring AI/ML,DSA and open source.| [@sarthakna4-dot](https://github.com/sarthakna4-dot) |
+
 ## 🧩 Notes
 
 - If your GitHub avatar/name/link looks wrong, just edit **your row** (sometimes people paste the wrong GitHub URL by mistake).
