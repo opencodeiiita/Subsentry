@@ -1,5 +1,6 @@
 'use client';
 
+import { EmptyState, Skeleton } from '@/components/ui';
 import { Card } from '@/components/ui/card';
 import {
   CURRENCY_OPTIONS,
@@ -122,14 +123,43 @@ export default function RenewalsPage() {
       )}
 
       {isLoading ? (
-        <div className="py-16 text-center text-gray-400">Loading renewals...</div>
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label="Loading upcoming renewals"
+          className="grid grid-cols-1 lg:grid-cols-2 gap-6"
+        >
+          <span className="sr-only">Loading renewals...</span>
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <Card
+              key={idx}
+              className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] space-y-4"
+            >
+              <div className="flex items-center justify-between gap-4">
+                <div className="space-y-2">
+                  <Skeleton className="h-5 w-36" />
+                  <Skeleton className="h-3 w-28" />
+                </div>
+                <div className="space-y-2 text-right">
+                  <Skeleton className="h-5 w-20 ml-auto" />
+                  <Skeleton className="h-3 w-14 ml-auto" />
+                </div>
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <Skeleton className="h-4 w-24" />
+                <Skeleton className="h-4 w-16" />
+              </div>
+            </Card>
+          ))}
+        </div>
       ) : upcoming.length === 0 ? (
-        <Card className="p-8 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] text-center">
-          <CalendarClock className="w-8 h-8 text-gray-500 mx-auto mb-3" />
-          <p className="text-gray-400">
-            No subscriptions renewing in the next {windowDays} days.
-          </p>
-        </Card>
+        <EmptyState
+          icon={CalendarClock}
+          title="No upcoming renewals"
+          description={`No subscriptions renewing in the next ${windowDays} days.`}
+          actionLabel="Manage Alert Rules"
+          actionHref="/settings"
+        />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {upcoming.map((sub) => {
