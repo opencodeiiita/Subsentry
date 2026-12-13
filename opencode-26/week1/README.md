@@ -42,3 +42,26 @@ npm run dev
 ```
 
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
+
+---
+
+## Testing & CI Checks
+
+### Backend Tests (`server/`)
+
+```bash
+cd opencode-26/week1/server
+npm test          # Run Vitest test suite once
+npm run test:watch # Run Vitest in watch mode
+```
+
+### Frontend Checks (`client/`)
+
+```bash
+cd opencode-26/week1/client
+npm run lint
+npx tsc --noEmit
+npm run build
+```
+
+> CI runs these checks automatically on pushes and pull requests to `main` via [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
