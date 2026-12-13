@@ -12,11 +12,14 @@ import {
   getDaysUntilRenewal,
   isUrgentRenewal,
 } from '@/lib/utils';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@clerk/nextjs';
 import {
   AlertTriangle,
   ArrowRight,
-  Loader2,
+  CreditCard,
+  Mail,
   Plus,
   TrendingUp,
 } from 'lucide-react';
@@ -103,10 +106,107 @@ export default function Dashboard() {
         title="Dashboard"
         subtitle="Overview of your subscriptions"
       >
-        <div className="flex items-center justify-center py-20">
-          <div className="flex flex-col items-center gap-4">
-            <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
-            <p className="text-gray-400">Loading dashboard...</p>
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label="Loading dashboard"
+        >
+          <span className="sr-only">Loading dashboard...</span>
+
+          {/* Welcome Banner Skeleton */}
+          <div className="mb-6 p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="space-y-2">
+                <Skeleton className="h-7 w-44" />
+                <Skeleton className="h-4 w-72 max-w-full" />
+              </div>
+              <Skeleton className="h-10 w-40 rounded-lg" />
+            </div>
+          </div>
+
+          {/* Currency Selector Skeleton */}
+          <div className="flex items-center justify-end mb-3">
+            <Skeleton className="h-9 w-28 rounded-lg" />
+          </div>
+
+          {/* Summary Widgets Skeleton */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mb-8">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="flex flex-col items-center justify-center h-32 p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]"
+              >
+                <Skeleton className="h-3 w-24 mb-2" />
+                <Skeleton className="h-8 w-20" />
+              </div>
+            ))}
+          </div>
+
+          {/* Upcoming Renewals Banner Skeleton */}
+          <div className="mb-8 p-8 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
+            <Skeleton className="h-5 w-64 max-w-full mx-auto" />
+          </div>
+
+          {/* Main Content Grid Skeleton */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 bg-[#0f0f0f] rounded-xl border border-[#1a1a1a] p-6">
+              <div className="flex items-center justify-between mb-5">
+                <Skeleton className="h-6 w-40" />
+                <Skeleton className="h-4 w-16" />
+              </div>
+              <div className="space-y-3">
+                {Array.from({ length: 3 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-4 p-4 rounded-xl border border-[#1a1a1a]"
+                  >
+                    <Skeleton className="w-11 h-11 rounded-xl flex-shrink-0" />
+                    <div className="flex-1 min-w-0 space-y-2">
+                      <Skeleton className="h-4 w-32" />
+                      <Skeleton className="h-3 w-20" />
+                    </div>
+                    <div className="hidden sm:flex flex-col items-end space-y-1.5">
+                      <Skeleton className="h-4 w-16" />
+                      <Skeleton className="h-3 w-10" />
+                    </div>
+                    <div className="flex flex-col items-end space-y-1.5">
+                      <Skeleton className="h-4 w-12" />
+                      <Skeleton className="h-3 w-16" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-6">
+              <div className="bg-[#0f0f0f] rounded-xl border border-[#1a1a1a] p-6">
+                <Skeleton className="h-6 w-32 mb-4" />
+                <div className="space-y-3">
+                  {Array.from({ length: 2 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center gap-3 p-3 rounded-lg bg-[#141414]"
+                    >
+                      <Skeleton className="w-10 h-10 rounded-lg flex-shrink-0" />
+                      <div className="space-y-2 flex-1">
+                        <Skeleton className="h-4 w-28" />
+                        <Skeleton className="h-3 w-24" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#1a1a1a] bg-[#0f0f0f] p-6">
+                <Skeleton className="h-5 w-36 mb-3" />
+                <Skeleton className="h-4 w-full mb-2" />
+                <Skeleton className="h-4 w-3/4 mb-4" />
+                <div className="flex flex-wrap gap-2">
+                  <Skeleton className="h-6 w-20 rounded-full" />
+                  <Skeleton className="h-6 w-24 rounded-full" />
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </DashboardLayout>
@@ -191,15 +291,21 @@ export default function Dashboard() {
           </div>
 
           {recentSubscriptions.length === 0 ? (
-            <div className="text-center py-8">
-              <p className="text-gray-400">No active subscriptions</p>
-              <Link
-                href="/subscriptions"
-                className="text-blue-400 hover:text-blue-300 text-sm mt-2 inline-block"
-              >
-                Add your first subscription
-              </Link>
-            </div>
+            <EmptyState
+              icon={<CreditCard className="w-6 h-6 text-blue-400" />}
+              title="No active subscriptions"
+              description="Add your first subscription or connect Gmail to automatically track upcoming renewals."
+              primaryAction={{
+                label: 'Add Subscription',
+                href: '/subscriptions',
+                icon: <Plus className="w-4 h-4" />,
+              }}
+              secondaryAction={{
+                label: 'Connect Gmail',
+                href: '/settings',
+                icon: <Mail className="w-4 h-4" />,
+              }}
+            />
           ) : (
             <div className="space-y-3">
               {recentSubscriptions.map((sub) => {
