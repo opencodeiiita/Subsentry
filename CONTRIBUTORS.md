@@ -107,3 +107,5 @@ Copy-paste this row at the **end of the table** and fill your details:
 
 - If your GitHub avatar/name/link looks wrong, just edit **your row** (sometimes people paste the wrong GitHub URL by mistake).
 - Please **append** new entries at the end to avoid merge conflicts.
+
+| <img src="https://github.com/mahak01garg.png?size=80" width="48" alt="mahak01garg avatar"> | **Mahak Garg** | B.Tech CSE student at MNNIT Allahabad, interested in software development, DSA, and exploring open-source contributions. | [@mahak01garg](https://github.com/mahak01garg) |
