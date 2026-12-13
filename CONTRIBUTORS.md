@@ -101,6 +101,8 @@ Copy-paste this row at the **end of the table** and fill your details:
 
 | <img src="https://github.com/amansharma264.png?size=80" width="48" alt="<amansharma264> avatar"> | **Aman Kumar** | I am Aman Sharma , final Year student , Sir Mvit Bangalore | [@amansharma264](https://github.com/amansharma264) |
 
+|<img src="https://github.com/vadithyaprashanth.png?size=80" width="48" alt="vadithyaprashanth avatar" /> | [@vadithyaprashanth](https://github.com/vadithyaprashanth) |
+
 ---
 
 ## 🧩 Notes
