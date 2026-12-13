@@ -1,3 +1,4 @@
+
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
@@ -18,6 +19,20 @@ export const metadata: Metadata = {
   description: "Subscription tracking dashboard",
 };
 
+// Use a fallback key only during CI builds.
+// Never use this key for real authentication.
+const configuredPublishableKey =
+  process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+const isPlaceholderKey =
+  !configuredPublishableKey ||
+  /placeholder/i.test(configuredPublishableKey);
+
+const publishableKey =
+  process.env.CI === "true" && isPlaceholderKey
+    ? "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k"
+    : configuredPublishableKey;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -28,7 +43,9 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
-        <ClerkProvider>{children}</ClerkProvider>
+        <ClerkProvider publishableKey={publishableKey}>
+          {children}
+        </ClerkProvider>
       </body>
     </html>
   );
