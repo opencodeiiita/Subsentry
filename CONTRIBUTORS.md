@@ -112,6 +112,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/nihira91.png?size=80" width="48" alt="nihira91 avatar"> | **Nihira Raj** | Pre-final year CSE student at MNNIT Allahabad, interested in software development, problem-solving, and open source. | [@nihira91](https://github.com/nihira91) |
 | <img src="https://github.com/akshan-14.png?size=80" width="48" alt="akshan-14 avatar"> | **Akshan** | Interested in C++, DSA, UI design and open-source development. | [@akshan-14](https://github.com/akshan-14) |
 | <img src="https://github.com/epsilon-rbtcs.png?size=80" width="48" alt="epsilon-rbtcs avatar"> | **Ankit Bhadra** | Second year AIML undergrad | [@epsilon-rbtcs>](https://github.com/epsilon-rbtcs) |
+| <img src="https://github.com/AKIB2005.png?size=80" width="48" alt="AKIB2005 avatar"> | **Akib Shaikh** | CSE student, full-stack developer and open-source contributor. | [@AKIB2005](https://github.com/AKIB2005) |
 ---
 
 ## 🧩 Notes
