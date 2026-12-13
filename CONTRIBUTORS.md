@@ -101,9 +101,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/amansharma264.png?size=80" width="48" alt="<amansharma264> avatar"> | **Aman Kumar** | I am Aman Sharma , final Year student , Sir Mvit Bangalore | [@amansharma264](https://github.com/amansharma264) |
 |<img src="https://github.com/vadithyaprashanth.png?size=80" width="48" alt="vadithyaprashanth avatar" /> | [@vadithyaprashanth](https://github.com/vadithyaprashanth) |
 |                 <img src="https://github.com/madhveshgupta.png?size=80" width="48" alt="madhveshgupta avatar">                 | **Madhvesh Gupta**                                                                                       | Second-year B.Tech CSE student at MNNIT Allahabad, passionate about Competitive Programming, Data Structures and Algorithms, and Backend Development.                                                                                                                                                                                                                                                                     |      [@madhveshgupta](https://github.com/madhveshgupta)      |
-
-[@kparitosh07](https://github.com/kparitosh07)      |
-|          <img src="https://github.com/kparitosh07.png?size=80" width="48" alt="kparitosh07 avatar">          | **Paritosh Kushwaha**                                                                                       | Btech Computer Science Student at AKGEC Ghaziabad, interested in web development and open source.                                                                                                                                                                                                                                                                                                                           |
+| <img src="https://github.com/kparitosh07.png?size=80" width="48" alt="<kparitosh07> avatar"> | **Paritosh Kushwaha** | I am Paritosh Kushwaha , 2nd Year student , AKGEC Ghaziabad | [@kparitosh07](https://github.com/kparitosh07)                          |
 ---
 
 ## 🧩 Notes
