@@ -110,6 +110,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/rajeev-k47.png?size=80" width="48" alt="rajeev-k47 avatar"> | **Rajeev Kumawat** | 4th year Mechanical Engineering student at IIT Roorkee. | [@rajeev-k47](https://github.com/rajeev-k47) |
 | <img src="https://github.com/Aarav471471.png?size=80" width="48" alt="Aarav471471 avatar"> | **Aarav Shah** | Second-year IIIT Allahabad student interested in Competitive Programming, DSA, web development, and open source | [@Aarav471471](https://github.com/Aarav471471) |
 | <img src="https://github.com/akshan-14.png?size=80" width="48" alt="akshan-14 avatar"> | **Akshan** | Interested in C++, DSA, UI design and open-source development. | [@akshan-14](https://github.com/akshan-14) |
+| <img src="https://github.com/epsilon-rbtcs.png?size=80" width="48" alt="epsilon-rbtcs avatar"> | **Ankit Bhadra** | Second year AIML undergrad | [@epsilon-rbtcs>](https://github.com/epsilon-rbtcs) |
 ---
 
 ## 🧩 Notes
