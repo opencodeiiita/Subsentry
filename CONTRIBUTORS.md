@@ -21,9 +21,12 @@ Copy-paste this row at the **end of the table** and fill your details:
 ### ✅ Alternate (List Format)
 
 ```md
-- **Name:** Your Name
-- **GitHub:** https://github.com/your-username
-- **About:** Short description about yourself
+- **Name:** S Hruday Simha
+- **GitHub:** https://github.com/shrudaysimha
+- **About:** AI & Data Science student passionate about building practical solutions through technology.
+Interested in AI/ML, backend development, and automation.
+Currently exploring open-source projects and contributing to the developer community.
+Always eager to learn, collaborate, and build impactful software.
 ```
 
 </details>
@@ -105,6 +108,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/sauravkrsingh19.png?size=80" width="48" alt="sauravkrsingh19 avatar"> | **Saurav Kumar Singh** | B.Tech CSE student at KIIT exploring open source through OpenCode'26. | [@sauravkrsingh19](https://github.com/sauravkrsingh19) |
 | <img src="https://github.com/tejasv01.png?size=80" width="48" alt="tejasv01 avatar"> | **Tejasv** | Prime LARPer | [@tejasv01](https://github.com/tejasv01) |
 
+        | <img src="https://github.com/shrudaysimha.png?size=80" width="48" alt="shrudaysimha avatar"> | **S Hruday Simha** | First-year AI & Data Science student interested in AI engineering, Python, machine learning, backend development, and automation. Exploring open-source contributions and building practical software projects. | [@shrudaysimha](https://github.com/shrudaysimha) |
 ---
 
 ## 🧩 Notes
