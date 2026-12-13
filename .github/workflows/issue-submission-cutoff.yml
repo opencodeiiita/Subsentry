@@ -1,0 +1,61 @@
+name: Issue Submission Cutoff
+
+on:
+  schedule:
+    - cron: '0 * * * *' # Runs hourly
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  lock-expired-issues:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lock issues past submission deadline
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const now = Date.now();
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+
+            for (const issue of issues) {
+              if (issue.pull_request) continue;
+
+              const labels = issue.labels.map(l => (typeof l === 'string' ? l : l.name));
+              if (labels.includes('submissions-closed')) continue;
+
+              const body = issue.body || '';
+              const match = body.match(/<!--\s*deadline:\s*([0-9T:\-\.+Z]+)\s*-->/i);
+
+              let deadlineMs = null;
+              if (match) {
+                const parsed = Date.parse(match[1]);
+                if (!Number.isNaN(parsed)) deadlineMs = parsed;
+              } else if (labels.includes('competitive')) {
+                deadlineMs = Date.parse(issue.created_at) + 72 * 60 * 60 * 1000;
+              }
+
+              if (deadlineMs === null || now < deadlineMs) continue;
+
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                labels: ['submissions-closed'],
+              });
+
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: '⏰ **Submission window closed.** No new PRs will be accepted for this issue; maintainers are reviewing existing submissions.',
+              });
+
+              core.info(`Locked submissions on issue #${issue.number}`);
+            }
