@@ -104,6 +104,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/Suddokusnake.png?size=80" width="48" alt="Suddokusnake avatar"> | **Garv Arora** | i am interested in working on this legacy repo being used in opencode since idk how many years| [@Suddokusnake](https://github.com/Suddokusnake) |
 | <img src="https://github.com/sauravkrsingh19.png?size=80" width="48" alt="sauravkrsingh19 avatar"> | **Saurav Kumar Singh** | B.Tech CSE student at KIIT exploring open source through OpenCode'26. | [@sauravkrsingh19](https://github.com/sauravkrsingh19) |
 | <img src="https://github.com/tejasv01.png?size=80" width="48" alt="tejasv01 avatar"> | **Tejasv** | Prime LARPer | [@tejasv01](https://github.com/tejasv01) |
+| <img src="https://github.com/Pranay207.png?size=80" width="48" alt="Pranay207 avatar"> | **Lakshmi Pranay Tej Ravulakol** | CSE, 3rd Yr, KG REDDY COLLEGE OF ENGINEERING AND TECHNOLOGY. | [@Pranay207](https://github.com/Pranay207) |
 
 ---
 
