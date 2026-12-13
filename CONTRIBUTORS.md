@@ -101,8 +101,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/amansharma264.png?size=80" width="48" alt="<amansharma264> avatar"> | **Aman Kumar** | I am Aman Sharma , final Year student , Sir Mvit Bangalore | [@amansharma264](https://github.com/amansharma264) |
 |<img src="https://github.com/vadithyaprashanth.png?size=80" width="48" alt="vadithyaprashanth avatar" /> | [@vadithyaprashanth](https://github.com/vadithyaprashanth) |
 |                 <img src="https://github.com/madhveshgupta.png?size=80" width="48" alt="madhveshgupta avatar">                 | **Madhvesh Gupta**                                                                                       | Second-year B.Tech CSE student at MNNIT Allahabad, passionate about Competitive Programming, Data Structures and Algorithms, and Backend Development.                                                                                                                                                                                                                                                                     |      [@madhveshgupta](https://github.com/madhveshgupta)      |
----
-
+| <img src="https://github.com/ashfinashfi.png?size=80" width="48" alt="ashfinashfi avatar"> | **Ashfin Prem** | Final-year B.Tech CSE student at University College of Engineering, Trivandrum, interested in cybersecurity, full-stack web dev, and open source. | [@ashfinashfi](https://github.com/ashfinashfi) |
 ## 🧩 Notes
 
 - If your GitHub avatar/name/link looks wrong, just edit **your row** (sometimes people paste the wrong GitHub URL by mistake).
