@@ -100,6 +100,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/NotAditya01.png?size=80" width="48" alt="NotAditya01 avatar"> | **Aditya Raj** | First-year B.Tech CSE (Cybersecurity) student exploring web dev, security, and open source. | [@NotAditya01](https://github.com/NotAditya01) |
 
 | <img src="https://github.com/amansharma264.png?size=80" width="48" alt="<amansharma264> avatar"> | **Aman Kumar** | I am Aman Sharma , final Year student , Sir Mvit Bangalore | [@amansharma264](https://github.com/amansharma264) |
+| <img src="https://github.com/aman13-oss.png?size=80" width="48" alt="aman13-oss avatar"> | **Aman Kumar** | Second-year CSE student interested in AI/ML, web development and open source. | [@aman13-oss](https://github.com/aman13-oss) |
 
 ---
 
