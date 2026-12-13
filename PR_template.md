@@ -26,6 +26,11 @@ Issue : #<Issue_Number>
 - [ ] Only files related to this issue were modified (inside `opencode-26/week1/`, not `opencode-25/`)
 - [ ] All CI checks pass (`lint`, `typecheck`, `test`, `build`)
 - [ ] No sensitive data or `.env` files are committed
+
+### AI Usage (Check what applies)
+- [ ] No AI was used
+- [ ] Used AI only for commands, syntax, or debugging
+- [ ] Used AI for most of the work
 ```
 
 ---
