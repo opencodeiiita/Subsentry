@@ -124,9 +124,13 @@ export default function RenewalsPage() {
       )}
 
       {isLoading ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" aria-busy="true" aria-label="Loading upcoming renewals">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" role="status">
+          <span className="sr-only">Loading upcoming renewals...</span>
           {Array.from({ length: 4 }).map((_, idx) => (
-            <Card key={idx} className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
+            <Card
+              key={idx}
+              className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] motion-reduce:transition-none motion-reduce:transform-none! motion-reduce:opacity-100!"
+            >
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-2">
                   <Skeleton className="h-5 w-36" />
