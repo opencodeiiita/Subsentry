@@ -98,6 +98,8 @@ Copy-paste this row at the **end of the table** and fill your details:
 |              <img src="https://github.com/heyAnukritiJain.png?size=80" width="48" alt="heyAnukritiJain avatar">              | **Anukriti Jain**                                                                                        | I am a BTech CSE second year student, and I love creating, learning, exploring.                                                                                                                                                                                                                                                                                                                                         |     [@heyAnukritiJain](https://github.com/heyAnukritiJain)     |
 |              <img src="https://github.com/suhanidubey12.png?size=80" width="48" alt="suhanidubey12 avatar">              | **Suhani Dubey**                                                                                        | I am curious and hardworking student.                                                                                                                                                                                                                                                                                                                                                                                   |     [@suhanidubey12](https://github.com/suhanidubey12)     |
 
+| <img src="https://github.com/amansharma264.png?size=80" width="48" alt="<amansharma264> avatar"> | **Aman Kumar** | I am Aman Sharma , final Year student , Sir Mvit Bangalore | [@amansharma264](https://github.com/amansharma264) |
+
 ---
 
 ## 🧩 Notes
