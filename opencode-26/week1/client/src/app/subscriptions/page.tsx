@@ -1,5 +1,6 @@
 'use client';
 
+import { EmptyState as UiEmptyState, Skeleton } from '@/components/ui';
 import { ShimmerButton } from '@/components/ui/aceternity';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,7 +12,7 @@ import {
 import { cn, CURRENCY_OPTIONS } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { RefreshCw, SearchX } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
@@ -268,10 +269,49 @@ export default function SubscriptionsPage() {
 
       {/* Content */}
       {isLoading ? (
-        <div className="flex items-center justify-center py-20">
-          <div className="flex flex-col items-center gap-4">
-            <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
-            <p className="text-gray-400">Loading your subscriptions...</p>
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label="Loading subscriptions"
+          className="space-y-6"
+        >
+          <span className="sr-only">Loading your subscriptions...</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="bg-[#0f0f0f] rounded-xl border border-[#1a1a1a] p-4 space-y-2"
+              >
+                <Skeleton className="h-4 w-24" />
+                <Skeleton className="h-6 w-20" />
+              </div>
+            ))}
+          </div>
+          <div
+            className={cn(
+              view === 'grid'
+                ? 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4'
+                : 'flex flex-col gap-3'
+            )}
+          >
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="bg-[#0f0f0f] rounded-xl border border-[#1a1a1a] p-5 space-y-4"
+              >
+                <div className="flex items-center gap-3">
+                  <Skeleton className="w-11 h-11 rounded-xl flex-shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-3 w-20" />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between pt-2">
+                  <Skeleton className="h-5 w-20" />
+                  <Skeleton className="h-4 w-24" />
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       ) : error ? (
@@ -290,17 +330,13 @@ export default function SubscriptionsPage() {
         subscriptions.length === 0 ? (
           <EmptyState />
         ) : (
-          <div className="flex flex-col items-center justify-center py-16">
-            <p className="text-gray-400 mb-4">
-              No subscriptions match your filters
-            </p>
-            <button
-              onClick={clearFilters}
-              className="px-4 py-2 bg-[#1a1a1a] text-white rounded-lg hover:bg-[#2a2a2a] transition-colors"
-            >
-              Clear Filters
-            </button>
-          </div>
+          <UiEmptyState
+            icon={SearchX}
+            title="No subscriptions match your filters"
+            description="Try adjusting or clearing your active search and filter criteria."
+            actionLabel="Clear Filters"
+            onAction={clearFilters}
+          />
         )
       ) : (
         <>
