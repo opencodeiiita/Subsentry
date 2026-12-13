@@ -106,8 +106,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/tejasv01.png?size=80" width="48" alt="tejasv01 avatar"> | **Tejasv** | Prime LARPer | [@tejasv01](https://github.com/tejasv01) |
 |              <img src="https://github.com/PRAVIN-952006.png?size=80" width="48" alt="PRAVIN-952006 avatar">              | **Pravin G**                                                                                        | M.Tech CSE student at SSN College of Engineering, Chennai, interested in systems and open-source.                                                                                                                                                                                                                                                                                                                                                                                   |     [@PRAVIN-952006](https://github.com/PRAVIN-952006)     |
 | <img src="https://github.com/astinel-prime.png?size=80" width="48" alt="astinel-prime avatar"> | **Abhishek Tripathi** | Someone who wants to learn lots of stuff but also wishes to live a leisurely life and loves reading | [@astinel-prime](https://github.com/astinel-prime) |
----
-
+| <img src="https://github.com/krishnaBansal-the-dev.png?size=80" width="48" alt="krishnaBansal-the-dev avatar"> | **Krishna Bansal** | B.Tech student at MNNIT Allahabad, interested in AI/ML, competitive programming, backend development, and open-source contributions. | [@krishnaBansal-the-dev](https://github.com/krishnaBansal-the-dev) |
 ## 🧩 Notes
 
 - If your GitHub avatar/name/link looks wrong, just edit **your row** (sometimes people paste the wrong GitHub URL by mistake).
