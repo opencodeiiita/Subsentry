@@ -41,4 +41,12 @@ cp envExample .env
 npm run dev
 ```
 
+Run backend tests (no live MongoDB connection required for smoke tests):
+
+```bash
+cd opencode-26/week1/server
+npm test          # single run (Vitest)
+npm run test:watch # watch mode
+```
+
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
