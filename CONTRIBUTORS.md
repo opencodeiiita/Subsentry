@@ -106,6 +106,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/tejasv01.png?size=80" width="48" alt="tejasv01 avatar"> | **Tejasv** | Prime LARPer | [@tejasv01](https://github.com/tejasv01) |
 |              <img src="https://github.com/PRAVIN-952006.png?size=80" width="48" alt="PRAVIN-952006 avatar">              | **Pravin G**                                                                                        | M.Tech CSE student at SSN College of Engineering, Chennai, interested in systems and open-source.                                                                                                                                                                                                                                                                                                                                                                                   |     [@PRAVIN-952006](https://github.com/PRAVIN-952006)     |
 | <img src="https://github.com/astinel-prime.png?size=80" width="48" alt="astinel-prime avatar"> | **Abhishek Tripathi** | Someone who wants to learn lots of stuff but also wishes to live a leisurely life and loves reading | [@astinel-prime](https://github.com/astinel-prime) |
+| <img src="https://github.com/rajeev-k47.png?size=80" width="48" alt="rajeev-k47 avatar"> | **Rajeev Kumawat** | 4th year Mechanical Engineering student at IIT Roorkee. | [@rajeev-k47](https://github.com/rajeev-k47) |
 ---
 
 ## 🧩 Notes
