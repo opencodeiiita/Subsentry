@@ -105,6 +105,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/sauravkrsingh19.png?size=80" width="48" alt="sauravkrsingh19 avatar"> | **Saurav Kumar Singh** | B.Tech CSE student at KIIT exploring open source through OpenCode'26. | [@sauravkrsingh19](https://github.com/sauravkrsingh19) |
 | <img src="https://github.com/tejasv01.png?size=80" width="48" alt="tejasv01 avatar"> | **Tejasv** | Prime LARPer | [@tejasv01](https://github.com/tejasv01) |
 |              <img src="https://github.com/PRAVIN-952006.png?size=80" width="48" alt="PRAVIN-952006 avatar">              | **Pravin G**                                                                                        | M.Tech CSE student at SSN College of Engineering, Chennai, interested in systems and open-source.                                                                                                                                                                                                                                                                                                                                                                                   |     [@PRAVIN-952006](https://github.com/PRAVIN-952006)     |
+| <img src="https://github.com/AkashSankhwar.png?size=80" width="48" alt="AkashSankhwar avatar"> | **Akash Sankhwar** | A MNNIT student interested in open source | [@AkashSankhwar](https://github.com/AkashSankhwar) |
 
 ---
 
