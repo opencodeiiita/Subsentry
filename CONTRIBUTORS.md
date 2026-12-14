@@ -118,6 +118,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/Vansh864.png?size=80" width="48" alt="Vansh864 avatar"> | **Vansh Dokania** | 2nd year CSE NIT Silchar | [@Vansh864](https://github.com/Vansh864) |
 | <img src="https://github.com/Pranay207.png?size=80" width="48" alt="Pranay207 avatar"> | **Lakshmi Pranay Tej Ravulakol** | CSE, 3rd Yr, KG REDDY COLLEGE OF ENGINEERING AND TECHNOLOGY. | [@Pranay207](https://github.com/Pranay207) |
 | <img src="https://github.com/dasdev07.png?size=80" width="48" alt="dasdev07 avatar"> | **Aditya Das** | Second-year B.Tech IT student at IIIT Allahabad, interested in full-stack development, ML, and open source. | [@dasdev07](https://github.com/dasdev07) |
+| <img src="https://github.com/Sanjai-Gopal.png?size=80" width="48" alt="Sanjai-Gopal avatar"> | **Sanjai Gopal** | OpenCode '26 contributor exploring full-stack development, AI, and open source. | [@Sanjai-Gopal](https://github.com/Sanjai-Gopal) |
 ---
 
 ## 🧩 Notes
