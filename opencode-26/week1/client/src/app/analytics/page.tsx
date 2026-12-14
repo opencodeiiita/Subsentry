@@ -1,6 +1,8 @@
 'use client';
 
 import { Card } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   CURRENCY_OPTIONS,
   convertCurrency,
@@ -8,7 +10,7 @@ import {
   getCategoryColor,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
-import { Activity, BarChart3, TrendingUp } from 'lucide-react';
+import { Activity, BarChart3, PieChart, TrendingUp } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
 
@@ -32,6 +34,59 @@ type TrendPoint = {
   month: string;
   amount: number;
 };
+
+const SKELETON_TREND_HEIGHTS = ['h-16', 'h-24', 'h-20', 'h-28', 'h-22', 'h-32'];
+
+function AnalyticsSkeleton() {
+  return (
+    <div role="status" aria-busy="true" aria-label="Loading analytics">
+      <span className="sr-only">Loading analytics data...</span>
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+        {Array.from({ length: 4 }).map((_, index) => (
+          <div
+            key={index}
+            className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] min-h-[104px]"
+          >
+            <div className="flex items-center justify-between">
+              <Skeleton className="h-4 w-28" />
+              <Skeleton className="h-4 w-4 rounded-full" />
+            </div>
+            <Skeleton className="h-8 w-32 mt-3" />
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] min-h-[268px]">
+          <Skeleton className="h-6 w-36 mb-5" />
+          <div className="space-y-4">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <div key={index} className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-4 w-16" />
+                </div>
+                <Skeleton className="h-2 w-full rounded-full" />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] min-h-[268px]">
+          <Skeleton className="h-6 w-48 mb-5" />
+          <div className="flex items-end gap-3 sm:gap-4 h-40 pt-2">
+            {SKELETON_TREND_HEIGHTS.map((heightClass, index) => (
+              <div key={index} className="flex flex-col items-center gap-2 flex-1">
+                <Skeleton className={`w-full rounded-lg ${heightClass}`} />
+                <Skeleton className="h-3 w-8" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function AnalyticsPage() {
   const { getToken } = useAuth();
@@ -120,7 +175,7 @@ export default function AnalyticsPage() {
       )}
 
       {isLoading ? (
-        <div className="py-20 text-center text-gray-400">Loading analytics...</div>
+        <AnalyticsSkeleton />
       ) : (
         <>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
@@ -172,9 +227,14 @@ export default function AnalyticsPage() {
                 Top Categories
               </h3>
               {categories.length === 0 ? (
-                <p className="text-sm text-gray-400">
-                  No category data yet.
-                </p>
+                <EmptyState
+                  compact
+                  icon={PieChart}
+                  title="No category breakdown yet"
+                  description="Add a subscription or sync your inbox to see how your recurring spend splits by category."
+                  action={{ label: 'Add Subscription', href: '/subscriptions/new' }}
+                  secondaryAction={{ label: 'Connect Gmail', href: '/settings' }}
+                />
               ) : (
                 <div className="space-y-4">
                   {categories.map((cat) => {
@@ -212,7 +272,13 @@ export default function AnalyticsPage() {
                 Spend Trend (Last 6 Months)
               </h3>
               {trendSeries.length === 0 ? (
-                <p className="text-sm text-gray-400">No trend data yet.</p>
+                <EmptyState
+                  compact
+                  icon={TrendingUp}
+                  title="No spend trend data yet"
+                  description="Once you track recurring plans, your 6-month spending history will appear here."
+                  action={{ label: 'Add Subscription', href: '/subscriptions/new' }}
+                />
               ) : (
                 <div className="flex items-end gap-4 h-40">
                   {trendSeries.map((point) => {
