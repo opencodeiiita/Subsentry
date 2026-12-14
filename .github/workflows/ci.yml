@@ -56,6 +56,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
+          cache-dependency-path: opencode-26/week1/client/package-lock.json
 
       - name: Install client dependencies
         run: |
@@ -66,9 +68,6 @@ jobs:
           fi
 
       - name: Lint frontend
-        # Keep typecheck & build running while 14 pre-existing eslint-config-next v16
-        # baseline errors on main are resolved; flip to false once lint is green.
-        continue-on-error: true
         run: npm run lint
 
       - name: Typecheck frontend
@@ -76,7 +75,7 @@ jobs:
 
       - name: Build frontend
         env:
-          # Non-secret synthetic placeholder (base64 "clerk.example.com$") for CI static build
+          # Non-secret synthetic placeholder so Next.js + Clerk static build succeeds in CI
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuZXhhbXBsZS5jb20k
           NEXT_PUBLIC_API_URL: http://localhost:5000
         run: npm run build
