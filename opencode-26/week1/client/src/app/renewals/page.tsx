@@ -1,6 +1,8 @@
 'use client';
 
 import { Card } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   CURRENCY_OPTIONS,
   convertCurrency,
@@ -122,14 +124,40 @@ export default function RenewalsPage() {
       )}
 
       {isLoading ? (
-        <div className="py-16 text-center text-gray-400">Loading renewals...</div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" role="status">
+          <span className="sr-only">Loading upcoming renewals...</span>
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <Card
+              key={idx}
+              className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] motion-reduce:transition-none motion-reduce:transform-none! motion-reduce:opacity-100!"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-2">
+                  <Skeleton className="h-5 w-36" />
+                  <Skeleton className="h-4 w-28" />
+                </div>
+                <div className="space-y-2 text-right">
+                  <Skeleton className="ml-auto h-5 w-20" />
+                  <Skeleton className="ml-auto h-3.5 w-24" />
+                </div>
+              </div>
+            </Card>
+          ))}
+        </div>
       ) : upcoming.length === 0 ? (
-        <Card className="p-8 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] text-center">
-          <CalendarClock className="w-8 h-8 text-gray-500 mx-auto mb-3" />
-          <p className="text-gray-400">
-            No subscriptions renewing in the next {windowDays} days.
-          </p>
-        </Card>
+        <EmptyState
+          icon={CalendarClock}
+          title="No upcoming renewals"
+          description={`No subscriptions renewing in the next ${windowDays} days.`}
+          action={
+            <Link
+              href="/subscriptions"
+              className="inline-flex items-center rounded-lg border border-[#2a2a2a] bg-[#161616] px-4 py-2 text-sm font-medium text-white hover:border-[#3a3a3a]"
+            >
+              View Subscriptions
+            </Link>
+          }
+        />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {upcoming.map((sub) => {
