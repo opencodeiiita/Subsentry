@@ -1,6 +1,17 @@
 PORT=5000
 MONGO_URI=mongodb://localhost:27017/subsentry
 
+# Clerk Authentication (JWT Verification)
+CLERK_SECRET_KEY=
+# Optional PEM public key for networkless JWT verification (escape newlines as \n)
+CLERK_JWT_KEY=
+# Optional expected JWT issuer URL (e.g. https://your-instance.clerk.accounts.dev)
+CLERK_ISSUER=
+# Optional comma-separated list of authorized frontend origins (azp claim)
+CLERK_AUTHORIZED_PARTIES=http://localhost:3000
+# Optional clock skew tolerance in milliseconds (default: 5000)
+CLERK_CLOCK_SKEW_MS=5000
+
 # Google OAuth - Gmail (Read-only)
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
@@ -11,4 +22,3 @@ TOKEN_ENCRYPTION_KEY=
 
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
-
