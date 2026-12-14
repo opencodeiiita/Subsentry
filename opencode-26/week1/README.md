@@ -21,6 +21,35 @@ See the open GitHub issues for current tasks and [`PR_template.md`](../../PR_tem
 
 ---
 
+## Tests and CI
+
+Use Node.js 22.12+ or 24 (CI runs on 24).
+
+### Server tests
+
+```bash
+cd opencode-26/week1/server
+npm ci
+npm test            # run once
+npm run test:watch  # re-run on file changes
+```
+
+The tests need no MongoDB instance and no `.env` file.
+
+### Client checks
+
+```bash
+cd opencode-26/week1/client
+npm ci
+npm run lint
+npx tsc --noEmit
+npm run build       # needs a validly formatted Clerk publishable key in .env.local
+```
+
+GitHub Actions ([`ci.yml`](../../.github/workflows/ci.yml)) runs these checks on every pull request and on pushes to `main`.
+
+---
+
 ## Run Locally
 
 ### Frontend (`client/`)
