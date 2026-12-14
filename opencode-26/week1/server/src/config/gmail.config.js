@@ -18,20 +18,64 @@ const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
 
+// Ciphertext written by this version: v2:<iv>:<authTag>:<cipher>
+// Legacy ciphertext (pre-v2):            <iv>:<authTag>:<cipher>
+const CIPHERTEXT_VERSION = 'v2';
+
+// A key is exactly 32 bytes written as 64 hex characters. Checking the string
+// first matters: Buffer.from(str, 'hex') silently stops at the first non-hex
+// character, so "zz..." would otherwise turn into a shorter, weaker key.
+const HEX_KEY_PATTERN = /^[0-9a-fA-F]{64}$/;
+
 /**
- * Get encryption key from environment
- * Falls back to derivation from client secret if not set
+ * Parse and validate a hex-encoded 32-byte key from an env variable.
+ * @param {string} name - env variable name (used in error messages)
+ * @param {{ required: boolean }} options
+ * @returns {Buffer|null}
  */
-const getEncryptionKey = () => {
-    if (process.env.TOKEN_ENCRYPTION_KEY) {
-        const key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY, 'hex');
-        if (key.length === 32) return key;
+const readKey = (name, { required }) => {
+    const raw = process.env[name];
+
+    if (raw === undefined || raw.trim() === '') {
+        if (required) {
+            throw new Error(
+                `${name} is not set. Generate one with: ` +
+                `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
+            );
+        }
+        return null;
     }
-    // Derive key from client secret as fallback
-    return crypto
-        .createHash('sha256')
-        .update(process.env.GOOGLE_CLIENT_SECRET || 'default-key')
-        .digest();
+
+    const value = raw.trim();
+    if (!HEX_KEY_PATTERN.test(value)) {
+        throw new Error(`${name} must be exactly 64 hexadecimal characters (32 bytes).`);
+    }
+
+    return Buffer.from(value, 'hex');
+};
+
+/**
+ * Current key used for every new encryption. Required: there is no fallback.
+ */
+const getEncryptionKey = () => readKey('TOKEN_ENCRYPTION_KEY', { required: true });
+
+/**
+ * Optional previous key, only used to decrypt tokens written before a rotation.
+ */
+const getPreviousEncryptionKey = () => readKey('TOKEN_ENCRYPTION_KEY_PREVIOUS', { required: false });
+
+/**
+ * Validate encryption configuration. Call once at startup so a missing or
+ * malformed key stops the server instead of failing on the first Gmail request.
+ * @throws {Error} if TOKEN_ENCRYPTION_KEY or TOKEN_ENCRYPTION_KEY_PREVIOUS is invalid
+ */
+export const validateEncryptionConfig = () => {
+    const current = getEncryptionKey();
+    const previous = getPreviousEncryptionKey();
+
+    if (previous && previous.equals(current)) {
+        throw new Error('TOKEN_ENCRYPTION_KEY_PREVIOUS must differ from TOKEN_ENCRYPTION_KEY.');
+    }
 };
 
 /**
@@ -104,39 +148,102 @@ export const refreshAccessToken = async (refreshToken) => {
 export const encryptToken = (token) => {
     const key = getEncryptionKey();
     const iv = crypto.randomBytes(IV_LENGTH);
-    const cipher = crypto.createCipheriv(ENCRYPTION_ALGORITHM, key, iv);
+    const cipher = crypto.createCipheriv(ENCRYPTION_ALGORITHM, key, iv, {
+        authTagLength: AUTH_TAG_LENGTH,
+    });
 
     let encrypted = cipher.update(token, 'utf8', 'hex');
     encrypted += cipher.final('hex');
     const authTag = cipher.getAuthTag();
 
-    // Format: iv:authTag:encryptedData
-    return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
+    // Format: v2:iv:authTag:encryptedData
+    return `${CIPHERTEXT_VERSION}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
+};
+
+/**
+ * Split a stored token into its parts, accepting both v2 and legacy formats.
+ */
+const parseEncryptedToken = (encryptedToken) => {
+    if (typeof encryptedToken !== 'string') {
+        throw new Error('Invalid encrypted token format');
+    }
+
+    const parts = encryptedToken.split(':');
+    if (parts.length === 4 && parts[0] === CIPHERTEXT_VERSION) {
+        return { version: CIPHERTEXT_VERSION, ivHex: parts[1], tagHex: parts[2], dataHex: parts[3] };
+    }
+    if (parts.length === 3) {
+        return { version: 'legacy', ivHex: parts[0], tagHex: parts[1], dataHex: parts[2] };
+    }
+
+    throw new Error('Invalid encrypted token format');
+};
+
+const decryptWithKey = (key, { ivHex, tagHex, dataHex }) => {
+    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, Buffer.from(ivHex, 'hex'), {
+        authTagLength: AUTH_TAG_LENGTH,
+    });
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+
+    let decrypted = decipher.update(dataHex, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+    return decrypted;
+};
+
+/**
+ * Decrypt a stored token and report whether it should be re-encrypted.
+ * Tries the current key first, then TOKEN_ENCRYPTION_KEY_PREVIOUS if set.
+ * @param {string} encryptedToken
+ * @returns {{ value: string, needsReEncryption: boolean }}
+ */
+export const decryptTokenWithMeta = (encryptedToken) => {
+    const parsed = parseEncryptedToken(encryptedToken);
+    const keys = [getEncryptionKey(), getPreviousEncryptionKey()].filter(Boolean);
+
+    let lastError;
+    for (let i = 0; i < keys.length; i += 1) {
+        try {
+            const value = decryptWithKey(keys[i], parsed);
+            const usedPreviousKey = i > 0;
+            return {
+                value,
+                needsReEncryption: usedPreviousKey || parsed.version !== CIPHERTEXT_VERSION,
+            };
+        } catch (error) {
+            // GCM auth failure with this key: try the next one.
+            lastError = error;
+        }
+    }
+
+    throw lastError;
 };
 
 /**
  * Decrypt token from database storage
- * @param {string} encryptedToken - Encrypted token string
+ * @param {string} encryptedToken - Encrypted token string (v2 or legacy format)
  */
-export const decryptToken = (encryptedToken) => {
-    const key = getEncryptionKey();
-    const parts = encryptedToken.split(':');
+export const decryptToken = (encryptedToken) => decryptTokenWithMeta(encryptedToken).value;
 
-    if (parts.length !== 3) {
-        throw new Error('Invalid encrypted token format');
+/**
+ * Lazily move a stored GmailToken onto the current key and v2 format.
+ * Mutates the document; the caller decides when to save it.
+ * @returns {boolean} true if anything was re-encrypted
+ */
+export const reEncryptStoredTokens = (gmailToken) => {
+    let changed = false;
+
+    for (const field of ['accessToken', 'refreshToken']) {
+        const stored = gmailToken[field];
+        if (!stored) continue;
+
+        const { value, needsReEncryption } = decryptTokenWithMeta(stored);
+        if (needsReEncryption) {
+            gmailToken[field] = encryptToken(value);
+            changed = true;
+        }
     }
 
-    const iv = Buffer.from(parts[0], 'hex');
-    const authTag = Buffer.from(parts[1], 'hex');
-    const encryptedData = parts[2];
-
-    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
-    decipher.setAuthTag(authTag);
-
-    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-
-    return decrypted;
+    return changed;
 };
 
 /**

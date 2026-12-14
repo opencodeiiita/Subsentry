@@ -5,6 +5,7 @@ import {
     decryptToken,
     refreshAccessToken,
     encryptToken,
+    reEncryptStoredTokens,
 } from '../config/gmail.config.js';
 
 /**
@@ -47,6 +48,20 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         await GmailToken.deleteOne({ userId });
         throw new Error(reason || 'Stored Gmail token is invalid. Please reconnect Gmail.');
     };
+
+    // Lazily move tokens written with TOKEN_ENCRYPTION_KEY_PREVIOUS or the legacy
+    // (unversioned) format onto the current key, so a rotation needs no migration script.
+    try {
+        if (reEncryptStoredTokens(gmailToken)) {
+            await gmailToken.save();
+            console.log('[Gmail] Re-encrypted stored tokens with the current key');
+        }
+    } catch (error) {
+        if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
+            return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
+        }
+        throw error;
+    }
 
     // Check if token is expired (with 5 minute buffer)
     const bufferMs = 5 * 60 * 1000; // 5 minutes
