@@ -1,32 +1,70 @@
-const decodeJwtPayload = (token) => {
-  const parts = token.split('.');
-  if (parts.length !== 3) {
-    return null;
-  }
+import { createRemoteJWKSet, importSPKI, jwtVerify } from 'jose';
+import requireAuth from './requireAuth.js';
 
-  try {
-    const payload = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = payload.padEnd(payload.length + (4 - (payload.length % 4)) % 4, '=');
-    const json = Buffer.from(padded, 'base64').toString('utf-8');
-    return JSON.parse(json);
-  } catch {
-    return null;
+const verified = Symbol('verified');
+let verificationKey;
+
+const getVerificationKey = () => {
+  if (verificationKey) return verificationKey;
+
+  const { CLERK_JWT_KEY, CLERK_SECRET_KEY } = process.env;
+  if (CLERK_JWT_KEY) {
+    verificationKey = importSPKI(CLERK_JWT_KEY.replace(/\\n/g, '\n'), 'RS256');
+  } else if (CLERK_SECRET_KEY) {
+    verificationKey = createRemoteJWKSet(new URL('https://api.clerk.com/v1/jwks'), {
+      headers: { Authorization: 'Bearer ' + CLERK_SECRET_KEY },
+    });
+  } else {
+    throw new Error('Missing Clerk verification key');
   }
+  return verificationKey;
 };
 
-const attachUser = (req, _res, next) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+const verifyUser = async (token) => {
+  const issuer = process.env.CLERK_ISSUER;
+  if (!issuer) return null;
 
-  if (token) {
-    const payload = decodeJwtPayload(token);
-    const userId = payload?.sub || payload?.userId || payload?.uid || token;
-    req.user = { id: userId };
-  } else if (req.headers['x-user-id']) {
-    req.user = { id: req.headers['x-user-id'] };
+  const audience = process.env.CLERK_AUDIENCE || undefined;
+  const { payload } = await jwtVerify(token, await getVerificationKey(), {
+    algorithms: ['RS256'],
+    issuer,
+    audience,
+    requiredClaims: ['sub', 'exp', 'nbf'],
+    clockTolerance: 5,
+  });
+
+  // Allow small differences in clocks for nbf, never extend the expiry.
+  if (payload.exp <= Date.now() / 1000) return null;
+  if (!audience && payload.aud !== undefined) return null;
+  const parties = process.env.CLERK_AUTHORIZED_PARTIES?.split(',')
+    .map(origin => origin.trim()).filter(Boolean);
+  if (parties?.length && !parties.includes(payload.azp)) return null;
+  if (typeof payload.sub !== 'string' || !payload.sub.trim()) return null;
+  return { id: payload.sub };
+};
+
+const attachUser = async (req, res, next) => {
+  // Analytics and alerts also mount this middleware on their routers.
+  if (req[verified]) return next();
+  delete req.user;
+  const publicPath = req.path === '/' || /^\/api\/gmail\/callback\/?$/i.test(req.path);
+  if (publicPath && ['GET', 'HEAD'].includes(req.method)) {
+    return next();
   }
 
-  next();
+  const match = /^Bearer +(\S+)$/i.exec(req.headers.authorization || '');
+  if (match) {
+    try {
+      const user = await verifyUser(match[1]);
+      if (user) {
+        req.user = user;
+        req[verified] = true;
+      }
+    } catch {
+      // Never expose token, key or verification details in the response.
+    }
+  }
+  return requireAuth(req, res, next);
 };
 
 export default attachUser;

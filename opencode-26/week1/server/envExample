@@ -12,3 +12,13 @@ TOKEN_ENCRYPTION_KEY=
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
 
+# Clerk session verification. Use the exact issuer (iss) from your Clerk instance.
+CLERK_ISSUER=https://your-instance.clerk.accounts.dev
+# Set one key. The PEM public key (literal \n or multiline) takes precedence.
+CLERK_JWT_KEY=
+# Alternatively fetch Clerk's rotating signing keys with the backend secret.
+CLERK_SECRET_KEY=
+# Set this to the expected aud if your Clerk tokens include an audience.
+CLERK_AUDIENCE=
+# Optional comma-separated list of allowed azp origins, e.g. http://localhost:3000
+CLERK_AUTHORIZED_PARTIES=
