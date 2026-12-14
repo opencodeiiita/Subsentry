@@ -122,6 +122,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/Sanjai-Gopal.png?size=80" width="48" alt="Sanjai-Gopal avatar"> | **Sanjai Gopal** | OpenCode '26 contributor exploring full-stack development, AI, and open source. | [@Sanjai-Gopal](https://github.com/Sanjai-Gopal) |
 | <img src="https://github.com/pdmakwana2010.png?size=80" width="48" alt="pdmakwana2010 avatar"> | **Pratham Makwana** | Sophomore at IIIT Allahabad, Interested in CP, AI-ML and Open Source | [@pdmakwana2010](https://github.com/pdmakwana2010) |
 | <img src="https://github.com/lalit71718-bit.png?size=80" width="48" alt="lalit71718-bit avatar"> | **Lalit Kumar Singh** | I am a 2nd year AI/ML student at BMS Institute of Technology & Management, Bengaluru. | [@lalit71718-bit](https://github.com/lalit71718-bit) |
+| <img src="https://github.com/thevidhipandey.png?size=80" width="48" alt="thevidhipandey avatar"> | **Vidhi Pandey** | First-year CSE undergrad curious about open source, web development, and building fun side projects along the way. | [@thevidhipandey](https://github.com/thevidhipandey) |
 ---
 
 ## 🧩 Notes
