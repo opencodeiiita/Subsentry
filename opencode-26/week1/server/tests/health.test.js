@@ -28,7 +28,7 @@ describe('SubSentry API baseline smoke tests', () => {
     const res = await request(app).get('/api/subscriptions');
 
     expect(res.status).toBe(401);
-    expect(res.body).toEqual({ message: 'Unauthorized' });
+    expect(res.body).toMatchObject({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
   });
 
   it('returns 404 for unknown routes', async () => {
