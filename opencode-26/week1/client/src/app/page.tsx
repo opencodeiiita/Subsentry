@@ -1,16 +1,40 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import Link from 'next/link';
 
 const INTRO_STORAGE_KEY = 'subsentry_intro_seen';
 
+function subscribeToIntroPreference(onChange: () => void) {
+  window.addEventListener('storage', onChange);
+  window.addEventListener('popstate', onChange);
+  return () => {
+    window.removeEventListener('storage', onChange);
+    window.removeEventListener('popstate', onChange);
+  };
+}
+
+function getIntroPreference() {
+  const forceIntro = new URLSearchParams(window.location.search).get('intro') === '1';
+  try {
+    return forceIntro || !window.localStorage.getItem(INTRO_STORAGE_KEY);
+  } catch {
+    return true;
+  }
+}
+
 export default function Home() {
   const router = useRouter();
   const { isLoaded, isSignedIn } = useUser();
-  const [showIntro, setShowIntro] = useState(false);
+  const introPreference = useSyncExternalStore(
+    subscribeToIntroPreference,
+    getIntroPreference,
+    () => false
+  );
+  const [introDismissed, setIntroDismissed] = useState(false);
+  const showIntro = Boolean(isLoaded && !isSignedIn && introPreference && !introDismissed);
   const [isExiting, setIsExiting] = useState(false);
   const [videoError, setVideoError] = useState(false);
 
@@ -22,22 +46,17 @@ export default function Home() {
       router.replace('/dashboard');
       return;
     }
-
-    const params = new URLSearchParams(window.location.search);
-    const forceIntro = params.get('intro') === '1';
-    const seen = window.localStorage.getItem(INTRO_STORAGE_KEY);
-    if (forceIntro || !seen) {
-      setShowIntro(true);
-    }
   }, [isLoaded, isSignedIn, router]);
 
   const finishIntro = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(INTRO_STORAGE_KEY, '1');
-    }
     setIsExiting(true);
     setTimeout(() => {
-      setShowIntro(false);
+      try {
+        window.localStorage.setItem(INTRO_STORAGE_KEY, '1');
+      } catch {
+        // Skipping the intro must still work when browser storage is unavailable.
+      }
+      setIntroDismissed(true);
     }, 300);
   }, []);
 
@@ -49,9 +68,6 @@ export default function Home() {
     if (!showIntro || typeof window === 'undefined') return;
 
     const controller = new AbortController();
-    setIsExiting(false);
-    setVideoError(false);
-
     fetch('/fintech-intro.mp4', { method: 'HEAD', signal: controller.signal })
       .then((res) => {
         if (!res.ok) {
@@ -59,6 +75,7 @@ export default function Home() {
         }
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setVideoError(true);
         finishIntro();
       });

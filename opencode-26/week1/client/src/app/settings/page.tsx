@@ -1,7 +1,7 @@
 'use client';
 
 import { useAuth } from '@clerk/nextjs';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -37,12 +37,44 @@ type UpcomingRenewal = {
   currency?: string;
 };
 
+type GmailNotice = {
+  message: string;
+  tone: 'success' | 'warning' | 'error';
+};
+
+function subscribeToLocationChange(onChange: () => void) {
+  window.addEventListener('popstate', onChange);
+  return () => window.removeEventListener('popstate', onChange);
+}
+
+function getGmailCallbackState() {
+  return new URLSearchParams(window.location.search).get('gmail');
+}
+
+function getCallbackNotice(state: string | null): GmailNotice | null {
+  if (state === 'success') {
+    return { message: 'Gmail connected successfully.', tone: 'success' };
+  }
+  if (state === 'denied') {
+    return { message: 'Gmail access was denied.', tone: 'error' };
+  }
+  if (state === 'error') {
+    return { message: 'Gmail connection failed. Try again.', tone: 'error' };
+  }
+  return null;
+}
+
 export default function SettingsPage() {
   const { getToken } = useAuth();
-  const [gmailNotice, setGmailNotice] = useState<{
-    message: string;
-    tone: 'success' | 'warning' | 'error';
-  } | null>(null);
+  const callbackState = useSyncExternalStore(
+    subscribeToLocationChange,
+    getGmailCallbackState,
+    () => null
+  );
+  const [noticeOverride, setGmailNotice] = useState<GmailNotice | null | undefined>(undefined);
+  const gmailNotice = noticeOverride === undefined
+    ? getCallbackNotice(callbackState)
+    : noticeOverride;
   const [status, setStatus] = useState<GmailStatus | null>(null);
   const [emails, setEmails] = useState<EmailPreview[]>([]);
   const [verifiedEmails, setVerifiedEmails] = useState<string[]>([]);
@@ -58,23 +90,10 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [alertsBusy, setAlertsBusy] = useState<string | null>(null);
+  const [statusRefreshCount, setStatusRefreshCount] = useState(0);
+  const [rulesRefreshCount, setRulesRefreshCount] = useState(0);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const state = params.get('gmail');
-    if (state === 'success') {
-      setGmailNotice({ message: 'Gmail connected successfully.', tone: 'success' });
-    } else if (state === 'denied') {
-      setGmailNotice({ message: 'Gmail access was denied.', tone: 'error' });
-    } else if (state === 'error') {
-      setGmailNotice({ message: 'Gmail connection failed. Try again.', tone: 'error' });
-    } else {
-      setGmailNotice(null);
-    }
-  }, []);
-
-  const handleInvalidToken = (message: string) => {
+  const handleInvalidToken = useCallback((message: string) => {
     const normalized = message.toLowerCase();
     const isInvalid =
       normalized.includes('token is invalid') ||
@@ -94,82 +113,82 @@ export default function SettingsPage() {
     }
 
     return false;
-  };
-
-  const fetchStatus = async () => {
-    setError(null);
-    setBusy('status');
-    try {
-      const token = await getToken?.();
-      if (!token) {
-        setStatus(null);
-        return;
-      }
-
-      const res = await fetch(`${API_BASE_URL}/api/gmail/status`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Failed to fetch Gmail status');
-      }
-
-      setStatus({
-        connected: Boolean(data.connected),
-        email: data.email,
-        connectedAt: data.connectedAt,
-        message: data.message,
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to fetch Gmail status';
-      setError(message);
-      handleInvalidToken(message);
-    } finally {
-      setBusy(null);
-    }
-  };
+  }, []);
 
   useEffect(() => {
+    const fetchStatus = async () => {
+      setError(null);
+      setBusy('status');
+      try {
+        const token = await getToken?.();
+        if (!token) {
+          setStatus(null);
+          return;
+        }
+
+        const res = await fetch(`${API_BASE_URL}/api/gmail/status`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || 'Failed to fetch Gmail status');
+        }
+
+        setStatus({
+          connected: Boolean(data.connected),
+          email: data.email,
+          connectedAt: data.connectedAt,
+          message: data.message,
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Failed to fetch Gmail status';
+        setError(message);
+        handleInvalidToken(message);
+      } finally {
+        setBusy(null);
+      }
+    };
+
     fetchStatus();
-  }, [getToken]);
-
-  const fetchAlertRules = async () => {
-    setAlertsMessage(null);
-    setAlertsBusy('rules');
-    try {
-      const token = await getToken?.();
-      if (!token) {
-        throw new Error('Sign in to load alert rules.');
-      }
-
-      const res = await fetch(`${API_BASE_URL}/api/alerts/rules`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.message || 'Failed to fetch alert rules');
-      }
-
-      setAlertRules({
-        daysBefore: data.daysBefore ?? 3,
-        channels: data.channels ?? ['email'],
-        enabled: data.enabled ?? true,
-        isDefault: data.isDefault,
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to fetch alert rules';
-      setAlertsMessage(message);
-    } finally {
-      setAlertsBusy(null);
-    }
-  };
+  }, [getToken, handleInvalidToken, statusRefreshCount]);
 
   useEffect(() => {
+    const fetchAlertRules = async () => {
+      setAlertsMessage(null);
+      setAlertsBusy('rules');
+      try {
+        const token = await getToken?.();
+        if (!token) {
+          throw new Error('Sign in to load alert rules.');
+        }
+
+        const res = await fetch(`${API_BASE_URL}/api/alerts/rules`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.message || 'Failed to fetch alert rules');
+        }
+
+        setAlertRules({
+          daysBefore: data.daysBefore ?? 3,
+          channels: data.channels ?? ['email'],
+          enabled: data.enabled ?? true,
+          isDefault: data.isDefault,
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Failed to fetch alert rules';
+        setAlertsMessage(message);
+      } finally {
+        setAlertsBusy(null);
+      }
+    };
+
     fetchAlertRules();
-  }, [getToken]);
+  }, [getToken, rulesRefreshCount]);
 
   const updateAlertRules = async () => {
     setAlertsMessage(null);
@@ -466,7 +485,7 @@ export default function SettingsPage() {
 
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
-              onClick={fetchStatus}
+              onClick={() => setStatusRefreshCount((count) => count + 1)}
               disabled={busy === 'status'}
             >
               {busy === 'status' ? 'Refreshing...' : 'Refresh Status'}
@@ -588,7 +607,7 @@ export default function SettingsPage() {
               {alertsBusy === 'upcoming' ? 'Checking...' : 'Check Upcoming'}
             </button>
             <button
-              onClick={fetchAlertRules}
+              onClick={() => setRulesRefreshCount((count) => count + 1)}
               disabled={alertsBusy === 'rules'}
               className="px-3 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
             >

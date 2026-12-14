@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
@@ -106,44 +106,42 @@ const INITIAL_FORM_STATE: SubscriptionForm = {
   additionalNotes: '',
 };
 
-export default function UpdateSubscriptionModal({
+export default function UpdateSubscriptionModal(props: UpdateSubscriptionModalProps) {
+  if (!props.visible) return null;
+
+  return (
+    <UpdateSubscriptionForm key={props.subscriptionData?._id ?? 'empty'} {...props} />
+  );
+}
+
+function UpdateSubscriptionForm({
   subscriptionData,
   visible,
   onDismiss,
   onUpdate,
 }: UpdateSubscriptionModalProps) {
-  const [formState, setFormState] = useState<SubscriptionForm>(INITIAL_FORM_STATE);
+  const [formState, setFormState] = useState<SubscriptionForm>(() => {
+    if (!subscriptionData) return INITIAL_FORM_STATE;
+
+    return {
+      serviceName: subscriptionData.name,
+      price: subscriptionData.amount.toString(),
+      currencyType: subscriptionData.currency,
+      paymentCycle: subscriptionData.billingCycle,
+      serviceCategory: subscriptionData.category,
+      nextPaymentDate: new Date(subscriptionData.renewalDate),
+      isTrialPeriod: subscriptionData.isTrial,
+      trialExpiryDate: subscriptionData.trialEndsAt ? new Date(subscriptionData.trialEndsAt) : undefined,
+      subscriptionStatus: subscriptionData.status,
+      additionalNotes: '',
+    };
+  });
   const [validationErrors, setValidationErrors] = useState<ValidationErrors>({});
   const [operationState, setOperationState] = useState<OperationState>('idle');
   const [operationMessage, setOperationMessage] = useState('');
 
   const icon = useMemo(() => getServiceIcon(formState.serviceName), [formState.serviceName]);
   const colors = useMemo(() => getServiceColors(formState.serviceName), [formState.serviceName]);
-
-  // Initialize form with subscription data
-  useEffect(() => {
-    if (subscriptionData) {
-      setFormState({
-        serviceName: subscriptionData.name,
-        price: subscriptionData.amount.toString(),
-        currencyType: subscriptionData.currency,
-        paymentCycle: subscriptionData.billingCycle,
-        serviceCategory: subscriptionData.category,
-        nextPaymentDate: new Date(subscriptionData.renewalDate),
-        isTrialPeriod: subscriptionData.isTrial,
-        trialExpiryDate: subscriptionData.trialEndsAt ? new Date(subscriptionData.trialEndsAt) : undefined,
-        subscriptionStatus: subscriptionData.status,
-        additionalNotes: '',
-      });
-      resetOperationState();
-    }
-  }, [subscriptionData]);
-
-  const resetOperationState = useCallback(() => {
-    setValidationErrors({});
-    setOperationState('idle');
-    setOperationMessage('');
-  }, []);
 
   const validateFormData = useCallback((): boolean => {
     const errors: ValidationErrors = {};

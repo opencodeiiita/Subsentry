@@ -37,43 +37,44 @@ export default function RenewalsPage() {
   const [displayCurrency, setDisplayCurrency] = useState('USD');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  const fetchUpcoming = async () => {
-    setError(null);
-    setMessage(null);
-    setIsLoading(true);
-    try {
-      const token = await getToken?.();
-      if (!token) {
-        setError('Authentication required');
-        return;
-      }
-
-      const res = await fetch(`${API_BASE_URL}/api/alerts/upcoming`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.message || 'Failed to fetch upcoming renewals');
-      }
-
-      setUpcoming(Array.isArray(data.subscriptions) ? data.subscriptions : []);
-      setWindowDays(data.windowDays ?? 3);
-      if (data.message) {
-        setMessage(data.message);
-      }
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to fetch renewals';
-      setError(msg);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const [refreshCount, setRefreshCount] = useState(0);
 
   useEffect(() => {
+    const fetchUpcoming = async () => {
+      setError(null);
+      setMessage(null);
+      setIsLoading(true);
+      try {
+        const token = await getToken?.();
+        if (!token) {
+          setError('Authentication required');
+          return;
+        }
+
+        const res = await fetch(`${API_BASE_URL}/api/alerts/upcoming`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.message || 'Failed to fetch upcoming renewals');
+        }
+
+        setUpcoming(Array.isArray(data.subscriptions) ? data.subscriptions : []);
+        setWindowDays(data.windowDays ?? 3);
+        if (data.message) {
+          setMessage(data.message);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Failed to fetch renewals';
+        setError(msg);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
     fetchUpcoming();
-  }, [getToken]);
+  }, [getToken, refreshCount]);
 
   return (
     <DashboardLayout
@@ -101,7 +102,7 @@ export default function RenewalsPage() {
             ))}
           </select>
           <button
-            onClick={fetchUpcoming}
+            onClick={() => setRefreshCount((count) => count + 1)}
             className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-sm text-gray-300 hover:border-[#3a3a3a]"
           >
             <RefreshCw className="w-4 h-4" />
