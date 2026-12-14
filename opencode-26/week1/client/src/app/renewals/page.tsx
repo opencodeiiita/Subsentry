@@ -74,6 +74,8 @@ export default function RenewalsPage() {
   };
 
   useEffect(() => {
+    // Initial data load: the fetch helper sets loading/error state, which this rule flags.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchUpcoming();
   }, [getToken]);
 

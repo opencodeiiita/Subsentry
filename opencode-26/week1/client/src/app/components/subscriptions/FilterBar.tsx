@@ -57,29 +57,18 @@ const categoryOptions: { value: FilterCategory; label: string }[] = [
   { value: 'other', label: 'Other' },
 ];
 
-export default function FilterBar({
-  statusFilter,
-  billingCycleFilter,
-  categoryFilter,
-  onStatusChange,
-  onBillingCycleChange,
-  onCategoryChange,
-  onClearFilters,
-  activeFiltersCount,
-}: FilterBarProps) {
-  const [showMobileFilters, setShowMobileFilters] = useState(false);
-
-  const PillFilter = ({ 
-    options, 
-    value, 
-    onChange, 
-    label 
-  }: { 
-    options: { value: string; label: string }[]; 
-    value: string; 
-    onChange: (val: string) => void;
-    label: string;
-  }) => (
+function PillFilter({
+  options,
+  value,
+  onChange,
+  label,
+}: {
+  options: { value: string; label: string }[];
+  value: string;
+  onChange: (val: string) => void;
+  label: string;
+}) {
+  return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <motion.button
@@ -109,9 +98,17 @@ export default function FilterBar({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
 
-  // Quick Status Pills
-  const StatusPills = () => (
+// Quick Status Pills
+function StatusPills({
+  statusFilter,
+  onStatusChange,
+}: {
+  statusFilter: FilterStatus;
+  onStatusChange: (status: FilterStatus) => void;
+}) {
+  return (
     <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0a0a0a] border border-[#1a1a1a]">
       {statusOptions.map((option) => (
         <motion.button
@@ -131,6 +128,19 @@ export default function FilterBar({
       ))}
     </div>
   );
+}
+
+export default function FilterBar({
+  statusFilter,
+  billingCycleFilter,
+  categoryFilter,
+  onStatusChange,
+  onBillingCycleChange,
+  onCategoryChange,
+  onClearFilters,
+  activeFiltersCount,
+}: FilterBarProps) {
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   return (
     <div className="space-y-3">
@@ -142,7 +152,7 @@ export default function FilterBar({
         </div>
 
         {/* Status Pills - Quick Access */}
-        <StatusPills />
+        <StatusPills statusFilter={statusFilter} onStatusChange={onStatusChange} />
 
         {/* Billing Cycle Dropdown */}
         <PillFilter

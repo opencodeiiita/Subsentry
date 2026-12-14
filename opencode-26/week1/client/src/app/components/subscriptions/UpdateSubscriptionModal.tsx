@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
@@ -120,30 +120,27 @@ export default function UpdateSubscriptionModal({
   const icon = useMemo(() => getServiceIcon(formState.serviceName), [formState.serviceName]);
   const colors = useMemo(() => getServiceColors(formState.serviceName), [formState.serviceName]);
 
-  // Initialize form with subscription data
-  useEffect(() => {
-    if (subscriptionData) {
-      setFormState({
-        serviceName: subscriptionData.name,
-        price: subscriptionData.amount.toString(),
-        currencyType: subscriptionData.currency,
-        paymentCycle: subscriptionData.billingCycle,
-        serviceCategory: subscriptionData.category,
-        nextPaymentDate: new Date(subscriptionData.renewalDate),
-        isTrialPeriod: subscriptionData.isTrial,
-        trialExpiryDate: subscriptionData.trialEndsAt ? new Date(subscriptionData.trialEndsAt) : undefined,
-        subscriptionStatus: subscriptionData.status,
-        additionalNotes: '',
-      });
-      resetOperationState();
-    }
-  }, [subscriptionData]);
-
-  const resetOperationState = useCallback(() => {
+  // Re-initialise the form whenever a different subscription is opened.
+  // Done during render (not in an effect) so React doesn't render the stale form first.
+  const [syncedSubscription, setSyncedSubscription] = useState<typeof subscriptionData | null>(null);
+  if (subscriptionData && subscriptionData !== syncedSubscription) {
+    setSyncedSubscription(subscriptionData);
+    setFormState({
+      serviceName: subscriptionData.name,
+      price: subscriptionData.amount.toString(),
+      currencyType: subscriptionData.currency,
+      paymentCycle: subscriptionData.billingCycle,
+      serviceCategory: subscriptionData.category,
+      nextPaymentDate: new Date(subscriptionData.renewalDate),
+      isTrialPeriod: subscriptionData.isTrial,
+      trialExpiryDate: subscriptionData.trialEndsAt ? new Date(subscriptionData.trialEndsAt) : undefined,
+      subscriptionStatus: subscriptionData.status,
+      additionalNotes: '',
+    });
     setValidationErrors({});
     setOperationState('idle');
     setOperationMessage('');
-  }, []);
+  }
 
   const validateFormData = useCallback((): boolean => {
     const errors: ValidationErrors = {};

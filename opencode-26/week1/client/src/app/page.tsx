@@ -27,6 +27,8 @@ export default function Home() {
     const forceIntro = params.get('intro') === '1';
     const seen = window.localStorage.getItem(INTRO_STORAGE_KEY);
     if (forceIntro || !seen) {
+      // localStorage only exists in the browser, so this can't move into render without a hydration mismatch.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setShowIntro(true);
     }
   }, [isLoaded, isSignedIn, router]);
@@ -49,14 +51,14 @@ export default function Home() {
     if (!showIntro || typeof window === 'undefined') return;
 
     const controller = new AbortController();
-    setIsExiting(false);
-    setVideoError(false);
 
     fetch('/fintech-intro.mp4', { method: 'HEAD', signal: controller.signal })
       .then((res) => {
         if (!res.ok) {
           throw new Error('intro video missing');
         }
+        setIsExiting(false);
+        setVideoError(false);
       })
       .catch(() => {
         setVideoError(true);

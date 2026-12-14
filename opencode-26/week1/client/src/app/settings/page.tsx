@@ -63,7 +63,9 @@ export default function SettingsPage() {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const state = params.get('gmail');
+    // Browser-only value read once after mount; doing it during render would break hydration.
     if (state === 'success') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setGmailNotice({ message: 'Gmail connected successfully.', tone: 'success' });
     } else if (state === 'denied') {
       setGmailNotice({ message: 'Gmail access was denied.', tone: 'error' });
@@ -132,6 +134,8 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
+    // Initial data load: the fetch helper sets loading/error state, which this rule flags.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchStatus();
   }, [getToken]);
 
@@ -168,6 +172,8 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
+    // Initial data load: the fetch helper sets loading/error state, which this rule flags.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchAlertRules();
   }, [getToken]);
 

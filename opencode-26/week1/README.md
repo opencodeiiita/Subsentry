@@ -42,3 +42,29 @@ npm run dev
 ```
 
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
+
+---
+
+## Tests & CI
+
+### Backend tests (`server/`)
+
+```bash
+cd opencode-26/week1/server
+npm install
+npm test            # run once (Vitest + Supertest)
+npm run test:watch  # re-run on file changes
+```
+
+Tests live in `server/tests/` and import `src/app.js` directly, so they need **no MongoDB, Clerk or Google credentials**.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request and push to `main` that touches `opencode-26/week1/`:
+
+| Job | Steps |
+|-----|-------|
+| `client` | install, `npm run lint`, `npx tsc --noEmit`, `npm run build` (Clerk placeholder keys when secrets are unavailable, e.g. on fork PRs) |
+| `server` | install, `npm test` |
+
+Run the same checks locally before opening a PR.
