@@ -42,3 +42,13 @@ npm run dev
 ```
 
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
+
+
+### Running Tests (`server/`)
+
+```bash
+cd opencode-26/week1/server
+npm test
+```
+
+Runs the Vitest suite (including `tests/health.test.js` against `src/app.js`) without requiring a live MongoDB connection.
