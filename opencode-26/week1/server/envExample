@@ -12,3 +12,14 @@ TOKEN_ENCRYPTION_KEY=
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
 
+# Clerk authentication (REQUIRED for protected routes)
+# Provide EITHER CLERK_JWT_KEY (PEM public key from Clerk Dashboard -> API Keys)
+# OR CLERK_ISSUER (e.g. https://your-app.clerk.accounts.dev) so the JWKS
+# endpoint https://<issuer>/.well-known/jwks.json can be used. CLERK_JWKS_URL
+# may be set explicitly to override the derived URL.
+# CLERK_JWT_KEY=-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----
+# CLERK_ISSUER=
+# CLERK_JWKS_URL=
+# Optional comma-separated list of allowed azp (authorized party) origins
+# CLERK_AUTHORIZED_PARTIES=http://localhost:3000
+
