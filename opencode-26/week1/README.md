@@ -42,3 +42,32 @@ npm run dev
 ```
 
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
+
+---
+
+## Testing & CI
+
+### Backend Tests (`server/`)
+
+The backend uses **Vitest** and **Supertest** with native ESM support (no live MongoDB connection required for baseline route tests):
+
+```bash
+cd opencode-26/week1/server
+npm test          # single CI run (vitest run)
+npm run test:watch # watch mode during local development
+```
+
+### Frontend Verification (`client/`)
+
+```bash
+cd opencode-26/week1/client
+npm run lint
+npx tsc --noEmit
+npm run build
+```
+
+### GitHub Actions CI
+
+Every push and pull request targeting `main` automatically runs `.github/workflows/ci.yml` with two independent jobs:
+- **`server`**: `npm ci` + `npm test`
+- **`client`**: `npm ci` + `npm run lint` + `npx tsc --noEmit` + `npm run build` (using a non-secret placeholder Clerk publishable key)
