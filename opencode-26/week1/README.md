@@ -41,4 +41,11 @@ cp envExample .env
 npm run dev
 ```
 
+Run backend unit/smoke tests:
+
+```bash
+cd opencode-26/week1/server
+npm test
+```
+
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
