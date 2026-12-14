@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { getRules, updateRules, getUpcoming } from '../controllers/alerts.controller.js';
-import attachUser from '../middleware/attachUser.js';
+import requireAuth from '../middleware/requireAuth.js';
 
 const router = Router();
 
-// Protect all routes
-router.use(attachUser);
+// Protect all routes (attachUser runs app-wide in app.js)
+router.use(requireAuth);
 
 // Rules Management
 router.get('/rules', getRules);
