@@ -12,3 +12,10 @@ TOKEN_ENCRYPTION_KEY=
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
 
+
+# Clerk Authentication
+CLERK_SECRET_KEY=
+CLERK_ISSUER=
+CLERK_AUTHORIZED_PARTIES=http://localhost:3000
+# Optional: Clerk JWT public key (PEM format)
+CLERK_JWT_KEY=

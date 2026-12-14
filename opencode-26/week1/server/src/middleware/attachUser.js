@@ -1,32 +1,54 @@
-const decodeJwtPayload = (token) => {
-  const parts = token.split('.');
-  if (parts.length !== 3) {
-    return null;
-  }
+import { verifyToken } from '@clerk/backend';
 
-  try {
-    const payload = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = payload.padEnd(payload.length + (4 - (payload.length % 4)) % 4, '=');
-    const json = Buffer.from(padded, 'base64').toString('utf-8');
-    return JSON.parse(json);
-  } catch {
-    return null;
-  }
-};
-
-const attachUser = (req, _res, next) => {
+const attachUser = async (req, _res, next) => {
   const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
 
-  if (token) {
-    const payload = decodeJwtPayload(token);
-    const userId = payload?.sub || payload?.userId || payload?.uid || token;
-    req.user = { id: userId };
-  } else if (req.headers['x-user-id']) {
-    req.user = { id: req.headers['x-user-id'] };
+  // No Bearer token: leave req.user unset.
+  // Public routes must remain accessible.
+  if (!match) {
+    return next();
   }
 
-  next();
+  const token = match[1].trim();
+
+  if (!token) {
+    return next();
+  }
+
+  const jwtKey = process.env.CLERK_JWT_KEY;
+  const secretKey = process.env.CLERK_SECRET_KEY;
+  const issuer = process.env.CLERK_ISSUER;
+  // Fail closed if verification configuration is incomplete.
+  if ((!jwtKey && !secretKey) || !issuer) {
+    return next();
+  }
+
+  const authorizedParties = process.env.CLERK_AUTHORIZED_PARTIES
+    ?.split(',')
+    .map((party) => party.trim())
+    .filter(Boolean);
+
+  const options = {
+    ...(jwtKey ? { jwtKey } : { secretKey }),
+    issuer,
+    clockSkewInMs: 5000,
+    ...(authorizedParties?.length ? { authorizedParties } : {}),
+  };
+
+    try {
+    const result = await verifyToken(token, options);
+
+    if (result.errors?.length || typeof result.sub !== 'string' || !result.sub.trim()) {
+      return next();
+    }
+
+    req.user = { id: result.sub };
+    return next();
+  } catch {
+    // Invalid, expired, or forged tokens never create an authenticated user.
+    return next();
+  }
 };
 
 export default attachUser;
