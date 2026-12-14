@@ -35,7 +35,7 @@ jobs:
           if [ -f package-lock.json ]; then
             npm ci
           else
-            npm install --no-audit --no-fund --legacy-peer-deps
+            npm install --no-audit --no-fund
           fi
 
       - name: Run server test suite
