@@ -42,3 +42,38 @@ npm run dev
 ```
 
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
+
+---
+
+## Tests & CI
+
+### Backend tests (`server/`)
+
+The backend uses [Vitest](https://vitest.dev/) and [Supertest](https://github.com/ladjs/supertest). Tests import `src/app.js` directly, so they need no MongoDB connection and no `.env` file.
+
+```bash
+cd opencode-26/week1/server
+npm install
+npm test            # single run
+npm run test:watch  # re-run on file changes
+```
+
+Tests live in `server/tests/` and match `*.test.js`.
+
+### Continuous integration
+
+[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs on every pull request and on pushes to `main` that touch `opencode-26/week1/`:
+
+| Job | Steps |
+| --- | --- |
+| Client | `npm install` → `npm run lint` → `npx tsc --noEmit` → `npm run build` |
+| Server | `npm install` → `npm test` |
+
+Run the same checks locally before opening a PR:
+
+```bash
+cd opencode-26/week1/client
+npm run lint && npx tsc --noEmit && npm run build
+```
+
+> Lockfiles are gitignored in this repo, so CI uses `npm install` rather than `npm ci`. The client build needs no Clerk keys.
