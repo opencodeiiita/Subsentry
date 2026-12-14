@@ -6,8 +6,14 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:5000/api/gmail/callback
 
-# Token encryption (generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+# Token encryption - REQUIRED, exactly 32 bytes as 64 hex chars.
+# Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+# The server refuses to start if this is missing, non-hex, or not 64 chars.
 TOKEN_ENCRYPTION_KEY=
+
+# Optional: previous encryption key (64 hex chars) used ONLY to decrypt legacy
+# tokens during a zero-downtime key rotation. See docs/SECURITY_KEY_ROTATION.md
+TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000

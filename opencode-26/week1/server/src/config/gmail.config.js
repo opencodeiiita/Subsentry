@@ -1,5 +1,14 @@
 import { google } from 'googleapis';
 import crypto from 'crypto';
+import {
+    encryptToken,
+    decryptToken,
+    isLegacyToken,
+    reencryptToken,
+} from './tokenCrypto.js';
+
+// Re-exported so existing importers keep working; implementation lives in tokenCrypto.js
+export { encryptToken, decryptToken, isLegacyToken, reencryptToken };
 
 /**
  * Gmail OAuth Configuration
@@ -12,27 +21,6 @@ const GMAIL_SCOPES = [
     'https://www.googleapis.com/auth/gmail.readonly',
     'https://www.googleapis.com/auth/userinfo.email',
 ];
-
-// Encryption settings for token storage
-const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
-const IV_LENGTH = 16;
-const AUTH_TAG_LENGTH = 16;
-
-/**
- * Get encryption key from environment
- * Falls back to derivation from client secret if not set
- */
-const getEncryptionKey = () => {
-    if (process.env.TOKEN_ENCRYPTION_KEY) {
-        const key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY, 'hex');
-        if (key.length === 32) return key;
-    }
-    // Derive key from client secret as fallback
-    return crypto
-        .createHash('sha256')
-        .update(process.env.GOOGLE_CLIENT_SECRET || 'default-key')
-        .digest();
-};
 
 /**
  * Create OAuth2 client instance
@@ -95,48 +83,6 @@ export const refreshAccessToken = async (refreshToken) => {
     oauth2Client.setCredentials({ refresh_token: decryptedRefreshToken });
     const { credentials } = await oauth2Client.refreshAccessToken();
     return credentials;
-};
-
-/**
- * Encrypt token for secure database storage
- * @param {string} token - Plain text token
- */
-export const encryptToken = (token) => {
-    const key = getEncryptionKey();
-    const iv = crypto.randomBytes(IV_LENGTH);
-    const cipher = crypto.createCipheriv(ENCRYPTION_ALGORITHM, key, iv);
-
-    let encrypted = cipher.update(token, 'utf8', 'hex');
-    encrypted += cipher.final('hex');
-    const authTag = cipher.getAuthTag();
-
-    // Format: iv:authTag:encryptedData
-    return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
-};
-
-/**
- * Decrypt token from database storage
- * @param {string} encryptedToken - Encrypted token string
- */
-export const decryptToken = (encryptedToken) => {
-    const key = getEncryptionKey();
-    const parts = encryptedToken.split(':');
-
-    if (parts.length !== 3) {
-        throw new Error('Invalid encrypted token format');
-    }
-
-    const iv = Buffer.from(parts[0], 'hex');
-    const authTag = Buffer.from(parts[1], 'hex');
-    const encryptedData = parts[2];
-
-    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
-    decipher.setAuthTag(authTag);
-
-    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-
-    return decrypted;
 };
 
 /**

@@ -5,6 +5,7 @@ import {
     decryptToken,
     refreshAccessToken,
     encryptToken,
+    isLegacyToken,
 } from '../config/gmail.config.js';
 
 /**
@@ -86,6 +87,14 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
     let accessToken;
     try {
         accessToken = decryptToken(gmailToken.accessToken);
+
+        // Lazy migration: rewrite legacy ciphertext in the versioned v2 format
+        if (isLegacyToken(gmailToken.accessToken)) {
+            gmailToken.accessToken = encryptToken(accessToken);
+            await gmailToken.save().catch((err) =>
+                console.warn('[Gmail] Failed to migrate token to v2 format:', err?.message)
+            );
+        }
     } catch (error) {
         if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
             return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
