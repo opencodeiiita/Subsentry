@@ -114,6 +114,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/epsilon-rbtcs.png?size=80" width="48" alt="epsilon-rbtcs avatar"> | **Ankit Bhadra** | Second year AIML undergrad | [@epsilon-rbtcs>](https://github.com/epsilon-rbtcs) |
 | <img src="https://github.com/AKIB2005.png?size=80" width="48" alt="AKIB2005 avatar"> | **Akib Shaikh** | CSE student, full-stack developer and open-source contributor. | [@AKIB2005](https://github.com/AKIB2005) |
 | <img src="https://github.com/VyomVyas4765.png?size=80" width="48" alt="VyomVyas4765 avatar"> | **Vyom Vyas** | Tech enthusiast, chess player and fitness lover who enjoys building things and learning new technologies | [@VyomVyas4765](https://github.com/VyomVyas4765) |
+| <img src="https://github.com/NITISH-027.png?size=80" width="48" alt="NITISH-027 avatar"> | **Nitish Prabagaran** | Second-year CSE student at Panimalar Engineering College, interested in AI/ML and open source | [@NITISH-027](https://github.com/NITISH-027) |
 ---
 
 ## 🧩 Notes
