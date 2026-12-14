@@ -2,6 +2,8 @@
 
 import { ShimmerButton } from '@/components/ui/aceternity';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { EmptyState } from '@/components/ui/empty-state';
 import {
   Subscription,
   deleteSubscription,
@@ -11,12 +13,11 @@ import {
 import { cn, CURRENCY_OPTIONS } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { CreditCard, RefreshCw, SearchX } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
 import {
-  EmptyState,
   FilterBar,
   FilterBillingCycle,
   FilterCategory,
@@ -255,26 +256,56 @@ export default function SubscriptionsPage() {
             disabled={isLoading}
             title="Refresh"
           >
-            <RefreshCw className={cn('w-4 h-4', isLoading && 'animate-spin')} />
+            <RefreshCw className={cn('w-4 h-4', isLoading && 'motion-safe:animate-spin')} />
           </Button>
 
           <Link href="/subscriptions/new" className="ml-auto">
             <ShimmerButton className="flex items-center gap-2 h-10 px-4">
-              <span className="hidden sm:inline">+ Add New</span>
+              <span className="sm:hidden" aria-hidden="true">+</span>
+<span className="sr-only sm:not-sr-only">+ Add New</span>
             </ShimmerButton>
           </Link>
         </div>
       </div>
 
       {/* Content */}
-      {isLoading ? (
-        <div className="flex items-center justify-center py-20">
-          <div className="flex flex-col items-center gap-4">
-            <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
-            <p className="text-gray-400">Loading your subscriptions...</p>
+    {isLoading ? (
+        <div role="status" aria-live="polite">
+          <span className="sr-only">Loading your subscriptions...</span>
+          <Skeleton className="h-4 w-40 mb-4" />
+          <div
+            className={cn(
+              view === 'grid'
+                ? 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4'
+                : 'flex flex-col gap-3'
+            )}
+          >
+            {Array.from({ length: 6 }).map((_, index) => (
+              <div
+                key={index}
+                aria-hidden="true"
+                className="rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] p-5"
+              >
+                <div className="flex items-center gap-3">
+                  <Skeleton className="h-12 w-12 rounded-xl shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-4 w-3/4" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
+                </div>
+                {view === 'grid' && (
+                  <div className="mt-5 space-y-4">
+                    <Skeleton className="h-8 w-28" />
+                    <Skeleton className="h-4 w-full" />
+                    <Skeleton className="h-4 w-2/3" />
+                    <Skeleton className="h-8 w-full" />
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </div>
-      ) : error ? (
+   ) : error ? (
         <div className="flex items-center justify-center py-20">
           <div className="text-center">
             <p className="text-red-400 mb-4">{error}</p>
@@ -288,19 +319,30 @@ export default function SubscriptionsPage() {
         </div>
       ) : filteredAndSortedSubscriptions.length === 0 ? (
         subscriptions.length === 0 ? (
-          <EmptyState />
+          <EmptyState
+            icon={CreditCard}
+            title="No subscriptions yet"
+            description="Add your first subscription to start tracking recurring payments."
+            action={
+              <Link
+                href="/subscriptions/new"
+                className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-white text-black text-sm font-medium hover:bg-gray-200 transition-colors"
+              >
+                + Add Subscription
+              </Link>
+            }
+          />
         ) : (
-          <div className="flex flex-col items-center justify-center py-16">
-            <p className="text-gray-400 mb-4">
-              No subscriptions match your filters
-            </p>
-            <button
-              onClick={clearFilters}
-              className="px-4 py-2 bg-[#1a1a1a] text-white rounded-lg hover:bg-[#2a2a2a] transition-colors"
-            >
-              Clear Filters
-            </button>
-          </div>
+          <EmptyState
+            icon={SearchX}
+            title="No matching subscriptions"
+            description="Try clearing your filters to see all subscriptions."
+            action={
+              <Button variant="secondary" onClick={clearFilters}>
+                Clear Filters
+              </Button>
+            }
+          />
         )
       ) : (
         <>
