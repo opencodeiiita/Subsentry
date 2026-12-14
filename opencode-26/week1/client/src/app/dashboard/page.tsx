@@ -16,13 +16,15 @@ import { useAuth } from '@clerk/nextjs';
 import {
   AlertTriangle,
   ArrowRight,
-  Loader2,
+  CreditCard,
   Plus,
   TrendingUp,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton } from '@/components/ui/skeleton';
 import SummaryWidgets from './SummaryWidgets';
 import UpcomingRenewals from './UpcomingRenewals';
 
@@ -103,11 +105,20 @@ export default function Dashboard() {
         title="Dashboard"
         subtitle="Overview of your subscriptions"
       >
-        <div className="flex items-center justify-center py-20">
-          <div className="flex flex-col items-center gap-4">
-            <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
-            <p className="text-gray-400">Loading dashboard...</p>
-          </div>
+        {/* Welcome banner skeleton */}
+        <Skeleton className="mb-6 h-28 w-full rounded-2xl" />
+
+        {/* Summary widgets skeleton */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-28 w-full rounded-xl" />
+          ))}
+        </div>
+
+        {/* Content grid skeleton */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <Skeleton className="lg:col-span-2 h-72 w-full rounded-xl" />
+          <Skeleton className="h-72 w-full rounded-xl" />
         </div>
       </DashboardLayout>
     );
@@ -191,15 +202,20 @@ export default function Dashboard() {
           </div>
 
           {recentSubscriptions.length === 0 ? (
-            <div className="text-center py-8">
-              <p className="text-gray-400">No active subscriptions</p>
-              <Link
-                href="/subscriptions"
-                className="text-blue-400 hover:text-blue-300 text-sm mt-2 inline-block"
-              >
-                Add your first subscription
-              </Link>
-            </div>
+            <EmptyState
+              icon={CreditCard}
+              title="No active subscriptions"
+              description="Track your recurring spends by adding your first subscription."
+              action={
+                <Link
+                  href="/subscriptions"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add your first subscription
+                </Link>
+              }
+            />
           ) : (
             <div className="space-y-3">
               {recentSubscriptions.map((sub) => {
