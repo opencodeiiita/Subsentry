@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
@@ -93,57 +93,37 @@ const STATUS_OPTIONS = [
   { value: 'cancelled', label: 'Cancelled' },
 ];
 
-const INITIAL_FORM_STATE: SubscriptionForm = {
-  serviceName: '',
-  price: '',
-  currencyType: 'USD',
-  paymentCycle: '',
-  serviceCategory: '',
-  nextPaymentDate: undefined,
-  isTrialPeriod: false,
-  trialExpiryDate: undefined,
-  subscriptionStatus: 'active',
-  additionalNotes: '',
-};
+export default function UpdateSubscriptionModal(props: UpdateSubscriptionModalProps) {
+  const { subscriptionData } = props;
+  if (!subscriptionData) return null;
 
-export default function UpdateSubscriptionModal({
+  return <SubscriptionEditor key={subscriptionData._id} {...props} subscriptionData={subscriptionData} />;
+}
+
+function SubscriptionEditor({
   subscriptionData,
   visible,
   onDismiss,
   onUpdate,
-}: UpdateSubscriptionModalProps) {
-  const [formState, setFormState] = useState<SubscriptionForm>(INITIAL_FORM_STATE);
+}: UpdateSubscriptionModalProps & { subscriptionData: Subscription }) {
+  const [formState, setFormState] = useState<SubscriptionForm>(() => ({
+    serviceName: subscriptionData.name,
+    price: subscriptionData.amount.toString(),
+    currencyType: subscriptionData.currency,
+    paymentCycle: subscriptionData.billingCycle,
+    serviceCategory: subscriptionData.category,
+    nextPaymentDate: new Date(subscriptionData.renewalDate),
+    isTrialPeriod: subscriptionData.isTrial,
+    trialExpiryDate: subscriptionData.trialEndsAt ? new Date(subscriptionData.trialEndsAt) : undefined,
+    subscriptionStatus: subscriptionData.status,
+    additionalNotes: '',
+  }));
   const [validationErrors, setValidationErrors] = useState<ValidationErrors>({});
   const [operationState, setOperationState] = useState<OperationState>('idle');
   const [operationMessage, setOperationMessage] = useState('');
 
   const icon = useMemo(() => getServiceIcon(formState.serviceName), [formState.serviceName]);
   const colors = useMemo(() => getServiceColors(formState.serviceName), [formState.serviceName]);
-
-  // Initialize form with subscription data
-  useEffect(() => {
-    if (subscriptionData) {
-      setFormState({
-        serviceName: subscriptionData.name,
-        price: subscriptionData.amount.toString(),
-        currencyType: subscriptionData.currency,
-        paymentCycle: subscriptionData.billingCycle,
-        serviceCategory: subscriptionData.category,
-        nextPaymentDate: new Date(subscriptionData.renewalDate),
-        isTrialPeriod: subscriptionData.isTrial,
-        trialExpiryDate: subscriptionData.trialEndsAt ? new Date(subscriptionData.trialEndsAt) : undefined,
-        subscriptionStatus: subscriptionData.status,
-        additionalNotes: '',
-      });
-      resetOperationState();
-    }
-  }, [subscriptionData]);
-
-  const resetOperationState = useCallback(() => {
-    setValidationErrors({});
-    setOperationState('idle');
-    setOperationMessage('');
-  }, []);
 
   const validateFormData = useCallback((): boolean => {
     const errors: ValidationErrors = {};
@@ -198,7 +178,7 @@ export default function UpdateSubscriptionModal({
     async (e: React.FormEvent) => {
       e.preventDefault();
 
-      if (!validateFormData() || !subscriptionData) return;
+      if (!validateFormData()) return;
 
       setOperationState('processing');
       setOperationMessage('');

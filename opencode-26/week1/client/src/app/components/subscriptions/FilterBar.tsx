@@ -57,6 +57,47 @@ const categoryOptions: { value: FilterCategory; label: string }[] = [
   { value: 'other', label: 'Other' },
 ];
 
+const PillFilter = ({
+  options,
+  value,
+  onChange,
+  label
+}: {
+  options: { value: string; label: string }[];
+  value: string;
+  onChange: (val: string) => void;
+  label: string;
+}) => (
+  <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <motion.button
+        whileHover={{ scale: 1.02 }}
+        whileTap={{ scale: 0.98 }}
+        className={cn(
+          'flex items-center gap-2 px-3 py-2 text-sm rounded-full border transition-all',
+          value !== 'all'
+            ? 'bg-blue-500/10 border-blue-500/50 text-blue-400 shadow-[0_0_10px_rgba(59,130,246,0.2)]'
+            : 'bg-[#0f0f0f] border-[#2a2a2a] text-gray-300 hover:border-[#3a3a3a]'
+        )}
+      >
+        {options.find(o => o.value === value)?.label || label}
+        <ChevronDown className="w-3 h-3" />
+      </motion.button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="start" className="w-48">
+      <DropdownMenuLabel>{label}</DropdownMenuLabel>
+      <DropdownMenuSeparator />
+      <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+        {options.map((option) => (
+          <DropdownMenuRadioItem key={option.value} value={option.value}>
+            {option.label}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuContent>
+  </DropdownMenu>
+);
+
 export default function FilterBar({
   statusFilter,
   billingCycleFilter,
@@ -69,49 +110,8 @@ export default function FilterBar({
 }: FilterBarProps) {
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
-  const PillFilter = ({ 
-    options, 
-    value, 
-    onChange, 
-    label 
-  }: { 
-    options: { value: string; label: string }[]; 
-    value: string; 
-    onChange: (val: string) => void;
-    label: string;
-  }) => (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <motion.button
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-          className={cn(
-            'flex items-center gap-2 px-3 py-2 text-sm rounded-full border transition-all',
-            value !== 'all'
-              ? 'bg-blue-500/10 border-blue-500/50 text-blue-400 shadow-[0_0_10px_rgba(59,130,246,0.2)]'
-              : 'bg-[#0f0f0f] border-[#2a2a2a] text-gray-300 hover:border-[#3a3a3a]'
-          )}
-        >
-          {options.find(o => o.value === value)?.label || label}
-          <ChevronDown className="w-3 h-3" />
-        </motion.button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-48">
-        <DropdownMenuLabel>{label}</DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
-          {options.map((option) => (
-            <DropdownMenuRadioItem key={option.value} value={option.value}>
-              {option.label}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-
   // Quick Status Pills
-  const StatusPills = () => (
+  const statusPills = (
     <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0a0a0a] border border-[#1a1a1a]">
       {statusOptions.map((option) => (
         <motion.button
@@ -142,7 +142,7 @@ export default function FilterBar({
         </div>
 
         {/* Status Pills - Quick Access */}
-        <StatusPills />
+        {statusPills}
 
         {/* Billing Cycle Dropdown */}
         <PillFilter
