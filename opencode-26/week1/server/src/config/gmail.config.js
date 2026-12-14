@@ -18,20 +18,20 @@ const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
 
-/**
- * Get encryption key from environment
- * Falls back to derivation from client secret if not set
- */
-const getEncryptionKey = () => {
-    if (process.env.TOKEN_ENCRYPTION_KEY) {
-        const key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY, 'hex');
-        if (key.length === 32) return key;
+const getEncryptionKey = (name = 'TOKEN_ENCRYPTION_KEY') => {
+    const value = process.env[name];
+    // Buffer.from silently truncates invalid hex, so validate before decoding.
+    if (!value || !/^[0-9a-fA-F]{64}$/.test(value)) {
+        throw new Error(`${name} must contain exactly 64 hex characters (32 bytes)`);
     }
-    // Derive key from client secret as fallback
-    return crypto
-        .createHash('sha256')
-        .update(process.env.GOOGLE_CLIENT_SECRET || 'default-key')
-        .digest();
+    return Buffer.from(value, 'hex');
+};
+
+export const validateEncryptionKeys = () => {
+    getEncryptionKey();
+    if (process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS) {
+        getEncryptionKey('TOKEN_ENCRYPTION_KEY_PREVIOUS');
+    }
 };
 
 /**
@@ -114,29 +114,52 @@ export const encryptToken = (token) => {
     return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
 };
 
-/**
- * Decrypt token from database storage
- * @param {string} encryptedToken - Encrypted token string
- */
-export const decryptToken = (encryptedToken) => {
+const readToken = (encryptedToken) => {
     const key = getEncryptionKey();
-    const parts = encryptedToken.split(':');
-
-    if (parts.length !== 3) {
+    const [ivHex, tagHex, data, extra] = encryptedToken.split(':');
+    if (extra !== undefined || data === undefined ||
+        ivHex.length !== IV_LENGTH * 2 || tagHex.length !== AUTH_TAG_LENGTH * 2 ||
+        data.length % 2 !== 0 || /[^0-9a-f]/i.test(ivHex + tagHex + data)) {
         throw new Error('Invalid encrypted token format');
     }
 
-    const iv = Buffer.from(parts[0], 'hex');
-    const authTag = Buffer.from(parts[1], 'hex');
-    const encryptedData = parts[2];
+    const iv = Buffer.from(ivHex, 'hex');
+    const tag = Buffer.from(tagHex, 'hex');
+    const decrypt = (candidate) => {
+        const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, candidate, iv);
+        decipher.setAuthTag(tag);
+        return decipher.update(data, 'hex', 'utf8') + decipher.final('utf8');
+    };
 
-    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
-    decipher.setAuthTag(authTag);
+    try {
+        return { token: decrypt(key), needsRotation: false };
+    } catch (error) {
+        if (!process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS) throw error;
+        const previous = getEncryptionKey('TOKEN_ENCRYPTION_KEY_PREVIOUS');
+        return { token: decrypt(previous), needsRotation: true };
+    }
+};
 
-    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
+export const decryptToken = (encryptedToken) => readToken(encryptedToken).token;
 
-    return decrypted;
+// Both Gmail callers load a single record before using its tokens.
+export const rotateGmailTokens = (schema) => {
+    if (!schema.path('accessToken') || !schema.path('refreshToken')) return;
+    schema.post('findOne', async function (record) {
+        if (this.model.modelName !== 'GmailToken' || !record) return;
+        const { _id, accessToken, refreshToken } = record;
+        if (!_id || !accessToken || !refreshToken) return;
+
+        const changes = {};
+        for (const field of ['accessToken', 'refreshToken']) {
+            const { token, needsRotation } = readToken(record[field]);
+            if (needsRotation) changes[field] = encryptToken(token);
+        }
+        if (!Object.keys(changes).length) return;
+
+        // A concurrent refresh or reconnect must win over this migration.
+        await this.model.updateOne({ _id, accessToken, refreshToken }, { $set: changes });
+    });
 };
 
 /**
