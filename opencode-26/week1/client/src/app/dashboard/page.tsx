@@ -1,5 +1,7 @@
 'use client';
 
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Subscription } from '@/lib/api';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
 import {
@@ -16,7 +18,7 @@ import { useAuth } from '@clerk/nextjs';
 import {
   AlertTriangle,
   ArrowRight,
-  Loader2,
+  CalendarClock,
   Plus,
   TrendingUp,
 } from 'lucide-react';
@@ -103,10 +105,34 @@ export default function Dashboard() {
         title="Dashboard"
         subtitle="Overview of your subscriptions"
       >
-        <div className="flex items-center justify-center py-20">
-          <div className="flex flex-col items-center gap-4">
-            <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
-            <p className="text-gray-400">Loading dashboard...</p>
+        <div role="status" className="space-y-6">
+          <span className="sr-only">Loading dashboard...</span>
+          <div className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
+            <Skeleton className="h-6 w-48 mb-2" />
+            <Skeleton className="h-4 w-72" />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]"
+              >
+                <Skeleton className="h-4 w-28 mb-4" />
+                <Skeleton className="h-7 w-24" />
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 bg-[#0f0f0f] rounded-xl border border-[#1a1a1a] p-6 space-y-4">
+              <Skeleton className="h-6 w-40" />
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <Skeleton key={idx} className="h-16 w-full rounded-xl" />
+              ))}
+            </div>
+            <div className="bg-[#0f0f0f] rounded-xl border border-[#1a1a1a] p-6 space-y-4">
+              <Skeleton className="h-6 w-32" />
+              <Skeleton className="h-40 w-full rounded-xl" />
+            </div>
           </div>
         </div>
       </DashboardLayout>
@@ -191,15 +217,20 @@ export default function Dashboard() {
           </div>
 
           {recentSubscriptions.length === 0 ? (
-            <div className="text-center py-8">
-              <p className="text-gray-400">No active subscriptions</p>
-              <Link
-                href="/subscriptions"
-                className="text-blue-400 hover:text-blue-300 text-sm mt-2 inline-block"
-              >
-                Add your first subscription
-              </Link>
-            </div>
+            <EmptyState
+              icon={CalendarClock}
+              title="No active subscriptions"
+              description="Add your recurring subscriptions or connect Gmail to track upcoming renewals here."
+              action={
+                <Link
+                  href="/subscriptions"
+                  className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-medium text-black hover:bg-gray-200 transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add your first subscription
+                </Link>
+              }
+            />
           ) : (
             <div className="space-y-3">
               {recentSubscriptions.map((sub) => {
