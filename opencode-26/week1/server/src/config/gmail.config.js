@@ -22,16 +22,20 @@ const AUTH_TAG_LENGTH = 16;
  * Get encryption key from environment
  * Falls back to derivation from client secret if not set
  */
-const getEncryptionKey = () => {
-    if (process.env.TOKEN_ENCRYPTION_KEY) {
-        const key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY, 'hex');
-        if (key.length === 32) return key;
+export const getEncryptionKey = () => {
+   const val=process.env.TOKEN_ENCRYPTION_KEY;
+   if(!val) {
+    throw new Error("TOKEN_ENCRYPTION_KEY is not set in .env file");
+   }
+    if (val.length !== 64) {
+        throw new Error("TOKEN_ENCRYPTION_KEY must be 64 characters");
     }
-    // Derive key from client secret as fallback
-    return crypto
-        .createHash('sha256')
-        .update(process.env.GOOGLE_CLIENT_SECRET || 'default-key')
-        .digest();
+    for (let i = 0; i < val.length; i++) {
+        if (!"0123456789abcdefABCDEF".includes(val[i])) {
+            throw new Error("TOKEN_ENCRYPTION_KEY has non hex characters");
+        }
+    }
+    return Buffer.from(val,'hex');
 };
 
 /**
