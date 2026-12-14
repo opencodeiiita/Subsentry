@@ -12,10 +12,18 @@ TOKEN_ENCRYPTION_KEY=
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
 
-# Clerk JWT verification
+# Clerk JWT verification. At least one of the two keys below is required:
+# without one, every request carrying a bearer token is rejected with 401.
+# CLERK_JWT_KEY: PEM public key from the Clerk dashboard (JWT Verification Key). Preferred, needs no network access.
+# CLERK_SECRET_KEY: Clerk secret key (sk_test_... / sk_live_...). Signing keys are fetched from Clerk when needed.
 CLERK_SECRET_KEY=
 CLERK_JWT_KEY=
+# Origins accepted in the token's azp claim (comma-separated). Must include the
+# deployed client origin, otherwise every token is rejected. Leave empty to skip
+# the check (not recommended outside local development).
 CLERK_AUTHORIZED_PARTIES=http://localhost:3000
+# Expected token issuer, e.g. https://your-app.clerk.accounts.dev. Leave empty to skip the check.
 CLERK_ISSUER=
+# Allowed clock difference in milliseconds (default 5000)
 CLERK_CLOCK_SKEW_MS=5000
 

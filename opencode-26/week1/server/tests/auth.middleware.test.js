@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
-import attachUser from '../src/middleware/attachUser.js';
+import attachUser, { checkAuthConfig, logVerificationFailure } from '../src/middleware/attachUser.js';
+import { TokenVerificationErrorReason } from '@clerk/backend/errors';
 import requireAuth from '../src/middleware/requireAuth.js';
 import app from '../src/app.js';
 
@@ -38,6 +39,19 @@ const signJwt = (payload, signingKey = privateKey, headerOverrides = {}) => {
 
   return `${signingInput}.${toBase64Url(signature)}`;
 };
+
+// A session token as Clerk issues it for this app, with claims open to overrides
+const buildToken = (claims = {}, signingKey = privateKey) =>
+  signJwt(
+    {
+      sub: 'user_2abc123',
+      iss: 'https://clerk.example.com',
+      azp: 'http://localhost:3000',
+      exp: Math.floor(Date.now() / 1000) + 300,
+      ...claims,
+    },
+    signingKey
+  );
 
 const createMockRes = () => {
   const res = {
@@ -79,6 +93,50 @@ const withEnv = async (overrides, fn) => {
   }
 };
 
+// Collects everything written to the console while fn runs
+const captureLogs = async (fn) => {
+  const original = { log: console.log, warn: console.warn, error: console.error };
+  const entries = [];
+  const record = (level) => (...args) => {
+    entries.push({ level, text: args.map(String).join(' ') });
+  };
+
+  console.log = record('log');
+  console.warn = record('warn');
+  console.error = record('error');
+
+  try {
+    await fn();
+  } finally {
+    Object.assign(console, original);
+  }
+
+  return entries;
+};
+
+const runAttachUser = async (authorization, extraHeaders = {}) => {
+  const req = { headers: { authorization, ...extraHeaders } };
+  const res = createMockRes();
+  let nextCalled = false;
+
+  await attachUser(req, res, () => {
+    nextCalled = true;
+  });
+
+  return { req, res, nextCalled };
+};
+
+const withServer = async (fn) => {
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+  try {
+    return await fn(`http://127.0.0.1:${server.address().port}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+};
+
 const baseEnv = {
   CLERK_JWT_KEY: publicKey,
   CLERK_SECRET_KEY: undefined,
@@ -88,29 +146,16 @@ const baseEnv = {
 };
 
 test('valid Clerk RS256 JWT populates req.user.id and passes requireAuth', async () => {
-  const now = Math.floor(Date.now() / 1000);
-  const token = signJwt({
-    sub: 'user_2abc123',
-    iss: 'https://clerk.example.com',
-    azp: 'http://localhost:3000',
-    nbf: now - 10,
-    exp: now + 300,
-  });
+  const token = buildToken({ sub: 'user_2abc123' });
 
   await withEnv(baseEnv, async () => {
-    const req = { headers: { authorization: `Bearer ${token}` } };
-    const res = createMockRes();
-    let nextCalled = false;
-
-    await attachUser(req, res, () => {
-      nextCalled = true;
-    });
+    const { req, nextCalled } = await runAttachUser(`Bearer ${token}`);
 
     assert.equal(nextCalled, true);
     assert.deepEqual(req.user, { id: 'user_2abc123' });
 
     let authNextCalled = false;
-    requireAuth(req, res, () => {
+    requireAuth(req, createMockRes(), () => {
       authNextCalled = true;
     });
     assert.equal(authNextCalled, true);
@@ -118,41 +163,22 @@ test('valid Clerk RS256 JWT populates req.user.id and passes requireAuth', async
 });
 
 test('forged signature JWT is rejected with 401 and never sets req.user', async () => {
-  const now = Math.floor(Date.now() / 1000);
-  const forgedToken = signJwt(
-    {
-      sub: 'user_victim',
-      iss: 'https://clerk.example.com',
-      azp: 'http://localhost:3000',
-      exp: now + 300,
-    },
-    attackerPrivateKey
+  const forgedToken = buildToken({ sub: 'user_victim' }, attackerPrivateKey);
+
+  await captureLogs(() =>
+    withEnv(baseEnv, async () => {
+      const { req, res, nextCalled } = await runAttachUser(`Bearer ${forgedToken}`);
+
+      assert.equal(nextCalled, false);
+      assert.equal(req.user, undefined);
+      assert.equal(res.statusCode, 401);
+      assert.equal(res.body.message, 'Unauthorized');
+    })
   );
-
-  await withEnv(baseEnv, async () => {
-    const req = { headers: { authorization: `Bearer ${forgedToken}` } };
-    const res = createMockRes();
-    let nextCalled = false;
-
-    await attachUser(req, res, () => {
-      nextCalled = true;
-    });
-
-    assert.equal(nextCalled, false);
-    assert.equal(req.user, undefined);
-    assert.equal(res.statusCode, 401);
-    assert.equal(res.body.message, 'Unauthorized');
-  });
 });
 
 test('tampered payload on a signed JWT is rejected with 401', async () => {
-  const now = Math.floor(Date.now() / 1000);
-  const validToken = signJwt({
-    sub: 'user_alice',
-    iss: 'https://clerk.example.com',
-    azp: 'http://localhost:3000',
-    exp: now + 300,
-  });
+  const validToken = buildToken({ sub: 'user_alice' });
 
   const [header, , signature] = validToken.split('.');
   const swappedPayload = toBase64Url(
@@ -160,232 +186,323 @@ test('tampered payload on a signed JWT is rejected with 401', async () => {
       sub: 'user_bob',
       iss: 'https://clerk.example.com',
       azp: 'http://localhost:3000',
-      exp: now + 300,
+      exp: Math.floor(Date.now() / 1000) + 300,
     })
   );
   const tamperedToken = `${header}.${swappedPayload}.${signature}`;
 
-  await withEnv(baseEnv, async () => {
-    const req = { headers: { authorization: `Bearer ${tamperedToken}` } };
-    const res = createMockRes();
-    let nextCalled = false;
+  await captureLogs(() =>
+    withEnv(baseEnv, async () => {
+      const { req, res, nextCalled } = await runAttachUser(`Bearer ${tamperedToken}`);
 
-    await attachUser(req, res, () => {
-      nextCalled = true;
-    });
-
-    assert.equal(nextCalled, false);
-    assert.equal(req.user, undefined);
-    assert.equal(res.statusCode, 401);
-  });
+      assert.equal(nextCalled, false);
+      assert.equal(req.user, undefined);
+      assert.equal(res.statusCode, 401);
+    })
+  );
 });
 
 test('expired JWT outside clock skew is rejected with 401', async () => {
-  const now = Math.floor(Date.now() / 1000);
-  const expiredToken = signJwt({
-    sub: 'user_2abc123',
-    iss: 'https://clerk.example.com',
-    azp: 'http://localhost:3000',
-    exp: now - 30,
-  });
+  const expiredToken = buildToken({ exp: Math.floor(Date.now() / 1000) - 30 });
 
-  await withEnv(baseEnv, async () => {
-    const req = { headers: { authorization: `Bearer ${expiredToken}` } };
-    const res = createMockRes();
-    let nextCalled = false;
+  await captureLogs(() =>
+    withEnv(baseEnv, async () => {
+      const { req, res, nextCalled } = await runAttachUser(`Bearer ${expiredToken}`);
 
-    await attachUser(req, res, () => {
-      nextCalled = true;
-    });
-
-    assert.equal(nextCalled, false);
-    assert.equal(req.user, undefined);
-    assert.equal(res.statusCode, 401);
-  });
+      assert.equal(nextCalled, false);
+      assert.equal(req.user, undefined);
+      assert.equal(res.statusCode, 401);
+    })
+  );
 });
 
 test('recently expired JWT within 5s clock skew is accepted', async () => {
-  const now = Math.floor(Date.now() / 1000);
-  const slightlyExpiredToken = signJwt({
-    sub: 'user_2abc123',
-    iss: 'https://clerk.example.com',
-    azp: 'http://localhost:3000',
-    exp: now - 2,
-  });
+  const slightlyExpiredToken = buildToken({ exp: Math.floor(Date.now() / 1000) - 2 });
 
   await withEnv(baseEnv, async () => {
-    const req = { headers: { authorization: `Bearer ${slightlyExpiredToken}` } };
-    const res = createMockRes();
-    let nextCalled = false;
-
-    await attachUser(req, res, () => {
-      nextCalled = true;
-    });
+    const { req, nextCalled } = await runAttachUser(`Bearer ${slightlyExpiredToken}`);
 
     assert.equal(nextCalled, true);
     assert.deepEqual(req.user, { id: 'user_2abc123' });
   });
 });
 
-test('JWT with wrong issuer or unauthorized party is rejected with 401', async () => {
-  const now = Math.floor(Date.now() / 1000);
-  const wrongIssuer = signJwt({
-    sub: 'user_2abc123',
-    iss: 'https://evil.example.com',
-    azp: 'http://localhost:3000',
-    exp: now + 300,
-  });
-  const wrongAzp = signJwt({
-    sub: 'user_2abc123',
-    iss: 'https://clerk.example.com',
-    azp: 'https://evil.example.com',
-    exp: now + 300,
+test('empty or non-numeric CLERK_CLOCK_SKEW_MS falls back to the default clock skew', async () => {
+  // Expired two seconds ago: inside the 5s default skew, outside a zero skew
+  const token = buildToken({ exp: Math.floor(Date.now() / 1000) - 2 });
+
+  for (const value of [undefined, '', '   ', 'abc', '-1']) {
+    const label = `CLERK_CLOCK_SKEW_MS=${JSON.stringify(value)}`;
+    const { req, nextCalled } = await withEnv({ ...baseEnv, CLERK_CLOCK_SKEW_MS: value }, () =>
+      runAttachUser(`Bearer ${token}`)
+    );
+
+    assert.equal(nextCalled, true, label);
+    assert.deepEqual(req.user, { id: 'user_2abc123' }, label);
+  }
+
+  // An explicit zero is honoured, so the same token is now too old
+  let rejected;
+  await captureLogs(async () => {
+    rejected = await withEnv({ ...baseEnv, CLERK_CLOCK_SKEW_MS: '0' }, () =>
+      runAttachUser(`Bearer ${token}`)
+    );
   });
 
-  await withEnv(baseEnv, async () => {
-    for (const badToken of [wrongIssuer, wrongAzp]) {
-      const req = { headers: { authorization: `Bearer ${badToken}` } };
-      const res = createMockRes();
-      let nextCalled = false;
+  assert.equal(rejected.nextCalled, false);
+  assert.equal(rejected.res.statusCode, 401);
+});
 
-      await attachUser(req, res, () => {
-        nextCalled = true;
-      });
+test('JWT with a wrong issuer is rejected with 401', async () => {
+  const wrongIssuer = buildToken({ iss: 'https://evil.example.com' });
+
+  await captureLogs(() =>
+    withEnv(baseEnv, async () => {
+      const { req, res, nextCalled } = await runAttachUser(`Bearer ${wrongIssuer}`);
 
       assert.equal(nextCalled, false);
       assert.equal(res.statusCode, 401);
-    }
-  });
-});
-
-test('x-user-id header is ignored with no token, with invalid token, and with valid token', async () => {
-  const now = Math.floor(Date.now() / 1000);
-  const validAliceToken = signJwt({
-    sub: 'user_alice',
-    iss: 'https://clerk.example.com',
-    azp: 'http://localhost:3000',
-    exp: now + 300,
-  });
-
-  await withEnv(baseEnv, async () => {
-    // 1. Only x-user-id -> req.user stays undefined, requireAuth returns 401
-    const spoofReq = { headers: { 'x-user-id': 'user_victim' } };
-    const spoofRes = createMockRes();
-    let nextCalled = false;
-    await attachUser(spoofReq, spoofRes, () => {
-      nextCalled = true;
-    });
-    assert.equal(nextCalled, true);
-    assert.equal(spoofReq.user, undefined);
-
-    requireAuth(spoofReq, spoofRes, () => {
-      throw new Error('requireAuth should not call next');
-    });
-    assert.equal(spoofRes.statusCode, 401);
-
-    // 2. Invalid Bearer token + x-user-id -> immediate 401
-    const invalidWithSpoofReq = {
-      headers: {
-        authorization: 'Bearer not-a-valid-jwt',
-        'x-user-id': 'user_victim',
-      },
-    };
-    const invalidWithSpoofRes = createMockRes();
-    let invalidNextCalled = false;
-    await attachUser(invalidWithSpoofReq, invalidWithSpoofRes, () => {
-      invalidNextCalled = true;
-    });
-    assert.equal(invalidNextCalled, false);
-    assert.equal(invalidWithSpoofRes.statusCode, 401);
-    assert.equal(invalidWithSpoofReq.user, undefined);
-
-    // 3. Valid Alice JWT + x-user-id victim -> resolves to Alice only
-    const crossUserReq = {
-      headers: {
-        authorization: `Bearer ${validAliceToken}`,
-        'x-user-id': 'user_victim',
-      },
-    };
-    const crossUserRes = createMockRes();
-    await attachUser(crossUserReq, crossUserRes, () => {});
-    assert.deepEqual(crossUserReq.user, { id: 'user_alice' });
-  });
-});
-
-test('missing verifier keys fails closed with 401 instead of falling back', async () => {
-  const now = Math.floor(Date.now() / 1000);
-  const token = signJwt({ sub: 'user_alice', exp: now + 300 });
-
-  await withEnv(
-    { CLERK_JWT_KEY: undefined, CLERK_SECRET_KEY: undefined },
-    async () => {
-      const req = { headers: { authorization: `Bearer ${token}` } };
-      const res = createMockRes();
-      let nextCalled = false;
-
-      await attachUser(req, res, () => {
-        nextCalled = true;
-      });
-
-      assert.equal(nextCalled, false);
-      assert.equal(req.user, undefined);
-      assert.equal(res.statusCode, 401);
-    }
+    })
   );
 });
 
-test('Express app enforces auth on subscriptions, analytics, and alerts while keeping / and /api/gmail/callback reachable', async () => {
-  const server = http.createServer(app);
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  const baseUrl = `http://127.0.0.1:${port}`;
+test('JWT with an unauthorized party is rejected with 401', async () => {
+  const wrongAzp = buildToken({ azp: 'https://evil.example.com' });
 
-  try {
-    await withEnv(baseEnv, async () => {
-      // Public healthcheck
-      const healthRes = await fetch(`${baseUrl}/`);
-      assert.equal(healthRes.status, 200);
-      assert.equal(await healthRes.text(), 'SubSentry API running');
+  await captureLogs(() =>
+    withEnv(baseEnv, async () => {
+      const { req, res, nextCalled } = await runAttachUser(`Bearer ${wrongAzp}`);
 
-      // OAuth callback without Bearer token should reach handler (redirect/400), not 401
-      const callbackRes = await fetch(`${baseUrl}/api/gmail/callback`, {
-        redirect: 'manual',
-      });
-      assert.notEqual(callbackRes.status, 401);
+      assert.equal(nextCalled, false);
+      assert.equal(res.statusCode, 401);
+    })
+  );
+});
 
-      // Protected routes reject x-user-id spoofing and forged Bearer tokens
-      const protectedEndpoints = [
-        '/api/subscriptions',
-        '/api/analytics/overview',
-        '/api/alerts/rules',
-      ];
+test('JWT without an azp claim is rejected when authorized parties are configured', async () => {
+  const missingAzp = buildToken({ azp: undefined });
 
-      const forgedToken = signJwt(
-        {
-          sub: 'user_victim',
-          iss: 'https://clerk.example.com',
-          azp: 'http://localhost:3000',
-          exp: Math.floor(Date.now() / 1000) + 300,
-        },
-        attackerPrivateKey
-      );
+  await captureLogs(() =>
+    withEnv(baseEnv, async () => {
+      const { nextCalled, res } = await runAttachUser(`Bearer ${missingAzp}`);
 
-      for (const endpoint of protectedEndpoints) {
-        const noAuthRes = await fetch(`${baseUrl}${endpoint}`, {
-          headers: { 'x-user-id': 'user_victim' },
-        });
-        assert.equal(noAuthRes.status, 401, `${endpoint} should reject x-user-id`);
+      assert.equal(nextCalled, false);
+      assert.equal(res.statusCode, 401);
+    })
+  );
+});
 
-        const forgedRes = await fetch(`${baseUrl}${endpoint}`, {
-          headers: {
-            authorization: `Bearer ${forgedToken}`,
-            'x-user-id': 'user_victim',
-          },
-        });
-        assert.equal(forgedRes.status, 401, `${endpoint} should reject forged JWT`);
-      }
+test('bearer scheme is case-insensitive while other schemes and empty tokens are rejected', async () => {
+  const token = buildToken();
+
+  await withEnv(baseEnv, async () => {
+    for (const scheme of ['Bearer', 'bearer', 'BEARER']) {
+      const { req, nextCalled } = await runAttachUser(`${scheme}   ${token}`);
+
+      assert.equal(nextCalled, true, scheme);
+      assert.deepEqual(req.user, { id: 'user_2abc123' }, scheme);
+    }
+  });
+
+  const rejected = [
+    ['Basic abc123', 'Invalid authorization header'],
+    ['Bearer', 'Invalid authorization header'],
+    ['Bearer ', 'Missing bearer token'],
+  ];
+
+  await withEnv(baseEnv, async () => {
+    for (const [header, error] of rejected) {
+      const { req, res, nextCalled } = await runAttachUser(header);
+
+      assert.equal(nextCalled, false, header);
+      assert.equal(res.statusCode, 401, header);
+      assert.equal(res.body.error, error, header);
+      assert.equal(req.user, undefined, header);
+    }
+  });
+});
+
+test('x-user-id header alone does not authenticate the request', async () => {
+  await withEnv(baseEnv, async () => {
+    const req = { headers: { 'x-user-id': 'user_victim' } };
+    const res = createMockRes();
+    let attachNextCalled = false;
+
+    await attachUser(req, res, () => {
+      attachNextCalled = true;
     });
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
+    assert.equal(attachNextCalled, true);
+    assert.equal(req.user, undefined);
+
+    let authNextCalled = false;
+    requireAuth(req, res, () => {
+      authNextCalled = true;
+    });
+    assert.equal(authNextCalled, false);
+    assert.equal(res.statusCode, 401);
+  });
+});
+
+test('x-user-id header does not rescue an invalid bearer token', async () => {
+  await captureLogs(() =>
+    withEnv(baseEnv, async () => {
+      const { req, res, nextCalled } = await runAttachUser('Bearer not-a-valid-jwt', {
+        'x-user-id': 'user_victim',
+      });
+
+      assert.equal(nextCalled, false);
+      assert.equal(res.statusCode, 401);
+      assert.equal(req.user, undefined);
+    })
+  );
+});
+
+test('x-user-id header cannot override the subject of a valid bearer token', async () => {
+  const validAliceToken = buildToken({ sub: 'user_alice' });
+
+  const { req, nextCalled } = await withEnv(baseEnv, () =>
+    runAttachUser(`Bearer ${validAliceToken}`, { 'x-user-id': 'user_victim' })
+  );
+
+  assert.equal(nextCalled, true);
+  assert.deepEqual(req.user, { id: 'user_alice' });
+});
+
+test('missing verifier keys fails closed with 401 instead of falling back', async () => {
+  const token = buildToken({ sub: 'user_alice' });
+
+  const { req, res, nextCalled } = await withEnv(
+    { CLERK_JWT_KEY: undefined, CLERK_SECRET_KEY: undefined },
+    () => runAttachUser(`Bearer ${token}`)
+  );
+
+  assert.equal(nextCalled, false);
+  assert.equal(req.user, undefined);
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.error, 'Authentication verifier is not configured');
+});
+
+test('rejected tokens are logged by reason without logging the token or its claims', async () => {
+  const forgedToken = buildToken({ sub: 'user_victim' }, attackerPrivateKey);
+
+  const logs = await captureLogs(() => withEnv(baseEnv, () => runAttachUser(`Bearer ${forgedToken}`)));
+
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].level, 'warn');
+  assert.match(logs[0].text, /token-invalid-signature/);
+  assert.ok(!logs[0].text.includes(forgedToken));
+  assert.ok(!logs[0].text.includes('user_victim'));
+});
+
+test('verification failures caused by server configuration are logged as errors by reason only', async () => {
+  const logs = await captureLogs(() =>
+    logVerificationFailure({
+      reason: TokenVerificationErrorReason.RemoteJWKFailedToLoad,
+      message: 'Error loading Clerk JWKS from https://api.clerk.com/v1/jwks with code=500',
+    })
+  );
+
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].level, 'error');
+  assert.match(logs[0].text, /jwk-remote-failed-to-load/);
+  assert.match(logs[0].text, /CLERK_JWT_KEY/);
+  assert.ok(!logs[0].text.includes('api.clerk.com'));
+});
+
+test('checkAuthConfig reports a missing or malformed verifier without logging key material', async () => {
+  const missing = await captureLogs(() =>
+    withEnv({ CLERK_JWT_KEY: undefined, CLERK_SECRET_KEY: undefined }, () => checkAuthConfig())
+  );
+
+  assert.equal(missing.length, 1);
+  assert.equal(missing[0].level, 'error');
+  assert.match(missing[0].text, /CLERK_JWT_KEY/);
+  assert.match(missing[0].text, /CLERK_SECRET_KEY/);
+
+  for (const jwtKey of ['not-a-public-key', privateKey]) {
+    const label = jwtKey === privateKey ? 'a private key' : 'a non-PEM value';
+    const malformed = await captureLogs(() =>
+      withEnv({ ...baseEnv, CLERK_JWT_KEY: jwtKey }, () => checkAuthConfig())
+    );
+
+    assert.equal(malformed.length, 1, label);
+    assert.equal(malformed[0].level, 'error', label);
+    assert.match(malformed[0].text, /CLERK_JWT_KEY/, label);
+    assert.ok(!malformed[0].text.includes(jwtKey), label);
   }
+
+  const valid = await captureLogs(() => withEnv(baseEnv, () => checkAuthConfig()));
+  assert.equal(valid.length, 0);
+});
+
+test('Express app keeps public routes reachable and rejects spoofed or forged requests on protected routes', async () => {
+  const forgedToken = buildToken({ sub: 'user_victim' }, attackerPrivateKey);
+  const protectedEndpoints = ['/api/subscriptions', '/api/analytics/overview', '/api/alerts/rules'];
+
+  const logs = await captureLogs(() =>
+    withServer((baseUrl) =>
+      withEnv({ ...baseEnv, CLIENT_URL: undefined }, async () => {
+        // Public healthcheck
+        const healthRes = await fetch(`${baseUrl}/`);
+        assert.equal(healthRes.status, 200);
+        assert.equal(await healthRes.text(), 'SubSentry API running');
+
+        // OAuth callback without params reaches its handler, which redirects
+        const callbackRes = await fetch(`${baseUrl}/api/gmail/callback`, { redirect: 'manual' });
+        assert.equal(callbackRes.status, 302);
+        assert.equal(
+          callbackRes.headers.get('location'),
+          'http://localhost:3000/settings?gmail=error&message=missing_params'
+        );
+
+        for (const endpoint of protectedEndpoints) {
+          const spoofedRes = await fetch(`${baseUrl}${endpoint}`, {
+            headers: { 'x-user-id': 'user_victim' },
+          });
+          assert.equal(spoofedRes.status, 401, `${endpoint} should reject x-user-id`);
+
+          const forgedRes = await fetch(`${baseUrl}${endpoint}`, {
+            headers: {
+              authorization: `Bearer ${forgedToken}`,
+              'x-user-id': 'user_victim',
+            },
+          });
+          assert.equal(forgedRes.status, 401, `${endpoint} should reject a forged JWT`);
+        }
+      })
+    )
+  );
+
+  assert.equal(logs.filter((entry) => entry.level === 'warn').length, protectedEndpoints.length);
+});
+
+test('a valid Clerk token reaches a protected handler over HTTP', async () => {
+  const validToken = buildToken({ sub: 'user_alice' });
+
+  await withServer((baseUrl) =>
+    withEnv(baseEnv, async () => {
+      // /api/gmail/parse with an email list answers without touching the database
+      const parse = (authorization) =>
+        fetch(`${baseUrl}/api/gmail/parse`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(authorization ? { authorization } : {}),
+          },
+          body: JSON.stringify({ emails: [] }),
+        });
+
+      const anonymousRes = await parse();
+      assert.equal(anonymousRes.status, 401);
+
+      const authenticatedRes = await parse(`Bearer ${validToken}`);
+      assert.equal(authenticatedRes.status, 200);
+      assert.deepEqual(await authenticatedRes.json(), {
+        success: true,
+        parsed: [],
+        grouped: null,
+        count: 0,
+      });
+    })
+  );
 });
