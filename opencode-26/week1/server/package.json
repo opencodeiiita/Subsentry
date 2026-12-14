@@ -4,7 +4,9 @@
   "description": "SubSentry Backend Server",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
+    "dev": "nodemon src/server.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "type": "module",
   "dependencies": {
@@ -12,8 +14,13 @@
     "dotenv": "^16.0.0",
     "express": "^4.17.1",
     "googleapis": "^144.0.0",
+    "jose": "^6.3.1",
     "mongoose": "^6.0.0",
     "nodemon": "^3.1.11",
     "string-similarity": "^4.0.4"
+  },
+  "devDependencies": {
+    "supertest": "^7.3.2",
+    "vitest": "^5.1.2"
   }
 }

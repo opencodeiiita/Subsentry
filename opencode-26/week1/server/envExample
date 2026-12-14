@@ -12,3 +12,15 @@ TOKEN_ENCRYPTION_KEY=
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
 
+# Clerk authentication (backend verifies every Bearer token cryptographically)
+# Set ONE key source. CLERK_JWT_KEY is preferred (Clerk Dashboard -> API Keys -> "JWKS Public Key", PEM).
+# Keep it on one line with literal \n between lines, e.g. "-----BEGIN PUBLIC KEY-----\nMIIB...\n-----END PUBLIC KEY-----"
+CLERK_JWT_KEY=
+# Or: secret key; the server then fetches the instance JWKS from the Clerk Backend API
+CLERK_SECRET_KEY=
+# Required: your Clerk Frontend API URL, must match the token "iss" claim (e.g. https://your-app.clerk.accounts.dev)
+CLERK_ISSUER=
+# Optional: comma-separated origins allowed in the token "azp" claim (e.g. http://localhost:3000)
+CLERK_AUTHORIZED_PARTIES=http://localhost:3000
+# Optional: allowed clock skew in seconds for exp/nbf checks (default 5, max 10)
+CLERK_CLOCK_SKEW_SECONDS=5
