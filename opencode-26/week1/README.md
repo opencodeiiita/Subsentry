@@ -42,3 +42,23 @@ npm run dev
 ```
 
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
+
+## Tests & CI
+
+### Backend (`server/`)
+
+```bash
+cd opencode-26/week1/server
+npm install
+npm test        # run once (vitest)
+npm run test:watch
+```
+
+The test suite uses [Vitest](https://vitest.dev/) + [Supertest](https://github.com/ladjs/supertest) and currently covers a smoke test for `GET /`. Tests do not require a live MongoDB connection.
+
+### CI
+
+`.github/workflows/ci.yml` runs on every pull request and push to `main`:
+
+- **client** — `npm ci`, `npm run lint`, `npx tsc --noEmit`, `npm run build`
+- **server** — `npm ci`, `npm test`
