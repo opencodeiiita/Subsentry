@@ -120,9 +120,18 @@ export default function UpdateSubscriptionModal({
   const icon = useMemo(() => getServiceIcon(formState.serviceName), [formState.serviceName]);
   const colors = useMemo(() => getServiceColors(formState.serviceName), [formState.serviceName]);
 
+  const resetOperationState = useCallback(() => {
+    setValidationErrors({});
+    setOperationState('idle');
+    setOperationMessage('');
+  }, []);
+
   // Initialize form with subscription data
   useEffect(() => {
-    if (subscriptionData) {
+    if (!subscriptionData) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
       setFormState({
         serviceName: subscriptionData.name,
         price: subscriptionData.amount.toString(),
@@ -136,14 +145,11 @@ export default function UpdateSubscriptionModal({
         additionalNotes: '',
       });
       resetOperationState();
-    }
-  }, [subscriptionData]);
-
-  const resetOperationState = useCallback(() => {
-    setValidationErrors({});
-    setOperationState('idle');
-    setOperationMessage('');
-  }, []);
+    });
+    return () => {
+      active = false;
+    };
+  }, [subscriptionData, resetOperationState]);
 
   const validateFormData = useCallback((): boolean => {
     const errors: ValidationErrors = {};

@@ -74,7 +74,9 @@ export default function RenewalsPage() {
   };
 
   useEffect(() => {
-    fetchUpcoming();
+    queueMicrotask(() => {
+      void fetchUpcoming();
+    });
   }, [getToken]);
 
   return (
