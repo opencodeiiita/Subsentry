@@ -42,3 +42,20 @@ npm run dev
 ```
 
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
+
+---
+
+## Running Backend Tests
+
+From `opencode-26/week1/server`:
+
+```bash
+npm install
+npm test
+```
+
+To run Vitest in watch mode during development:
+
+```bash
+npm run test:watch
+```
