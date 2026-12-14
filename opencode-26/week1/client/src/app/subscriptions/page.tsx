@@ -1,7 +1,8 @@
 'use client';
 
-import { ShimmerButton } from '@/components/ui/aceternity';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   Subscription,
   deleteSubscription,
@@ -11,12 +12,11 @@ import {
 import { cn, CURRENCY_OPTIONS } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { CreditCard, ListFilter, Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
 import {
-  EmptyState,
   FilterBar,
   FilterBillingCycle,
   FilterCategory,
@@ -236,7 +236,7 @@ export default function SubscriptionsPage() {
           activeFiltersCount={activeFiltersCount}
         />
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <SortDropdown
             sortField={sortField}
             sortOrder={sortOrder}
@@ -255,23 +255,44 @@ export default function SubscriptionsPage() {
             disabled={isLoading}
             title="Refresh"
           >
-            <RefreshCw className={cn('w-4 h-4', isLoading && 'animate-spin')} />
+            <RefreshCw className={cn('w-4 h-4', isLoading && 'motion-safe:animate-spin')} />
           </Button>
 
-          <Link href="/subscriptions/new" className="ml-auto">
-            <ShimmerButton className="flex items-center gap-2 h-10 px-4">
-              <span className="hidden sm:inline">+ Add New</span>
-            </ShimmerButton>
+          <Link
+            href="/subscriptions/new"
+            aria-label="Add new subscription"
+            className={cn(buttonVariants(), 'ml-auto gap-2 px-3')}
+          >
+            <Plus aria-hidden="true" className="size-4" />
+            <span className="hidden sm:inline">Add New</span>
           </Link>
         </div>
       </div>
 
       {/* Content */}
       {isLoading ? (
-        <div className="flex items-center justify-center py-20">
-          <div className="flex flex-col items-center gap-4">
-            <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
-            <p className="text-gray-400">Loading your subscriptions...</p>
+        <div role="status">
+          <span className="sr-only">Loading your subscriptions</span>
+          <Skeleton className="mb-4 h-5 w-40" />
+          <div className={view === 'grid' ? 'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3' : 'space-y-3'}>
+            {[0, 1, 2].map((index) => (
+              <div key={index} aria-hidden="true" className="rounded-xl border border-[#1a1a1a] bg-[#0f0f0f] p-4">
+                <div className="flex items-center gap-3">
+                  <Skeleton className="size-11 shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-4 w-1/2" />
+                    <Skeleton className="h-3 w-1/3" />
+                  </div>
+                </div>
+                {view === 'grid' && (
+                  <div className="mt-5 space-y-3">
+                    <Skeleton className="h-7 w-24" />
+                    <Skeleton className="h-4 w-2/3" />
+                    <Skeleton className="h-6 w-20" />
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       ) : error ? (
@@ -288,19 +309,19 @@ export default function SubscriptionsPage() {
         </div>
       ) : filteredAndSortedSubscriptions.length === 0 ? (
         subscriptions.length === 0 ? (
-          <EmptyState />
+          <EmptyState
+            icon={CreditCard}
+            title="No subscriptions yet"
+            description="Add your first subscription to track its cost and next renewal."
+            action={<Link href="/subscriptions/new" className={buttonVariants()}>Add Your First Subscription</Link>}
+          />
         ) : (
-          <div className="flex flex-col items-center justify-center py-16">
-            <p className="text-gray-400 mb-4">
-              No subscriptions match your filters
-            </p>
-            <button
-              onClick={clearFilters}
-              className="px-4 py-2 bg-[#1a1a1a] text-white rounded-lg hover:bg-[#2a2a2a] transition-colors"
-            >
-              Clear Filters
-            </button>
-          </div>
+          <EmptyState
+            icon={ListFilter}
+            title="No subscriptions match your filters"
+            description="Clear the filters to see all your subscriptions."
+            action={<Button variant="secondary" onClick={clearFilters}>Clear Filters</Button>}
+          />
         )
       ) : (
         <>
