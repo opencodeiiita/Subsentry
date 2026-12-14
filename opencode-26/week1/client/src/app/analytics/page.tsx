@@ -1,5 +1,7 @@
 'use client';
 
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Card } from '@/components/ui/card';
 import {
   CURRENCY_OPTIONS,
@@ -8,6 +10,8 @@ import {
   getCategoryColor,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
+import { MotionConfig } from 'framer-motion';
+import Link from 'next/link';
 import { Activity, BarChart3, TrendingUp } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
@@ -97,10 +101,14 @@ export default function AnalyticsPage() {
     return trendSeries.reduce((max, point) => Math.max(max, point.amount), 0);
   }, [trendSeries]);
 
+  // The API returns six zero-valued months even when there are no subscriptions.
+  const hasTrend = trendSeries.length > 0 && (categories.length > 0 || maxTrend > 0);
+
   return (
     <DashboardLayout title="Analytics" subtitle="Spend trends and category insights">
       <div className="flex items-center justify-end mb-4">
         <select
+          aria-label="Display currency"
           value={displayCurrency}
           onChange={(e) => setDisplayCurrency(e.target.value)}
           className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
@@ -119,10 +127,11 @@ export default function AnalyticsPage() {
         </div>
       )}
 
-      {isLoading ? (
-        <div className="py-20 text-center text-gray-400">Loading analytics...</div>
-      ) : (
-        <>
+      <span role="status" className="sr-only">
+        {isLoading ? 'Loading analytics...' : ''}
+      </span>
+      {!error && (
+        <MotionConfig reducedMotion="user">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
             <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
               <div className="flex items-center justify-between text-sm text-gray-400">
@@ -130,9 +139,13 @@ export default function AnalyticsPage() {
                 <TrendingUp className="w-4 h-4 text-blue-400" />
               </div>
               <div className="text-2xl font-semibold text-white mt-3">
-                {convertedOverview
-                  ? formatCurrency(convertedOverview.monthlySpend, displayCurrency)
-                  : '--'}
+                {isLoading ? (
+                  <Skeleton className="h-8 w-28" />
+                ) : convertedOverview ? (
+                  formatCurrency(convertedOverview.monthlySpend, displayCurrency)
+                ) : (
+                  '--'
+                )}
               </div>
             </Card>
             <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
@@ -141,9 +154,13 @@ export default function AnalyticsPage() {
                 <BarChart3 className="w-4 h-4 text-purple-400" />
               </div>
               <div className="text-2xl font-semibold text-white mt-3">
-                {convertedOverview
-                  ? formatCurrency(convertedOverview.yearlySpend, displayCurrency)
-                  : '--'}
+                {isLoading ? (
+                  <Skeleton className="h-8 w-28" />
+                ) : convertedOverview ? (
+                  formatCurrency(convertedOverview.yearlySpend, displayCurrency)
+                ) : (
+                  '--'
+                )}
               </div>
             </Card>
             <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
@@ -152,7 +169,11 @@ export default function AnalyticsPage() {
                 <Activity className="w-4 h-4 text-emerald-400" />
               </div>
               <div className="text-2xl font-semibold text-white mt-3">
-                {convertedOverview?.activeCount ?? '--'}
+                {isLoading ? (
+                  <Skeleton className="h-8 w-12" />
+                ) : (
+                  convertedOverview?.activeCount ?? '--'
+                )}
               </div>
             </Card>
             <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
@@ -161,7 +182,11 @@ export default function AnalyticsPage() {
                 <Activity className="w-4 h-4 text-amber-400" />
               </div>
               <div className="text-2xl font-semibold text-white mt-3">
-                {convertedOverview?.trialCount ?? '--'}
+                {isLoading ? (
+                  <Skeleton className="h-8 w-12" />
+                ) : (
+                  convertedOverview?.trialCount ?? '--'
+                )}
               </div>
             </Card>
           </div>
@@ -171,12 +196,35 @@ export default function AnalyticsPage() {
               <h3 className="text-lg font-semibold text-white mb-4">
                 Top Categories
               </h3>
-              {categories.length === 0 ? (
-                <p className="text-sm text-gray-400">
-                  No category data yet.
-                </p>
+              {isLoading ? (
+                <div className="min-h-40 space-y-4" aria-hidden="true">
+                  {[0, 1].map((row) => (
+                    <div key={row} className="space-y-2">
+                      <div className="flex justify-between">
+                        <Skeleton className="h-5 w-24" />
+                        <Skeleton className="h-5 w-14" />
+                      </div>
+                      <Skeleton className="h-2 rounded-full" />
+                      <Skeleton className="h-4 w-32" />
+                    </div>
+                  ))}
+                </div>
+              ) : categories.length === 0 ? (
+                <EmptyState
+                  icon={BarChart3}
+                  title="No categories yet"
+                  description="Add a subscription to see how your spending breaks down by category."
+                  action={
+                    <Link
+                      href="/subscriptions/new"
+                      className="text-sm font-medium text-blue-400 hover:underline"
+                    >
+                      Add Subscription
+                    </Link>
+                  }
+                />
               ) : (
-                <div className="space-y-4">
+                <div className="min-h-40 space-y-4">
                   {categories.map((cat) => {
                     const colors = getCategoryColor(cat.category);
                     const percent = Math.min(100, Math.max(0, cat.percentage));
@@ -211,8 +259,22 @@ export default function AnalyticsPage() {
               <h3 className="text-lg font-semibold text-white mb-4">
                 Spend Trend (Last 6 Months)
               </h3>
-              {trendSeries.length === 0 ? (
-                <p className="text-sm text-gray-400">No trend data yet.</p>
+              {isLoading ? (
+                <div aria-hidden="true" className="flex h-40 items-end gap-4">
+                  {['h-12', 'h-20', 'h-16', 'h-24', 'h-20', 'h-28'].map((height, index) => (
+                    <div key={index} className="flex flex-1 flex-col gap-2">
+                      <Skeleton className={height} />
+                      <Skeleton className="h-4" />
+                      <Skeleton className="h-4" />
+                    </div>
+                  ))}
+                </div>
+              ) : !hasTrend ? (
+                <EmptyState
+                  icon={TrendingUp}
+                  title="No spending history yet"
+                  description="Your monthly spending will appear here as you track subscriptions."
+                />
               ) : (
                 <div className="flex items-end gap-4 h-40">
                   {trendSeries.map((point) => {
@@ -239,7 +301,7 @@ export default function AnalyticsPage() {
               )}
             </Card>
           </div>
-        </>
+        </MotionConfig>
       )}
     </DashboardLayout>
   );
