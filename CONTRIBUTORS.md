@@ -117,6 +117,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/VyomVyas4765.png?size=80" width="48" alt="VyomVyas4765 avatar"> | **Vyom Vyas** | Tech enthusiast, chess player and fitness lover who enjoys building things and learning new technologies | [@VyomVyas4765](https://github.com/VyomVyas4765) |
 | <img src="https://github.com/Vansh864.png?size=80" width="48" alt="Vansh864 avatar"> | **Vansh Dokania** | 2nd year CSE NIT Silchar | [@Vansh864](https://github.com/Vansh864) |
 | <img src="https://github.com/Pranay207.png?size=80" width="48" alt="Pranay207 avatar"> | **Lakshmi Pranay Tej Ravulakol** | CSE, 3rd Yr, KG REDDY COLLEGE OF ENGINEERING AND TECHNOLOGY. | [@Pranay207](https://github.com/Pranay207) |
+| <img src="https://github.com/lalit71718-bit.png?size=80" width="48" alt="lalit71718-bit avatar"> | **Lalit Kumar Singh** | I am a 2nd year AI/ML student at BMS Institute of Technology & Management, Bengaluru. | [@lalit71718-bit](https://github.com/lalit71718-bit) |
 ---
 
 ## 🧩 Notes
