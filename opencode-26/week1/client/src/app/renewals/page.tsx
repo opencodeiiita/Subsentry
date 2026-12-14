@@ -1,6 +1,8 @@
 'use client';
 
 import { Card } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton, SkeletonStatus } from '@/components/ui/skeleton';
 import {
   CURRENCY_OPTIONS,
   convertCurrency,
@@ -122,14 +124,45 @@ export default function RenewalsPage() {
       )}
 
       {isLoading ? (
-        <div className="py-16 text-center text-gray-400">Loading renewals...</div>
+        <div
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          className="grid grid-cols-1 lg:grid-cols-2 gap-6"
+        >
+          <SkeletonStatus label="Loading upcoming renewals" />
+          {Array.from({ length: 4 }).map((_, index) => (
+            <div
+              key={index}
+              className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-2">
+                  <Skeleton className="h-6 w-36" />
+                  <Skeleton className="h-4 w-28" />
+                </div>
+                <div className="flex flex-col items-end space-y-2">
+                  <Skeleton className="h-6 w-20" />
+                  <Skeleton className="h-3 w-24" />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : upcoming.length === 0 ? (
-        <Card className="p-8 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] text-center">
-          <CalendarClock className="w-8 h-8 text-gray-500 mx-auto mb-3" />
-          <p className="text-gray-400">
-            No subscriptions renewing in the next {windowDays} days.
-          </p>
-        </Card>
+        <EmptyState
+          icon={CalendarClock}
+          title="No renewals coming up"
+          description={`Nothing is renewing in the next ${windowDays} days. Add a subscription and it will show up here before the charge hits.`}
+          action={
+            <Link
+              href="/subscriptions/new"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-blue-500 to-purple-500 text-white text-sm font-medium hover:opacity-90 transition-opacity"
+            >
+              Add Subscription
+            </Link>
+          }
+        />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {upcoming.map((sub) => {
