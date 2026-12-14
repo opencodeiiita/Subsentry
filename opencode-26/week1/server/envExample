@@ -11,6 +11,7 @@ GOOGLE_REDIRECT_URI=http://localhost:5000/api/gmail/callback
 TOKEN_ENCRYPTION_KEY=
 # Optional previous key for zero-downtime key rotation (64 hex chars)
 TOKEN_ENCRYPTION_KEY_PREVIOUS=
+# Rotating the key, or upgrading a server that ran without one: ../docs/SECURITY_KEY_ROTATION.md
 
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000

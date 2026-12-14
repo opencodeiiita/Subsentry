@@ -5,7 +5,7 @@ import {
     getUserEmail,
     refreshAccessToken,
     encryptToken,
-    decryptToken,
+    decryptStoredToken,
     generateState,
 } from '../config/gmail.config.js';
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
@@ -175,6 +175,8 @@ export const getStatus = async (req, res) => {
 
         if (isExpired) {
             try {
+                // decryptStoredToken first re-encrypts a refresh token that is still under a previous key
+                await decryptStoredToken(gmailToken, 'refreshToken');
                 const newTokens = await refreshAccessToken(gmailToken.refreshToken);
 
                 // Update stored tokens
@@ -182,6 +184,13 @@ export const getStatus = async (req, res) => {
                 gmailToken.expiresAt = new Date(newTokens.expiry_date || Date.now() + 3600 * 1000);
                 await gmailToken.save();
             } catch (refreshError) {
+                if (refreshError?.code === 'TOKEN_DECRYPT_FAILED') {
+                    // No key can read the stored token. It is probably still valid, so keep
+                    // it: restoring TOKEN_ENCRYPTION_KEY_PREVIOUS makes it usable again.
+                    console.error('[Gmail Status] Stored token for user', req.user.id, 'could not be decrypted:', refreshError.message);
+                    throw refreshError;
+                }
+
                 // Refresh failed, user needs to reconnect
                 await GmailToken.deleteOne({ userId: req.user.id });
                 return res.json({

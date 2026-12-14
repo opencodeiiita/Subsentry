@@ -144,9 +144,23 @@ export const encryptToken = (token) => {
     return `${ENCRYPTION_VERSION}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
 };
 
+/**
+ * Raised when a stored token cannot be decrypted.
+ * `code` is 'TOKEN_FORMAT_INVALID' when the stored string is malformed, or
+ * 'TOKEN_DECRYPT_FAILED' when its auth tag does not verify under the current
+ * or previous key (wrong key, or corrupted ciphertext).
+ */
+export class TokenDecryptionError extends Error {
+    constructor(message, code) {
+        super(message);
+        this.name = 'TokenDecryptionError';
+        this.code = code;
+    }
+}
+
 const parseEncryptedPayload = (encryptedToken) => {
     if (typeof encryptedToken !== 'string' || !encryptedToken) {
-        throw new Error('Invalid encrypted token format');
+        throw new TokenDecryptionError('Invalid encrypted token format', 'TOKEN_FORMAT_INVALID');
     }
 
     const parts = encryptedToken.split(':');
@@ -160,7 +174,7 @@ const parseEncryptedPayload = (encryptedToken) => {
     } else if (parts.length === 3) {
         [ivHex, authTagHex, encryptedData] = parts;
     } else {
-        throw new Error('Invalid encrypted token format');
+        throw new TokenDecryptionError('Invalid encrypted token format', 'TOKEN_FORMAT_INVALID');
     }
 
     if (
@@ -170,7 +184,7 @@ const parseEncryptedPayload = (encryptedToken) => {
         authTagHex.length !== AUTH_TAG_LENGTH * 2 ||
         (encryptedData.length > 0 && (!HEX_REGEX.test(encryptedData) || encryptedData.length % 2 !== 0))
     ) {
-        throw new Error('Invalid encrypted token format');
+        throw new TokenDecryptionError('Invalid encrypted token format', 'TOKEN_FORMAT_INVALID');
     }
 
     return {
@@ -193,32 +207,46 @@ const decryptWithKey = (parsed, key) => {
 /**
  * Decrypt token and report whether it should be re-encrypted with the current key
  * @param {string} encryptedToken - Encrypted token string
+ * @returns {Object} - { plaintext, rotated, reencryptedToken }
  */
 export const decryptTokenWithRotation = (encryptedToken) => {
     const currentKey = getEncryptionKey();
     const parsed = parseEncryptedPayload(encryptedToken);
 
+    let plaintext;
+    let usedPreviousKey = false;
+
     try {
-        const plaintext = decryptWithKey(parsed, currentKey);
-        const isLegacyFormat = parsed.version !== ENCRYPTION_VERSION;
-        return {
-            plaintext,
-            rotated: isLegacyFormat,
-            reencryptedToken: isLegacyFormat ? encryptToken(plaintext) : encryptedToken,
-        };
-    } catch (currentError) {
+        plaintext = decryptWithKey(parsed, currentKey);
+    } catch {
         const previousKey = getPreviousEncryptionKey();
         if (!previousKey) {
-            throw currentError;
+            throw new TokenDecryptionError(
+                'Stored token could not be decrypted with TOKEN_ENCRYPTION_KEY',
+                'TOKEN_DECRYPT_FAILED'
+            );
         }
 
-        const plaintext = decryptWithKey(parsed, previousKey);
-        return {
-            plaintext,
-            rotated: true,
-            reencryptedToken: encryptToken(plaintext),
-        };
+        try {
+            plaintext = decryptWithKey(parsed, previousKey);
+        } catch {
+            throw new TokenDecryptionError(
+                'Stored token could not be decrypted with TOKEN_ENCRYPTION_KEY or TOKEN_ENCRYPTION_KEY_PREVIOUS',
+                'TOKEN_DECRYPT_FAILED'
+            );
+        }
+
+        usedPreviousKey = true;
     }
+
+    // Tokens in the legacy format are re-encrypted even when the key has not changed
+    const rotated = usedPreviousKey || parsed.version !== ENCRYPTION_VERSION;
+
+    return {
+        plaintext,
+        rotated,
+        reencryptedToken: rotated ? encryptToken(plaintext) : encryptedToken,
+    };
 };
 
 /**
@@ -227,6 +255,25 @@ export const decryptTokenWithRotation = (encryptedToken) => {
  */
 export const decryptToken = (encryptedToken) => {
     return decryptTokenWithRotation(encryptedToken).plaintext;
+};
+
+/**
+ * Decrypt a token stored on a GmailToken document. If it was encrypted with
+ * TOKEN_ENCRYPTION_KEY_PREVIOUS or is still in the legacy format, it is
+ * re-encrypted with TOKEN_ENCRYPTION_KEY and the document is saved.
+ * @param {Object} gmailToken - GmailToken document
+ * @param {string} field - Name of the field holding the encrypted token
+ * @returns {Promise<string>} Plain text token
+ */
+export const decryptStoredToken = async (gmailToken, field) => {
+    const { plaintext, rotated, reencryptedToken } = decryptTokenWithRotation(gmailToken[field]);
+
+    if (rotated) {
+        gmailToken[field] = reencryptedToken;
+        await gmailToken.save();
+    }
+
+    return plaintext;
 };
 
 /**

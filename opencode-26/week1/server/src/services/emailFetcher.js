@@ -2,7 +2,7 @@ import { GmailToken } from '../models/GmailToken.js';
 import {
     searchEmails,
     getEmailMetadata,
-    decryptToken,
+    decryptStoredToken,
     refreshAccessToken,
     encryptToken,
 } from '../config/gmail.config.js';
@@ -48,6 +48,19 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         throw new Error(reason || 'Stored Gmail token is invalid. Please reconnect Gmail.');
     };
 
+    // A malformed stored token is deleted. One that no key can decrypt is kept and
+    // logged, because the usual cause is a wrong or missing TOKEN_ENCRYPTION_KEY_PREVIOUS
+    // and the refresh token it protects is still valid.
+    const handleStoredTokenError = (error) => {
+        if (error?.code === 'TOKEN_FORMAT_INVALID') {
+            return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
+        }
+        if (error?.code === 'TOKEN_DECRYPT_FAILED') {
+            console.error('[Gmail] Stored token for user', userId, 'could not be decrypted:', error.message);
+        }
+        return Promise.reject(error);
+    };
+
     // Check if token is expired (with 5 minute buffer)
     const bufferMs = 5 * 60 * 1000; // 5 minutes
     const isExpired = forceRefresh || new Date() > new Date(new Date(gmailToken.expiresAt).getTime() - bufferMs);
@@ -63,13 +76,12 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         console.log('[Gmail] Refreshing token...');
         let newTokens;
         try {
-            // Refresh the token
+            // Refresh the token. decryptStoredToken first re-encrypts a refresh
+            // token that is still under a previous key.
+            await decryptStoredToken(gmailToken, 'refreshToken');
             newTokens = await refreshAccessToken(gmailToken.refreshToken);
         } catch (error) {
-            if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
-                return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
-            }
-            throw error;
+            return handleStoredTokenError(error);
         }
 
         // Update stored token
@@ -85,12 +97,9 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
     // Decrypt and return existing token
     let accessToken;
     try {
-        accessToken = decryptToken(gmailToken.accessToken);
+        accessToken = await decryptStoredToken(gmailToken, 'accessToken');
     } catch (error) {
-        if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
-            return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
-        }
-        throw error;
+        return handleStoredTokenError(error);
     }
     return { accessToken, gmailToken };
 };
