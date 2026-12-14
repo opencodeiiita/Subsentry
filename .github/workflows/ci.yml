@@ -27,9 +27,9 @@ jobs:
       run:
         working-directory: opencode-26/week1/client
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -49,6 +49,10 @@ jobs:
         run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: 1
+          # Prerendering fails if ClerkProvider has no publishable key. This is
+          # a format-valid dummy key (base64 of "example.clerk.accounts.dev$"),
+          # not a real credential; it lets the build run without secrets.
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk
 
   server:
     name: Server (tests)
@@ -57,9 +61,9 @@ jobs:
       run:
         working-directory: opencode-26/week1/server
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm

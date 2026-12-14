@@ -76,4 +76,4 @@ cd opencode-26/week1/client
 npm run lint && npx tsc --noEmit && npm run build
 ```
 
-> Lockfiles are gitignored in this repo, so CI uses `npm install` rather than `npm ci`. The client build needs no Clerk keys.
+> Lockfiles are gitignored in this repo, so CI uses `npm install` rather than `npm ci`. CI builds the client with a dummy Clerk publishable key (set in the workflow), so no secrets are needed.
