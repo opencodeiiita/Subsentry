@@ -42,3 +42,14 @@ npm run dev
 ```
 
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
+
+---
+
+## Testing
+
+Run the backend test suite from `opencode-26/week1/server` (no live MongoDB connection required):
+
+```bash
+npm test            # Single run (used in CI)
+npm run test:watch  # Watch mode for local development
+```
