@@ -42,3 +42,26 @@ npm run dev
 ```
 
 > Fill in `MONGO_URI`, `CLERK_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, and Google OAuth credentials in `.env` before starting the server.
+
+### Backend tests
+
+From the repository root, use Node.js 24 and npm:
+
+```bash
+cd opencode-26/week1/server
+npm install
+npm test
+```
+
+Run `npm run test:watch` to rerun tests as you edit files. Press `q` to quit.
+
+The smoke test uses Supertest to call `GET /` on the Express app exported by
+`src/app.js`. It checks for HTTP 200 and `SubSentry API running`. No running
+server, MongoDB instance, or `.env` file is needed.
+
+### Continuous integration
+
+Pull requests and pushes to `main` run separate client and server jobs. The
+client job checks lint, TypeScript, and the production build with a dummy Clerk
+publishable key. The server job runs `npm test`. Since the repository ignores
+npm lockfiles, each job generates a missing lockfile before running `npm ci`.
