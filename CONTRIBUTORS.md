@@ -120,6 +120,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/dasdev07.png?size=80" width="48" alt="dasdev07 avatar"> | **Aditya Das** | Second-year B.Tech IT student at IIIT Allahabad, interested in full-stack development, ML, and open source. | [@dasdev07](https://github.com/dasdev07) |
 | <img src="https://github.com/Aasritha6.png?size=80" width="48" alt="Aasritha6 avatar"> | **Kota Aasrita** | Third year B tech at IIIT Sri City | [@Aasritha6](https://github.com/Aasritha6) |
 | <img src="https://github.com/Sanjai-Gopal.png?size=80" width="48" alt="Sanjai-Gopal avatar"> | **Sanjai Gopal** | OpenCode '26 contributor exploring full-stack development, AI, and open source. | [@Sanjai-Gopal](https://github.com/Sanjai-Gopal) |
+| <img src="https://github.com/pdmakwana2010.png?size=80" width="48" alt="pdmakwana2010 avatar"> | **Pratham Makwana** | Sophomore at IIIT Allahabad, Interested in CP, AI-ML and Open Source | [@pdmakwana2010](https://github.com/pdmakwana2010) |
 ---
 
 ## 🧩 Notes
