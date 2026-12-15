@@ -2,7 +2,8 @@ import { GmailToken } from '../models/GmailToken.js';
 import {
     searchEmails,
     getEmailMetadata,
-    decryptToken,
+    decryptTokenWithInfo,
+    rotateStoredTokensIfNeeded,
     refreshAccessToken,
     encryptToken,
 } from '../config/gmail.config.js';
@@ -62,7 +63,12 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
     if (isExpired || forceRefresh) {
         console.log('[Gmail] Refreshing token...');
         let newTokens;
+        let refreshNeedsRotation = false;
+        let refreshPlaintext = null;
         try {
+            const refreshInfo = decryptTokenWithInfo(gmailToken.refreshToken);
+            refreshNeedsRotation = refreshInfo.needsReencryption;
+            refreshPlaintext = refreshInfo.plaintext;
             // Refresh the token
             newTokens = await refreshAccessToken(gmailToken.refreshToken);
         } catch (error) {
@@ -72,8 +78,13 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
             throw error;
         }
 
-        // Update stored token
+        // Update stored token (and lazily upgrade refreshToken if encrypted under legacy/previous key)
         gmailToken.accessToken = encryptToken(newTokens.access_token);
+        if (newTokens.refresh_token) {
+            gmailToken.refreshToken = encryptToken(newTokens.refresh_token);
+        } else if (refreshNeedsRotation && refreshPlaintext) {
+            gmailToken.refreshToken = encryptToken(refreshPlaintext);
+        }
         // Fix: expiry_date is already a timestamp, not duration
         gmailToken.expiresAt = new Date(newTokens.expiry_date || Date.now() + 3600 * 1000);
         await gmailToken.save();
@@ -82,10 +93,10 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         return { accessToken: newTokens.access_token, gmailToken };
     }
 
-    // Decrypt and return existing token
+    // Decrypt and lazily re-encrypt tokens if stored with legacy format or previous key
     let accessToken;
     try {
-        accessToken = decryptToken(gmailToken.accessToken);
+        ({ accessToken } = await rotateStoredTokensIfNeeded(gmailToken));
     } catch (error) {
         if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
             return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');

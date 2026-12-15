@@ -6,6 +6,7 @@ import {
     refreshAccessToken,
     encryptToken,
     decryptToken,
+    rotateStoredTokensIfNeeded,
     generateState,
 } from '../config/gmail.config.js';
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
@@ -177,8 +178,13 @@ export const getStatus = async (req, res) => {
             try {
                 const newTokens = await refreshAccessToken(gmailToken.refreshToken);
 
-                // Update stored tokens
+                // Update stored tokens under current TOKEN_ENCRYPTION_KEY
                 gmailToken.accessToken = encryptToken(newTokens.access_token);
+                if (newTokens.refresh_token) {
+                    gmailToken.refreshToken = encryptToken(newTokens.refresh_token);
+                } else {
+                    await rotateStoredTokensIfNeeded(gmailToken);
+                }
                 gmailToken.expiresAt = new Date(newTokens.expiry_date || Date.now() + 3600 * 1000);
                 await gmailToken.save();
             } catch (refreshError) {
@@ -188,6 +194,17 @@ export const getStatus = async (req, res) => {
                     success: true,
                     connected: false,
                     message: 'Token expired, please reconnect',
+                });
+            }
+        } else {
+            try {
+                await rotateStoredTokensIfNeeded(gmailToken);
+            } catch {
+                await GmailToken.deleteOne({ userId: req.user.id });
+                return res.json({
+                    success: true,
+                    connected: false,
+                    message: 'Stored token could not be decrypted, please reconnect',
                 });
             }
         }
