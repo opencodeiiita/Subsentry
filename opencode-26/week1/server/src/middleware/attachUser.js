@@ -2,6 +2,7 @@ import { createRemoteJWKSet, importSPKI, jwtVerify } from 'jose';
 import requireAuth from './requireAuth.js';
 
 const verified = Symbol('verified');
+const protectedApi = /^\/api\/(subscriptions|analytics|alerts|gmail)(?:\/|$)/i;
 let verificationKey;
 
 const getVerificationKey = () => {
@@ -63,6 +64,11 @@ const attachUser = async (req, res, next) => {
     } catch {
       // Never expose token, key or verification details in the response.
     }
+  }
+  // This middleware runs before Express matches the routers mounted in app.js.
+  // Preserve 404 for unknown API groups without forwarding unauthenticated requests.
+  if (!req.user && !req.baseUrl && /^\/api\//i.test(req.path) && !protectedApi.test(req.path)) {
+    return res.sendStatus(404);
   }
   return requireAuth(req, res, next);
 };

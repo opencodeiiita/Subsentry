@@ -1,6 +1,5 @@
-import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { after, before, test } from 'node:test';
+import request from 'supertest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { exportJWK, exportSPKI, generateKeyPair, SignJWT } from 'jose';
 import app from '../src/app.js';
 import { AlertRule } from '../src/models/AlertRule.js';
@@ -10,20 +9,18 @@ const issuer = 'https://clerk.example.test';
 const origin = 'https://app.example.test';
 const { privateKey, publicKey } = await generateKeyPair('RS256');
 const protectedPaths = ['/api/subscriptions', '/api/analytics/overview', '/api/alerts/rules'];
-let server;
-let baseUrl;
+const jwtKey = await exportSPKI(publicKey);
 
-before(async () => {
-  process.env.CLERK_JWT_KEY = await exportSPKI(publicKey);
-  process.env.CLERK_ISSUER = issuer;
-  process.env.CLERK_AUDIENCE = 'subsentry';
-  process.env.CLERK_AUTHORIZED_PARTIES = 'http://localhost:3000, ' + origin;
-  server = app.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  baseUrl = 'http://127.0.0.1:' + server.address().port;
+beforeEach(() => {
+  vi.stubEnv('CLERK_JWT_KEY', jwtKey);
+  vi.stubEnv('CLERK_ISSUER', issuer);
+  vi.stubEnv('CLERK_AUDIENCE', 'subsentry');
+  vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'http://localhost:3000, ' + origin);
 });
 
-after(() => server.close());
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const now = () => Math.floor(Date.now() / 1000);
 const sign = (claims = {}, key = privateKey) =>
@@ -32,13 +29,8 @@ const sign = (claims = {}, key = privateKey) =>
     exp: now() + 60, nbf: now() - 5, ...claims,
   }).setProtectedHeader({ alg: 'RS256' }).sign(key);
 
-const request = (path, headers = {}, method = 'GET') =>
-  fetch(baseUrl + path, { headers, method, redirect: 'manual' });
-
 async function rejected(headers, path = protectedPaths[0]) {
-  const response = await request(path, headers);
-  assert.equal(response.status, 401);
-  assert.deepEqual(await response.json(), { message: 'Unauthorized' });
+  await request(app).get(path).set(headers).expect(401, { message: 'Unauthorized' });
 }
 
 test('protected routes reject missing, malformed and spoofed credentials', async () => {
@@ -55,6 +47,12 @@ test('a signature from an untrusted key fails even with x-user-id', async () => 
   const other = await generateKeyPair('RS256');
   const token = await sign({}, other.privateKey);
   await rejected({ authorization: 'Bearer ' + token, 'x-user-id': 'user_a' });
+});
+
+test('unknown API groups return 404 while protected routes still require authentication', async () => {
+  await request(app).get('/api/subscriptions-extra').set('x-user-id', 'user_a').expect(404);
+  await rejected({}, '/API/Subscriptions/item');
+  await rejected({}, '/api/gmail/callback/extra');
 });
 
 for (const [name, claims] of [
@@ -74,18 +72,18 @@ for (const [name, claims] of [
   });
 }
 
-test('valid tokens scope subscriptions, both analytics queries and alerts to the signed user', async t => {
+test('valid tokens scope subscriptions, both analytics queries and alerts to the signed user', async () => {
   // Exercise the real routes and controllers, replacing only the database calls.
   const owners = [];
-  t.mock.method(Subscription, 'find', filter => {
+  vi.spyOn(Subscription, 'find').mockImplementation(filter => {
     owners.push(filter.userId);
     return { sort() { return this; }, select: () => [], lean: () => [] };
   });
-  t.mock.method(Subscription, 'aggregate', pipeline => {
+  vi.spyOn(Subscription, 'aggregate').mockImplementation(pipeline => {
     owners.push(pipeline[0].$match.userId);
     return [];
   });
-  t.mock.method(AlertRule, 'findOne', filter => {
+  vi.spyOn(AlertRule, 'findOne').mockImplementation(filter => {
     owners.push(filter.userId);
     return filter;
   });
@@ -96,62 +94,51 @@ test('valid tokens scope subscriptions, both analytics queries and alerts to the
       'x-user-id': other,
     };
     for (const path of protectedPaths) {
-      const response = await request(path + '?userId=' + other, headers);
-      assert.equal(response.status, 200);
-      await response.json();
+      await request(app).get(path + '?userId=' + other).set(headers).expect(200);
     }
-    assert.deepEqual(owners.splice(0), Array(5).fill(sub));
+    expect(owners.splice(0)).toEqual(Array(5).fill(sub));
   }
 });
 
-test("a signed user cannot delete another user's subscription", async t => {
+test("a signed user cannot delete another user's subscription", async () => {
   const record = { _id: 'item', userId: 'user_b' };
-  t.mock.method(Subscription, 'findOneAndDelete', filter =>
+  vi.spyOn(Subscription, 'findOneAndDelete').mockImplementation(filter =>
     !filter.userId || filter.userId === record.userId ? record : null);
-  const response = await request('/api/subscriptions/item', {
-    authorization: 'Bearer ' + await sign(), 'x-user-id': record.userId,
-  }, 'DELETE');
-  assert.equal(response.status, 404);
+  await request(app).delete('/api/subscriptions/item')
+    .set('Authorization', 'Bearer ' + await sign())
+    .set('x-user-id', record.userId)
+    .expect(404);
 });
 
-test('missing keys fail closed and Clerk JWKS verifies a signed subject', async t => {
+test('missing keys fail closed and Clerk JWKS verifies a signed subject', async () => {
   // Use a fresh key cache and intercept the Clerk request locally.
   const { default: attachUser } = await import('../src/middleware/attachUser.js?jwks');
-  const saved = { ...process.env };
-  t.after(() => {
-    process.env.CLERK_JWT_KEY = saved.CLERK_JWT_KEY;
-    if (saved.CLERK_SECRET_KEY === undefined) delete process.env.CLERK_SECRET_KEY;
-    else process.env.CLERK_SECRET_KEY = saved.CLERK_SECRET_KEY;
-  });
-  delete process.env.CLERK_JWT_KEY;
-  delete process.env.CLERK_SECRET_KEY;
+  vi.stubEnv('CLERK_JWT_KEY', undefined);
+  vi.stubEnv('CLERK_SECRET_KEY', undefined);
   const req = { method: 'GET', path: protectedPaths[0], headers: {
     authorization: 'Bearer ' + await sign(),
   } };
   const res = { status(code) { this.statusCode = code; return this; }, json() {} };
-  const next = t.mock.fn();
+  const next = vi.fn();
   await attachUser(req, res, next);
-  assert.equal(res.statusCode, 401);
-  assert.equal(next.mock.callCount(), 0);
+  expect(res.statusCode).toBe(401);
+  expect(next).not.toHaveBeenCalled();
 
-  process.env.CLERK_SECRET_KEY = 'test-only';
+  vi.stubEnv('CLERK_SECRET_KEY', 'test-only');
   const jwk = await exportJWK(publicKey);
-  const lookup = t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(String(url), 'https://api.clerk.com/v1/jwks');
-    assert.equal(options.headers.get('authorization'), 'Bearer test-only');
-    return Response.json({ keys: [jwk] });
-  });
+  const lookup = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ keys: [jwk] }));
   await attachUser(req, res, next);
-  assert.equal(lookup.mock.callCount(), 1);
-  assert.equal(next.mock.callCount(), 1);
-  assert.deepEqual(req.user, { id: 'user_a' });
+  expect(lookup).toHaveBeenCalledTimes(1);
+  const [url, options] = lookup.mock.calls[0];
+  expect(String(url)).toBe('https://api.clerk.com/v1/jwks');
+  expect(options.headers.get('authorization')).toBe('Bearer test-only');
+  expect(next).toHaveBeenCalledTimes(1);
+  expect(req.user).toEqual({ id: 'user_a' });
 });
 
 test('health and Gmail OAuth callback remain public', async () => {
-  const health = await request('/');
-  assert.equal(health.status, 200);
-  assert.equal(await health.text(), 'SubSentry API running');
-  const callback = await request('/api/gmail/callback?error=access_denied');
-  assert.equal(callback.status, 302);
-  assert.match(callback.headers.get('location'), /gmail=denied/);
+  await request(app).get('/').expect(200, 'SubSentry API running');
+  await request(app).get('/api/gmail/callback?error=access_denied')
+    .expect(302)
+    .expect('Location', /gmail=denied/);
 });
