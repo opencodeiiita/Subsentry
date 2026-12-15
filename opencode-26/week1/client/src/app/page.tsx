@@ -10,7 +10,12 @@ const INTRO_STORAGE_KEY = 'subsentry_intro_seen';
 export default function Home() {
   const router = useRouter();
   const { isLoaded, isSignedIn } = useUser();
-  const [showIntro, setShowIntro] = useState(false);
+  const [introRequested, setIntroRequested] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('intro') === '1' || !window.localStorage.getItem(INTRO_STORAGE_KEY);
+  });
+  const showIntro = isLoaded && !isSignedIn && introRequested;
   const [isExiting, setIsExiting] = useState(false);
   const [videoError, setVideoError] = useState(false);
 
@@ -45,7 +50,7 @@ export default function Home() {
     }
     setIsExiting(true);
     setTimeout(() => {
-      setShowIntro(false);
+      setIntroRequested(false);
     }, 300);
   }, []);
 
@@ -71,6 +76,7 @@ export default function Home() {
         }
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setVideoError(true);
         finishIntro();
       });
