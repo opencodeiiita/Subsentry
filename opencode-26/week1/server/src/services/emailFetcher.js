@@ -2,9 +2,10 @@ import { GmailToken } from '../models/GmailToken.js';
 import {
     searchEmails,
     getEmailMetadata,
-    decryptToken,
+    decryptTokenWithStatus,
     refreshAccessToken,
     encryptToken,
+    reEncryptIfStale,
 } from '../config/gmail.config.js';
 
 /**
@@ -85,7 +86,16 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
     // Decrypt and return existing token
     let accessToken;
     try {
-        accessToken = decryptToken(gmailToken.accessToken);
+        const decrypted = decryptTokenWithStatus(gmailToken.accessToken);
+        accessToken = decrypted.token;
+
+        // Lazily move tokens from a legacy format or the previous key to the current key.
+        const freshRefreshToken = reEncryptIfStale(gmailToken.refreshToken);
+        if (decrypted.stale || freshRefreshToken) {
+            if (decrypted.stale) gmailToken.accessToken = encryptToken(accessToken);
+            if (freshRefreshToken) gmailToken.refreshToken = freshRefreshToken;
+            await gmailToken.save();
+        }
     } catch (error) {
         if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
             return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
