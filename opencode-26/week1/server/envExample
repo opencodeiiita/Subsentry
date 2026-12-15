@@ -12,3 +12,10 @@ TOKEN_ENCRYPTION_KEY=
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
 
+
+# Clerk dashboard RSA public key (PEM, literal \n allowed) and exact session issuer
+CLERK_JWT_KEY=
+CLERK_ISSUER=
+# Optional expected audience and comma-separated allowed frontend origins
+CLERK_AUDIENCE=
+CLERK_AUTHORIZED_PARTIES=

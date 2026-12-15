@@ -1,32 +1,56 @@
-const decodeJwtPayload = (token) => {
-  const parts = token.split('.');
-  if (parts.length !== 3) {
+import { importSPKI, jwtVerify } from 'jose';
+import requireAuth from './requireAuth.js';
+
+let cachedPem;
+let publicKey;
+
+async function verifySession(token) {
+  const issuer = process.env.CLERK_ISSUER;
+  const pem = process.env.CLERK_JWT_KEY?.replace(/\\n/g, '\n');
+  if (!issuer || !pem) return null;
+  if (cachedPem !== pem) {
+    publicKey = importSPKI(pem, 'RS256');
+    cachedPem = pem;
+  }
+
+  const { payload } = await jwtVerify(token, await publicKey, {
+    algorithms: ['RS256'],
+    issuer,
+    audience: process.env.CLERK_AUDIENCE || undefined,
+    requiredClaims: ['sub', 'exp', 'nbf'],
+    clockTolerance: 5,
+  });
+
+  // Permit small clock differences for nbf, never extend expiration.
+  if (payload.exp <= Date.now() / 1000) return null;
+  if (typeof payload.sub !== 'string' || !payload.sub.trim()) return null;
+
+  const parties = process.env.CLERK_AUTHORIZED_PARTIES;
+  if (parties && (!payload.azp || !parties.split(',').map(s => s.trim()).includes(payload.azp))) {
     return null;
   }
+  return { id: payload.sub };
+}
 
-  try {
-    const payload = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = payload.padEnd(payload.length + (4 - (payload.length % 4)) % 4, '=');
-    const json = Buffer.from(padded, 'base64').toString('utf-8');
-    return JSON.parse(json);
-  } catch {
-    return null;
-  }
-};
-
-const attachUser = (req, _res, next) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-
-  if (token) {
-    const payload = decodeJwtPayload(token);
-    const userId = payload?.sub || payload?.userId || payload?.uid || token;
-    req.user = { id: userId };
-  } else if (req.headers['x-user-id']) {
-    req.user = { id: req.headers['x-user-id'] };
+export default async function attachUser(req, res, next) {
+  // Alerts and analytics also register this middleware at router level.
+  if (req.user) return next();
+  if (req.method === 'GET' && /^\/(?:api\/gmail\/callback\/?)?$/i.test(req.path)) {
+    return next();
   }
 
-  next();
-};
+  const match = /^Bearer +([^\s]+)$/i.exec(req.headers.authorization || '');
+  if (match) {
+    try {
+      req.user = await verifySession(match[1]);
+    } catch {
+      // Keep verification details and credentials out of responses.
+      req.user = null;
+    }
+  }
 
-export default attachUser;
+  if (/^\/api\/(subscriptions|analytics|alerts|gmail)(\/|$)/i.test(req.path)) {
+    return requireAuth(req, res, next);
+  }
+  return next();
+}
