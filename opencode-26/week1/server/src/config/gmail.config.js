@@ -22,6 +22,16 @@ const AUTH_TAG_LENGTH = 16;
  * Get encryption key from environment
  * Falls back to derivation from client secret if not set
  */
+
+export const needsReencryption = (encryptedToken) => {
+    try {
+        decryptWithKey(encryptedToken, getEncryptionKey());
+        return false;
+    } catch {
+        return true;
+    }
+};
+
 const parseKey= (name) => {
    const val=process.env[name];
    if(!val) {

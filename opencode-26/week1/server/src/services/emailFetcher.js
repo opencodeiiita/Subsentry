@@ -5,6 +5,7 @@ import {
     decryptToken,
     refreshAccessToken,
     encryptToken,
+    needsReencryption,
 } from '../config/gmail.config.js';
 
 /**
@@ -58,7 +59,21 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         forceRefresh,
         now: new Date().toISOString()
     });
-
+        try {
+        let changed = false;
+        if (needsReencryption(gmailToken.accessToken)) {
+            gmailToken.accessToken = encryptToken(decryptToken(gmailToken.accessToken));
+            changed = true;
+        }
+        if (needsReencryption(gmailToken.refreshToken)) {
+            gmailToken.refreshToken = encryptToken(decryptToken(gmailToken.refreshToken));
+            changed = true;
+        }
+        if (changed) await gmailToken.save();
+    } catch (error) {
+        return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
+    }
+    
     if (isExpired || forceRefresh) {
         console.log('[Gmail] Refreshing token...');
         let newTokens;
