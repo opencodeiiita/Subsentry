@@ -1,5 +1,6 @@
 import request from 'supertest';
-import { SignJWT, exportSPKI, generateKeyPair } from 'jose';
+import http from 'http';
+import { SignJWT, exportJWK, exportSPKI, generateKeyPair } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import app from '../src/app.js';
 import { Subscription } from '../src/models/Subscription.js';
@@ -9,6 +10,7 @@ const ISSUER = 'https://clerk.subsentry.test';
 const saved = {};
 let signingKey;
 let otherKey;
+let publicKey;
 
 const sign = (claims = {}, { key = signingKey, sub = 'user_alice', exp = '5m' } = {}) => {
   const jwt = new SignJWT(claims).setProtectedHeader({ alg: 'RS256' }).setIssuedAt();
@@ -29,6 +31,7 @@ beforeAll(async () => {
 
   const pair = await generateKeyPair('RS256');
   signingKey = pair.privateKey;
+  publicKey = pair.publicKey;
   otherKey = (await generateKeyPair('RS256')).privateKey;
 
   process.env.CLERK_ISSUER = ISSUER;
@@ -145,6 +148,64 @@ describe('Bearer token verification', () => {
   });
 });
 
+describe('JWKS verification (no CLERK_JWT_KEY)', () => {
+  it('fetches keys from CLERK_ISSUER/.well-known/jwks.json and verifies against them', async () => {
+    const jwk = { ...(await exportJWK(publicKey)), kid: 'test-key', alg: 'RS256', use: 'sig' };
+    const server = http.createServer((req, res) => {
+      if (req.url === '/.well-known/jwks.json') {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ keys: [jwk] }));
+      } else {
+        res.statusCode = 404;
+        res.end();
+      }
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const issuer = `http://127.0.0.1:${server.address().port}`;
+
+    const pem = process.env.CLERK_JWT_KEY;
+    delete process.env.CLERK_JWT_KEY;
+    process.env.CLERK_ISSUER = issuer;
+    try {
+      const find = mockSubscriptionFind();
+      const token = await new SignJWT({})
+        .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
+        .setSubject('user_alice')
+        .setIssuer(issuer)
+        .setIssuedAt()
+        .setExpirationTime('5m')
+        .sign(signingKey);
+      const forged = await new SignJWT({})
+        .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
+        .setSubject('user_alice')
+        .setIssuer(issuer)
+        .setExpirationTime('5m')
+        .sign(otherKey);
+
+      const ok = await request(app).get('/api/subscriptions').set('Authorization', `Bearer ${token}`);
+      const bad = await request(app).get('/api/subscriptions').set('Authorization', `Bearer ${forged}`);
+
+      expect(ok.status).toBe(200);
+      expect(find).toHaveBeenCalledWith({ userId: 'user_alice' });
+      expect(bad.status).toBe(401);
+    } finally {
+      process.env.CLERK_JWT_KEY = pem;
+      process.env.CLERK_ISSUER = ISSUER;
+      server.close();
+    }
+  });
+
+  it('rejects every token when CLERK_ISSUER is not set', async () => {
+    delete process.env.CLERK_ISSUER;
+    try {
+      const res = await request(app).get('/api/subscriptions').set('Authorization', `Bearer ${await sign()}`);
+      expect(res.status).toBe(401);
+    } finally {
+      process.env.CLERK_ISSUER = ISSUER;
+    }
+  });
+});
+
 describe('x-user-id spoofing', () => {
   it('ignores x-user-id on its own', async () => {
     const res = await request(app).get('/api/subscriptions').set('x-user-id', 'user_alice');
@@ -199,6 +260,36 @@ describe('one user cannot read another user\'s data', () => {
 
     expect(res.status).toBe(200);
     expect(findOne).toHaveBeenCalledWith({ userId: 'user_alice' });
+  });
+
+  it("a user cannot update another user's subscription", async () => {
+    const findOne = vi.spyOn(Subscription, 'findOne').mockResolvedValue(null);
+
+    const res = await request(app)
+      .put('/api/subscriptions/sub_owned_by_bob')
+      .set('Authorization', `Bearer ${await sign({}, { sub: 'user_alice' })}`)
+      .set('x-user-id', 'user_bob')
+      .send({ amount: 1 });
+
+    expect(res.status).toBe(404);
+    expect(findOne).toHaveBeenCalledWith({ _id: 'sub_owned_by_bob', userId: 'user_alice' });
+  });
+
+  it("a user cannot delete another user's subscription", async () => {
+    const findOneAndDelete = vi.spyOn(Subscription, 'findOneAndDelete').mockResolvedValue(null);
+
+    const res = await request(app)
+      .delete('/api/subscriptions/sub_owned_by_bob')
+      .set('Authorization', `Bearer ${await sign({}, { sub: 'user_alice' })}`)
+      .set('x-user-id', 'user_bob');
+
+    expect(res.status).toBe(404);
+    expect(findOneAndDelete).toHaveBeenCalledWith({ _id: 'sub_owned_by_bob', userId: 'user_alice' });
+  });
+
+  it('Gmail endpoints ignore x-user-id', async () => {
+    const res = await request(app).get('/api/gmail/status').set('x-user-id', 'user_bob');
+    expect(res.status).toBe(401);
   });
 
   it('analytics and alerts return 401 without a valid token', async () => {
