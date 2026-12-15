@@ -1,17 +1,22 @@
+
 import { Router } from 'express';
-import { getRules, updateRules, getUpcoming } from '../controllers/alerts.controller.js';
-import attachUser from '../middleware/attachUser.js';
+import {
+  getRules,
+  updateRules,
+  getUpcoming,
+} from '../controllers/alerts.controller.js';
+import requireAuth from '../middleware/requireAuth.js';
 
 const router = Router();
 
-// Protect all routes
-router.use(attachUser);
+// Protect all alert routes.
+router.use(requireAuth);
 
 // Rules Management
 router.get('/rules', getRules);
 router.post('/rules', updateRules);
 
-// Upcoming Renewals (based on rules)
+// Upcoming Renewals
 router.get('/upcoming', getUpcoming);
 
 export default router;

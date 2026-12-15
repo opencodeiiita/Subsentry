@@ -1,32 +1,57 @@
-const decodeJwtPayload = (token) => {
-  const parts = token.split('.');
-  if (parts.length !== 3) {
-    return null;
+
+import { verifyToken } from '@clerk/backend';
+
+const attachUser = async (req, res, next) => {
+  const authHeader = req.headers.authorization || '';
+
+  if (!authHeader.startsWith('Bearer ')) {
+    return next();
   }
+
+  const token = authHeader.slice(7).trim();
+
+  if (!token) {
+    return next();
+  }
+
+  const {
+    CLERK_JWT_KEY,
+    CLERK_ISSUER,
+    CLERK_AUTHORIZED_PARTIES,
+  } = process.env;
+
+  // Fail closed if Clerk configuration is missing.
+  if (!CLERK_JWT_KEY || !CLERK_ISSUER || !CLERK_AUTHORIZED_PARTIES) {
+    console.error('Clerk authentication configuration is missing.');
+
+    return res.status(503).json({
+      message: 'Authentication service is not configured.',
+    });
+  }
+
+  const authorizedParties = CLERK_AUTHORIZED_PARTIES
+    .split(',')
+    .map((party) => party.trim())
+    .filter(Boolean);
 
   try {
-    const payload = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = payload.padEnd(payload.length + (4 - (payload.length % 4)) % 4, '=');
-    const json = Buffer.from(padded, 'base64').toString('utf-8');
-    return JSON.parse(json);
-  } catch {
-    return null;
+    const result = await verifyToken(token, {
+      jwtKey: CLERK_JWT_KEY,
+      issuer: CLERK_ISSUER,
+      authorizedParties,
+    });
+
+    if (result.errors?.length || !result.sub) {
+  return next();
+}
+
+req.user = { id: result.sub };
+
+    return next();
+  } catch (error) {
+    console.error('Clerk token verification failed:', error.message);
+    return next();
   }
-};
-
-const attachUser = (req, _res, next) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-
-  if (token) {
-    const payload = decodeJwtPayload(token);
-    const userId = payload?.sub || payload?.userId || payload?.uid || token;
-    req.user = { id: userId };
-  } else if (req.headers['x-user-id']) {
-    req.user = { id: req.headers['x-user-id'] };
-  }
-
-  next();
 };
 
 export default attachUser;

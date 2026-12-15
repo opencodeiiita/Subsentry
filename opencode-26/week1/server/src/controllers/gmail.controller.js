@@ -61,67 +61,86 @@ export const initiateAuth = async (req, res) => {
  * Handle OAuth callback from Google
  * GET /api/gmail/callback
  */
+
 export const handleCallback = async (req, res) => {
+    const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
+
     try {
         const { code, state, error } = req.query;
 
-        console.log('[Gmail OAuth] Callback received:', { code: !!code, state: !!state, error });
+        console.log('[Gmail OAuth] Callback received:', {
+            code: !!code,
+            state: !!state,
+            error,
+        });
 
-        // Handle user denial
-        if (error === 'access_denied') {
+        // State is mandatory for CSRF protection.
+        if (!state) {
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=denied`
+                `${clientUrl}/settings?gmail=error&message=missing_params`
             );
         }
 
-        if (!code || !state) {
-            console.log('[Gmail OAuth] Missing params:', { code: !!code, state: !!state });
-            return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=missing_params`
-            );
-        }
-
-        // Validate state for CSRF protection
+        // Validate state before processing any OAuth response.
         const stateData = stateStore.get(state);
-        console.log('[Gmail OAuth] State validation:', { stateExists: !!stateData, storeSize: stateStore.size });
 
         if (!stateData) {
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=invalid_state`
+                `${clientUrl}/settings?gmail=error&message=invalid_state`
             );
         }
 
+        // Reject expired OAuth states (10-minute validity).
+        const tenMinutes = 10 * 60 * 1000;
+
+        if (
+            !Number.isFinite(stateData.timestamp) ||
+            Date.now() - stateData.timestamp > tenMinutes
+        ) {
+            stateStore.delete(state);
+
+            return res.redirect(
+                `${clientUrl}/settings?gmail=error&message=expired_state`
+            );
+        }
+
+        // Consume state to prevent replay attacks.
         const { userId } = stateData;
         stateStore.delete(state);
 
-        console.log('[Gmail OAuth] Exchanging code for tokens...');
-        // Exchange code for tokens
-        const tokens = await exchangeCodeForTokens(code);
-        console.log('[Gmail OAuth] Tokens received:', {
-            hasAccessToken: !!tokens.access_token,
-            hasRefreshToken: !!tokens.refresh_token
-        });
+        // Handle user denial only after validating state.
+        if (error === 'access_denied') {
+            return res.redirect(`${clientUrl}/settings?gmail=denied`);
+        }
 
-        if (!tokens.access_token || !tokens.refresh_token) {
+        if (error || !code) {
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=token_exchange_failed`
+                `${clientUrl}/settings?gmail=error&message=missing_params`
             );
         }
 
-        // Get user email
-        console.log('[Gmail OAuth] Getting user email...');
+        console.log('[Gmail OAuth] Exchanging code for tokens...');
+
+        const tokens = await exchangeCodeForTokens(code);
+
+        if (!tokens.access_token || !tokens.refresh_token) {
+            return res.redirect(
+                `${clientUrl}/settings?gmail=error&message=token_exchange_failed`
+            );
+        }
+
+        console.log('[Gmail OAuth] Tokens received successfully.');
+
         const email = await getUserEmail(tokens.access_token);
-        console.log('[Gmail OAuth] Email:', email);
 
-        // Calculate expiry time
-        const expiresAt = new Date(Date.now() + (tokens.expiry_date || 3600 * 1000));
+        // Google OAuth expiry_date is an absolute timestamp in milliseconds.
+        const expiresAt = new Date(
+            tokens.expiry_date || Date.now() + 3600 * 1000
+        );
 
-        // Encrypt tokens before storage
         const encryptedAccessToken = encryptToken(tokens.access_token);
         const encryptedRefreshToken = encryptToken(tokens.refresh_token);
 
-        // Store or update tokens
-        console.log('[Gmail OAuth] Saving to database...');
         await GmailToken.findOneAndUpdate(
             { userId },
             {
@@ -135,18 +154,20 @@ export const handleCallback = async (req, res) => {
             { upsert: true, new: true }
         );
 
-        console.log('[Gmail OAuth] Success! Redirecting...');
-        res.redirect(
-            `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=success`
+        console.log('[Gmail OAuth] Successfully connected.');
+
+        return res.redirect(
+            `${clientUrl}/settings?gmail=success`
         );
     } catch (error) {
         console.error('[Gmail OAuth] ERROR:', error.message);
-        console.error('[Gmail OAuth] Stack:', error.stack);
-        res.redirect(
-            `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=callback_failed`
+
+        return res.redirect(
+            `${clientUrl}/settings?gmail=error&message=callback_failed`
         );
     }
 };
+
 
 /**
  * Get Gmail connection status
