@@ -3,6 +3,7 @@ import {
     generateAuthUrl,
     exchangeCodeForTokens,
     getUserEmail,
+    rotateStoredTokens,
     refreshAccessToken,
     encryptToken,
     decryptToken,
@@ -162,6 +163,7 @@ export const getStatus = async (req, res) => {
         }
 
         const gmailToken = await GmailToken.findOne({ userId: req.user.id });
+        await rotateStoredTokens(gmailToken);
 
         if (!gmailToken) {
             return res.json({

@@ -3,6 +3,7 @@ import {
     searchEmails,
     getEmailMetadata,
     decryptToken,
+    rotateStoredTokens,
     refreshAccessToken,
     encryptToken,
 } from '../config/gmail.config.js';
@@ -38,6 +39,7 @@ const buildSearchQuery = (keywords = SUBSCRIPTION_KEYWORDS) => {
  */
 const getValidAccessToken = async (userId, forceRefresh = false) => {
     const gmailToken = await GmailToken.findOne({ userId });
+    await rotateStoredTokens(gmailToken);
 
     if (!gmailToken) {
         throw new Error('Gmail not connected');

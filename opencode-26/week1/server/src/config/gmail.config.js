@@ -18,20 +18,21 @@ const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
 
-/**
- * Get encryption key from environment
- * Falls back to derivation from client secret if not set
- */
-const getEncryptionKey = () => {
-    if (process.env.TOKEN_ENCRYPTION_KEY) {
-        const key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY, 'hex');
-        if (key.length === 32) return key;
+const readKey = (name) => {
+    const value = process.env[name];
+    if (!value || !/^[0-9a-fA-F]{64}$/.test(value)) {
+        throw new Error(name + ' must contain exactly 64 hexadecimal characters (32 bytes)');
     }
-    // Derive key from client secret as fallback
-    return crypto
-        .createHash('sha256')
-        .update(process.env.GOOGLE_CLIENT_SECRET || 'default-key')
-        .digest();
+    return Buffer.from(value, 'hex');
+};
+
+const getEncryptionKey = () => readKey('TOKEN_ENCRYPTION_KEY');
+const previousKey = () => process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS
+    ? readKey('TOKEN_ENCRYPTION_KEY_PREVIOUS') : null;
+
+export const validateEncryptionKeys = () => {
+    getEncryptionKey();
+    previousKey();
 };
 
 /**
@@ -114,30 +115,48 @@ export const encryptToken = (token) => {
     return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
 };
 
-/**
- * Decrypt token from database storage
- * @param {string} encryptedToken - Encrypted token string
- */
-export const decryptToken = (encryptedToken) => {
-    const key = getEncryptionKey();
-    const parts = encryptedToken.split(':');
-
-    if (parts.length !== 3) {
+// Keep the original wire format so both generations can read during rollout.
+function openToken(value) {
+    if (typeof value !== 'string' || !/^[\da-f]{32}:[\da-f]{32}:(?:[\da-f]{2})*$/i.test(value)) {
         throw new Error('Invalid encrypted token format');
     }
+    const [iv, tag, ciphertext] = value.split(':').map(part => Buffer.from(part, 'hex'));
+    const current = getEncryptionKey();
+    for (const key of [current, previousKey()]) {
+        if (!key) continue;
+        const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv, {
+            authTagLength: AUTH_TAG_LENGTH,
+        });
+        decipher.setAuthTag(tag);
+        try {
+            const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+            return { token: plaintext.toString('utf8'), rotate: key !== current };
+        } catch {
+            // Only authenticated plaintext can be returned or migrated.
+        }
+    }
+    throw new Error('Invalid encrypted token authentication');
+}
 
-    const iv = Buffer.from(parts[0], 'hex');
-    const authTag = Buffer.from(parts[1], 'hex');
-    const encryptedData = parts[2];
+export const decryptToken = value => openToken(value).token;
 
-    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
-    decipher.setAuthTag(authTag);
+export async function rotateStoredTokens(record) {
+    if (!record || !previousKey()) return;
+    const changes = {};
+    for (const field of ['accessToken', 'refreshToken']) {
+        const { token, rotate } = openToken(record[field]);
+        if (rotate) changes[field] = encryptToken(token);
+    }
+    if (!Object.keys(changes).length) return;
 
-    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-
-    return decrypted;
-};
+    // Skip the write if another request refreshed or replaced either token.
+    const { matchedCount } = await record.constructor.updateOne({
+        _id: record._id,
+        accessToken: record.accessToken,
+        refreshToken: record.refreshToken,
+    }, { $set: changes });
+    if (!matchedCount) throw new Error('Gmail credentials changed during rotation. Retry the request.');
+}
 
 /**
  * Generate secure state for CSRF protection
