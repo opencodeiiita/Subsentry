@@ -11,7 +11,7 @@ describe('SubSentry API baseline smoke tests', () => {
     expect(res.headers['access-control-allow-origin']).toBe('*');
   });
 
-  it('GET / accepts x-user-id and Bearer JWT headers', async () => {
+  it('GET / ignores x-user-id and rejects forged Bearer headers', async () => {
     const headerRes = await request(app)
       .get('/')
       .set('x-user-id', 'test-user-123');
@@ -21,14 +21,18 @@ describe('SubSentry API baseline smoke tests', () => {
     const bearerRes = await request(app)
       .get('/')
       .set('Authorization', `Bearer header.${payload}.sig`);
-    expect(bearerRes.status).toBe(200);
+    expect(bearerRes.status).toBe(401);
   });
 
   it('protected routes return 401 when unauthenticated', async () => {
     const res = await request(app).get('/api/subscriptions');
 
     expect(res.status).toBe(401);
-    expect(res.body).toEqual({ message: 'Unauthorized' });
+    expect(res.body).toEqual({
+      success: false,
+      message: 'Unauthorized',
+      error: 'Authentication required',
+    });
   });
 
   it('returns 404 for unknown routes', async () => {
