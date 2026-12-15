@@ -112,3 +112,30 @@ describe('key rotation', () => {
         expect(decryptToken(fresh)).toBe('legacy-token');
     });
 });
+
+describe('rotateStoredTokens', () => {
+    it('re-encrypts both stored tokens after a key rotation and reports the change', async () => {
+        const { rotateStoredTokens } = await import('../src/config/gmail.config.js');
+        const doc = {
+            accessToken: encryptToken('access'),
+            refreshToken: legacyEncrypt('refresh', KEY_A),
+        };
+
+        process.env.TOKEN_ENCRYPTION_KEY = KEY_B;
+        process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS = KEY_A;
+        expect(rotateStoredTokens(doc)).toBe(true);
+
+        delete process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS;
+        expect(decryptToken(doc.accessToken)).toBe('access');
+        expect(decryptToken(doc.refreshToken)).toBe('refresh');
+        expect(rotateStoredTokens(doc)).toBe(false);
+    });
+
+    it('throws when neither key can decrypt a stored token', async () => {
+        const { rotateStoredTokens } = await import('../src/config/gmail.config.js');
+        const doc = { accessToken: encryptToken('access'), refreshToken: encryptToken('refresh') };
+
+        process.env.TOKEN_ENCRYPTION_KEY = KEY_B;
+        expect(() => rotateStoredTokens(doc)).toThrow();
+    });
+});

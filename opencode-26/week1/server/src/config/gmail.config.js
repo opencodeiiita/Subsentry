@@ -198,6 +198,21 @@ export const reEncryptIfStale = (encryptedToken) => {
 };
 
 /**
+ * Move a stored GmailToken's access and refresh tokens to the current key
+ * when either is legacy or still encrypted with the previous key.
+ * Mutates the document but does not save it.
+ * @param {{ accessToken: string, refreshToken: string }} gmailToken
+ * @returns {boolean} true when the document changed and should be saved
+ */
+export const rotateStoredTokens = (gmailToken) => {
+    const freshAccess = reEncryptIfStale(gmailToken.accessToken);
+    const freshRefresh = reEncryptIfStale(gmailToken.refreshToken);
+    if (freshAccess) gmailToken.accessToken = freshAccess;
+    if (freshRefresh) gmailToken.refreshToken = freshRefresh;
+    return Boolean(freshAccess || freshRefresh);
+};
+
+/**
  * Generate secure state for CSRF protection
  */
 export const generateState = () => {

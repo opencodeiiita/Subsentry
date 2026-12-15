@@ -25,7 +25,14 @@ New tokens are stored as `v2:<iv>:<authTag>:<ciphertext>`. Tokens written before
    - `TOKEN_ENCRYPTION_KEY` = the new key
    - `TOKEN_ENCRYPTION_KEY_PREVIOUS` = the old key
 3. Restart or redeploy. New tokens are encrypted with the new key. Existing tokens are decrypted with the old key and, the next time each user's Gmail token is used, re-encrypted with the new key and saved. Legacy-format tokens are upgraded the same way.
-4. Wait until most stored tokens have been used, so they have moved to the new key. Users who did not come back during this window will be asked to reconnect Gmail after step 5.
+4. Re-encrypt everything still on the old key, so you don't have to wait for every user to come back:
+
+   ```bash
+   npm run tokens:reencrypt -- --dry-run   # counts tokens, writes nothing
+   npm run tokens:reencrypt
+   ```
+
+   It prints how many tokens were checked, re-encrypted, already current, or failed. A failed token can't be decrypted with either key; that user will be asked to reconnect Gmail. The script exits with code 1 if any failed. It is safe to run more than once.
 5. Remove `TOKEN_ENCRYPTION_KEY_PREVIOUS` and restart.
 
 ## Rules

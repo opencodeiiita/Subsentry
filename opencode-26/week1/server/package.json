@@ -6,7 +6,8 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "tokens:reencrypt": "node scripts/reencrypt-gmail-tokens.js"
   },
   "type": "module",
   "dependencies": {

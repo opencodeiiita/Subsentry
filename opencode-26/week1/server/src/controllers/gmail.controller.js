@@ -6,6 +6,7 @@ import {
     refreshAccessToken,
     encryptToken,
     decryptToken,
+    rotateStoredTokens,
     generateState,
 } from '../config/gmail.config.js';
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
@@ -179,6 +180,7 @@ export const getStatus = async (req, res) => {
 
                 // Update stored tokens
                 gmailToken.accessToken = encryptToken(newTokens.access_token);
+                rotateStoredTokens(gmailToken);
                 gmailToken.expiresAt = new Date(newTokens.expiry_date || Date.now() + 3600 * 1000);
                 await gmailToken.save();
             } catch (refreshError) {
@@ -189,6 +191,15 @@ export const getStatus = async (req, res) => {
                     connected: false,
                     message: 'Token expired, please reconnect',
                 });
+            }
+        } else {
+            // Lazily move tokens from a legacy format or the previous key to the current key.
+            // A status check must not fail because of this, so a token that can't be
+            // decrypted is left for the fetch path, which asks the user to reconnect.
+            try {
+                if (rotateStoredTokens(gmailToken)) await gmailToken.save();
+            } catch (rotationError) {
+                console.warn('[Gmail] Could not re-encrypt stored token:', rotationError.message);
             }
         }
 
