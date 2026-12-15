@@ -1,4 +1,6 @@
+
 PORT=5000
+
 MONGO_URI=mongodb://localhost:27017/subsentry
 
 # Google OAuth - Gmail (Read-only)
@@ -6,9 +8,15 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:5000/api/gmail/callback
 
-# Token encryption (generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+# Mandatory token encryption key.
+# Generate using:
+# node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+# Must be exactly 64 hexadecimal characters (32 bytes).
 TOKEN_ENCRYPTION_KEY=
+
+# Optional previous key, used temporarily during key rotation.
+# Must also be exactly 64 hexadecimal characters.
+TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
-

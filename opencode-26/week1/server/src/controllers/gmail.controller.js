@@ -5,7 +5,7 @@ import {
     getUserEmail,
     refreshAccessToken,
     encryptToken,
-    decryptToken,
+    decryptTokenWithMetadata,
     generateState,
 } from '../config/gmail.config.js';
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
@@ -174,23 +174,37 @@ export const getStatus = async (req, res) => {
         const isExpired = new Date() > new Date(gmailToken.expiresAt);
 
         if (isExpired) {
-            try {
-                const newTokens = await refreshAccessToken(gmailToken.refreshToken);
+    try {
+        const refreshResult = decryptTokenWithMetadata(
+            gmailToken.refreshToken
+        );
 
-                // Update stored tokens
-                gmailToken.accessToken = encryptToken(newTokens.access_token);
-                gmailToken.expiresAt = new Date(newTokens.expiry_date || Date.now() + 3600 * 1000);
-                await gmailToken.save();
-            } catch (refreshError) {
-                // Refresh failed, user needs to reconnect
-                await GmailToken.deleteOne({ userId: req.user.id });
-                return res.json({
-                    success: true,
-                    connected: false,
-                    message: 'Token expired, please reconnect',
-                });
-            }
+        if (refreshResult.needsReEncryption) {
+            gmailToken.refreshToken = encryptToken(refreshResult.token);
         }
+
+        const newTokens = await refreshAccessToken(
+            gmailToken.refreshToken
+        );
+
+        gmailToken.accessToken = encryptToken(newTokens.access_token);
+        gmailToken.expiresAt = new Date(
+            newTokens.expiry_date || Date.now() + 3600 * 1000
+        );
+
+        await gmailToken.save();
+    } catch (refreshError) {
+        console.error('[Gmail] Token refresh failed:', refreshError.message);
+
+        await GmailToken.deleteOne({ userId: req.user.id });
+
+        return res.json({
+            success: true,
+            connected: false,
+            message: 'Token expired, please reconnect',
+        });
+    }
+}
 
         res.json({
             success: true,

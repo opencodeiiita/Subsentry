@@ -2,7 +2,7 @@ import { GmailToken } from '../models/GmailToken.js';
 import {
     searchEmails,
     getEmailMetadata,
-    decryptToken,
+    decryptTokenWithMetadata,
     refreshAccessToken,
     encryptToken,
 } from '../config/gmail.config.js';
@@ -36,136 +36,108 @@ const buildSearchQuery = (keywords = SUBSCRIPTION_KEYWORDS) => {
  * @param {boolean} forceRefresh - Force token refresh
  * @returns {Object} - { accessToken, gmailToken }
  */
+
 const getValidAccessToken = async (userId, forceRefresh = false) => {
     const gmailToken = await GmailToken.findOne({ userId });
 
     if (!gmailToken) {
-        throw new Error('Gmail not connected');
+        throw new Error('Gmail account not connected');
     }
 
-    const invalidateToken = async (reason) => {
-        await GmailToken.deleteOne({ userId });
-        throw new Error(reason || 'Stored Gmail token is invalid. Please reconnect Gmail.');
+    const invalidateToken = async (message) => {
+        gmailToken.isActive = false;
+        await gmailToken.save();
+        throw new Error(message);
     };
 
-    // Check if token is expired (with 5 minute buffer)
-    const bufferMs = 5 * 60 * 1000; // 5 minutes
-    const isExpired = forceRefresh || new Date() > new Date(new Date(gmailToken.expiresAt).getTime() - bufferMs);
+    const isExpired =
+        !gmailToken.expiresAt ||
+        new Date(gmailToken.expiresAt) <= new Date();
 
     console.log('[Gmail] Token check:', {
         expiresAt: gmailToken.expiresAt,
         isExpired,
         forceRefresh,
-        now: new Date().toISOString()
+        now: new Date().toISOString(),
     });
 
+    // Refresh expired access tokens.
     if (isExpired || forceRefresh) {
         console.log('[Gmail] Refreshing token...');
+
         let newTokens;
+
         try {
-            // Refresh the token
-            newTokens = await refreshAccessToken(gmailToken.refreshToken);
-        } catch (error) {
-            if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
-                return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
+            const refreshResult = decryptTokenWithMetadata(
+                gmailToken.refreshToken
+            );
+
+            // Re-encrypt refresh token if previous key or legacy format was used.
+            if (refreshResult.needsReEncryption) {
+                gmailToken.refreshToken = encryptToken(
+                    refreshResult.token
+                );
             }
+
+            newTokens = await refreshAccessToken(
+                gmailToken.refreshToken
+            );
+        } catch (error) {
+            if (
+                error?.message?.includes('Invalid encrypted token') ||
+                error?.message?.includes('Unsupported state')
+            ) {
+                return invalidateToken(
+                    'Stored Gmail token is invalid. Please reconnect Gmail.'
+                );
+            }
+
             throw error;
         }
 
-        // Update stored token
         gmailToken.accessToken = encryptToken(newTokens.access_token);
-        // Fix: expiry_date is already a timestamp, not duration
-        gmailToken.expiresAt = new Date(newTokens.expiry_date || Date.now() + 3600 * 1000);
+        gmailToken.expiresAt = new Date(
+            newTokens.expiry_date || Date.now() + 3600 * 1000
+        );
+
         await gmailToken.save();
 
-        console.log('[Gmail] Token refreshed, new expiry:', gmailToken.expiresAt);
-        return { accessToken: newTokens.access_token, gmailToken };
-    }
+        console.log(
+            '[Gmail] Token refreshed, new expiry:',
+            gmailToken.expiresAt
+        );
 
-    // Decrypt and return existing token
-    let accessToken;
-    try {
-        accessToken = decryptToken(gmailToken.accessToken);
-    } catch (error) {
-        if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
-            return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
-        }
-        throw error;
-    }
-    return { accessToken, gmailToken };
-};
-
-/**
- * Fetch subscription-related emails
- * @param {string} userId - User ID
- * @param {Object} options - Fetch options
- * @param {number} options.maxResults - Max emails to return (default 20)
- * @param {string} options.pageToken - Pagination token
- * @param {string[]} options.keywords - Custom keywords (optional)
- */
-export const fetchTransactionalEmails = async (userId, options = {}) => {
-    const {
-        maxResults = 20,
-        pageToken = null,
-        keywords = SUBSCRIPTION_KEYWORDS
-    } = options;
-
-    // Helper function to perform the search
-    const performSearch = async (forceRefresh = false) => {
-        const { accessToken } = await getValidAccessToken(userId, forceRefresh);
-        const query = buildSearchQuery(keywords);
-        return { accessToken, searchResult: await searchEmails(accessToken, query, maxResults, pageToken) };
-    };
-
-    let accessToken;
-    let searchResult;
-
-    try {
-        // First attempt
-        const result = await performSearch(false);
-        accessToken = result.accessToken;
-        searchResult = result.searchResult;
-    } catch (error) {
-        // If Invalid Credentials, force refresh and retry
-        if (error.message?.includes('Invalid Credentials')) {
-            console.log('[Gmail] Invalid credentials, forcing token refresh and retrying...');
-            const result = await performSearch(true);
-            accessToken = result.accessToken;
-            searchResult = result.searchResult;
-        } else {
-            throw error;
-        }
-    }
-
-    if (!searchResult.messages || searchResult.messages.length === 0) {
         return {
-            emails: [],
-            nextPageToken: null,
-            totalEstimate: 0,
-            message: 'No subscription-related emails found',
+            accessToken: newTokens.access_token,
+            gmailToken,
         };
     }
 
-    // Fetch metadata for each email
-    const emails = await Promise.all(
-        searchResult.messages.map(async (msg) => {
-            try {
-                return await getEmailMetadata(accessToken, msg.id);
-            } catch (error) {
-                // Skip emails that fail to fetch
-                return null;
-            }
-        })
-    );
+    // Decrypt existing access token.
+    try {
+        const result = decryptTokenWithMetadata(
+            gmailToken.accessToken
+        );
 
-    // Filter out failed fetches
-    const validEmails = emails.filter(email => email !== null);
+        if (result.needsReEncryption) {
+            gmailToken.accessToken = encryptToken(result.token);
+            await gmailToken.save();
+        }
 
-    return {
-        emails: validEmails,
-        nextPageToken: searchResult.nextPageToken,
-        totalEstimate: searchResult.resultSizeEstimate,
-    };
+        return {
+            accessToken: result.token,
+            gmailToken,
+        };
+    } catch (error) {
+        if (
+            error?.message?.includes('Invalid encrypted token') ||
+            error?.message?.includes('Unsupported state')
+        ) {
+            return invalidateToken(
+                'Stored Gmail token is invalid. Please reconnect Gmail.'
+            );
+        }
+
+        throw error;
+    }
 };
-
-export { SUBSCRIPTION_KEYWORDS, buildSearchQuery };
