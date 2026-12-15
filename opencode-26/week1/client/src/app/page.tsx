@@ -10,7 +10,12 @@ const INTRO_STORAGE_KEY = 'subsentry_intro_seen';
 export default function Home() {
   const router = useRouter();
   const { isLoaded, isSignedIn } = useUser();
-  const [showIntro, setShowIntro] = useState(false);
+  const [introRequested, setIntroRequested] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('intro') === '1' || !window.localStorage.getItem(INTRO_STORAGE_KEY);
+  });
+  const showIntro = isLoaded && !isSignedIn && introRequested;
   const [isExiting, setIsExiting] = useState(false);
   const [videoError, setVideoError] = useState(false);
 
@@ -27,7 +32,15 @@ export default function Home() {
     const forceIntro = params.get('intro') === '1';
     const seen = window.localStorage.getItem(INTRO_STORAGE_KEY);
     if (forceIntro || !seen) {
-      setShowIntro(true);
+      let active = true;
+      queueMicrotask(() => {
+        if (active) {
+          setShowIntro(true);
+        }
+      });
+      return () => {
+        active = false;
+      };
     }
   }, [isLoaded, isSignedIn, router]);
 
@@ -37,7 +50,7 @@ export default function Home() {
     }
     setIsExiting(true);
     setTimeout(() => {
-      setShowIntro(false);
+      setIntroRequested(false);
     }, 300);
   }, []);
 
@@ -49,8 +62,12 @@ export default function Home() {
     if (!showIntro || typeof window === 'undefined') return;
 
     const controller = new AbortController();
-    setIsExiting(false);
-    setVideoError(false);
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) {
+        setIsExiting(false);
+        setVideoError(false);
+      }
+    });
 
     fetch('/fintech-intro.mp4', { method: 'HEAD', signal: controller.signal })
       .then((res) => {
@@ -59,6 +76,7 @@ export default function Home() {
         }
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setVideoError(true);
         finishIntro();
       });
