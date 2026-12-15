@@ -18,21 +18,18 @@ const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
 
-/**
- * Get encryption key from environment
- * Falls back to derivation from client secret if not set
- */
-const getEncryptionKey = () => {
-    if (process.env.TOKEN_ENCRYPTION_KEY) {
-        const key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY, 'hex');
-        if (key.length === 32) return key;
+export const getEncryptionKey = (name = 'TOKEN_ENCRYPTION_KEY') => {
+    const value = process.env[name];
+    if (!value) throw new Error(name + ' is required');
+    if (!/^[0-9a-fA-F]{64}$/.test(value)) {
+        throw new Error(name + ' must contain exactly 64 hex characters (32 bytes)');
     }
-    // Derive key from client secret as fallback
-    return crypto
-        .createHash('sha256')
-        .update(process.env.GOOGLE_CLIENT_SECRET || 'default-key')
-        .digest();
+    return Buffer.from(value, 'hex');
 };
+
+export const getPreviousKey = () => process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS
+    ? getEncryptionKey('TOKEN_ENCRYPTION_KEY_PREVIOUS')
+    : null;
 
 /**
  * Create OAuth2 client instance
@@ -114,30 +111,42 @@ export const encryptToken = (token) => {
     return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
 };
 
-/**
- * Decrypt token from database storage
- * @param {string} encryptedToken - Encrypted token string
- */
-export const decryptToken = (encryptedToken) => {
-    const key = getEncryptionKey();
-    const parts = encryptedToken.split(':');
+export class InvalidTokenError extends Error {}
 
-    if (parts.length !== 3) {
-        throw new Error('Invalid encrypted token format');
+// Keep the original iv:tag:cipher format for rolling deployments.
+export const readToken = (encryptedToken) => {
+    const key = getEncryptionKey();
+    const parts = typeof encryptedToken === 'string' ? encryptedToken.split(':') : [];
+    if (parts.length !== 3 || parts[0].length !== IV_LENGTH * 2 ||
+        parts[1].length !== AUTH_TAG_LENGTH * 2 ||
+        !parts.every(part => /^(?:[0-9a-fA-F]{2})*$/.test(part))) {
+        throw new InvalidTokenError('Invalid encrypted token format');
     }
 
-    const iv = Buffer.from(parts[0], 'hex');
-    const authTag = Buffer.from(parts[1], 'hex');
-    const encryptedData = parts[2];
+    const [iv, tag, data] = parts.map(part => Buffer.from(part, 'hex'));
+    const decrypt = (candidate) => {
+        const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, candidate, iv);
+        decipher.setAuthTag(tag);
+        const dataBytes = decipher.update(data);
+        try {
+            return Buffer.concat([dataBytes, decipher.final()]).toString('utf8');
+        } catch {
+            // Authentication failed. Never return unauthenticated plaintext.
+            return null;
+        }
+    };
 
-    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
-    decipher.setAuthTag(authTag);
-
-    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-
-    return decrypted;
+    const value = decrypt(key);
+    if (value !== null) return { value, needsRotation: false };
+    const previous = getPreviousKey();
+    if (previous) {
+        const legacy = decrypt(previous);
+        if (legacy !== null) return { value: legacy, needsRotation: true };
+    }
+    throw new InvalidTokenError('Invalid encrypted token authentication tag');
 };
+
+export const decryptToken = (encryptedToken) => readToken(encryptedToken).value;
 
 /**
  * Generate secure state for CSRF protection

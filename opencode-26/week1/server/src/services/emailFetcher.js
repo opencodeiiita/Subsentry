@@ -3,6 +3,7 @@ import {
     searchEmails,
     getEmailMetadata,
     decryptToken,
+    InvalidTokenError,
     refreshAccessToken,
     encryptToken,
 } from '../config/gmail.config.js';
@@ -37,16 +38,11 @@ const buildSearchQuery = (keywords = SUBSCRIPTION_KEYWORDS) => {
  * @returns {Object} - { accessToken, gmailToken }
  */
 const getValidAccessToken = async (userId, forceRefresh = false) => {
-    const gmailToken = await GmailToken.findOne({ userId });
+    const gmailToken = await GmailToken.findForUse(userId, { invalidate: true });
 
     if (!gmailToken) {
         throw new Error('Gmail not connected');
     }
-
-    const invalidateToken = async (reason) => {
-        await GmailToken.deleteOne({ userId });
-        throw new Error(reason || 'Stored Gmail token is invalid. Please reconnect Gmail.');
-    };
 
     // Check if token is expired (with 5 minute buffer)
     const bufferMs = 5 * 60 * 1000; // 5 minutes
@@ -66,8 +62,8 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
             // Refresh the token
             newTokens = await refreshAccessToken(gmailToken.refreshToken);
         } catch (error) {
-            if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
-                return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
+            if (error instanceof InvalidTokenError) {
+                return gmailToken.invalidateCredentials();
             }
             throw error;
         }
@@ -87,8 +83,8 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
     try {
         accessToken = decryptToken(gmailToken.accessToken);
     } catch (error) {
-        if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
-            return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
+        if (error instanceof InvalidTokenError) {
+            return gmailToken.invalidateCredentials();
         }
         throw error;
     }

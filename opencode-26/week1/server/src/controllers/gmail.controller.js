@@ -1,11 +1,11 @@
-import { GmailToken } from '../models/GmailToken.js';
+import { GmailToken, GmailReconnectError } from '../models/GmailToken.js';
 import {
+    InvalidTokenError,
     generateAuthUrl,
     exchangeCodeForTokens,
     getUserEmail,
     refreshAccessToken,
     encryptToken,
-    decryptToken,
     generateState,
 } from '../config/gmail.config.js';
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
@@ -161,7 +161,7 @@ export const getStatus = async (req, res) => {
             });
         }
 
-        const gmailToken = await GmailToken.findOne({ userId: req.user.id });
+        const gmailToken = await GmailToken.findForUse(req.user.id, { invalidate: true });
 
         if (!gmailToken) {
             return res.json({
@@ -174,22 +174,19 @@ export const getStatus = async (req, res) => {
         const isExpired = new Date() > new Date(gmailToken.expiresAt);
 
         if (isExpired) {
+            let newTokens;
             try {
-                const newTokens = await refreshAccessToken(gmailToken.refreshToken);
-
-                // Update stored tokens
-                gmailToken.accessToken = encryptToken(newTokens.access_token);
-                gmailToken.expiresAt = new Date(newTokens.expiry_date || Date.now() + 3600 * 1000);
-                await gmailToken.save();
-            } catch (refreshError) {
-                // Refresh failed, user needs to reconnect
-                await GmailToken.deleteOne({ userId: req.user.id });
-                return res.json({
-                    success: true,
-                    connected: false,
-                    message: 'Token expired, please reconnect',
-                });
+                newTokens = await refreshAccessToken(gmailToken.refreshToken);
+            } catch (error) {
+                if (error instanceof InvalidTokenError || error?.response?.data?.error === 'invalid_grant') {
+                    await gmailToken.invalidateCredentials();
+                }
+                throw error;
             }
+
+            gmailToken.accessToken = encryptToken(newTokens.access_token);
+            gmailToken.expiresAt = new Date(newTokens.expiry_date || Date.now() + 3600 * 1000);
+            await gmailToken.save();
         }
 
         res.json({
@@ -199,6 +196,9 @@ export const getStatus = async (req, res) => {
             connectedAt: gmailToken.connectedAt,
         });
     } catch (error) {
+        if (error instanceof GmailReconnectError) {
+            return res.json({ success: true, connected: false, message: error.message });
+        }
         res.status(500).json({
             success: false,
             error: 'Failed to get Gmail status',
@@ -272,6 +272,9 @@ export const fetchEmails = async (req, res) => {
         });
     } catch (error) {
         // Handle specific error cases
+        if (error instanceof GmailReconnectError) {
+            return res.status(400).json({ success: false, error: error.message });
+        }
         if (error.message === 'Gmail not connected') {
             return res.status(400).json({
                 success: false,
@@ -351,6 +354,10 @@ export const parseEmailsEndpoint = async (req, res) => {
             nextPageToken: fetchResult.nextPageToken,
         });
     } catch (error) {
+        if (error instanceof GmailReconnectError) {
+            return res.status(400).json({ success: false, error: error.message });
+        }
+
         console.error('[Parse Emails] ERROR:', error.message);
         console.error('[Parse Emails] Stack:', error.stack);
 
@@ -423,6 +430,10 @@ export const saveSubscriptions = async (req, res) => {
             ...result,
         });
     } catch (error) {
+        if (error instanceof GmailReconnectError) {
+            return res.status(400).json({ success: false, error: error.message });
+        }
+
         console.error('[Save Subscriptions] ERROR:', error.message);
 
         if (error.message === 'Gmail not connected') {
