@@ -12,3 +12,17 @@ TOKEN_ENCRYPTION_KEY=
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
 
+
+# Clerk authentication
+# Required: trusted Clerk Frontend API issuer URL
+CLERK_ISSUER=
+
+# Configure either the Clerk secret key or JWT public key
+CLERK_SECRET_KEY=
+CLERK_JWT_KEY=
+
+# Recommended: comma-separated trusted frontend origins
+CLERK_AUTHORIZED_PARTIES=http://localhost:3000
+
+# Optional: expected audience for tokens that contain aud
+CLERK_AUDIENCE=

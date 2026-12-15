@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import requireAuth from '../middleware/requireAuth.js';
 import {
     initiateAuth,
     handleCallback,
@@ -24,25 +25,25 @@ const router = Router();
  */
 
 // Start OAuth flow - returns auth URL
-router.get('/auth', initiateAuth);
+router.get('/auth', requireAuth, initiateAuth);
 
 // OAuth callback from Google (no auth middleware - state validates user)
 router.get('/callback', handleCallback);
 
 // Check connection status
-router.get('/status', getStatus);
+router.get('/status', requireAuth, getStatus);
 
 // Disconnect Gmail
-router.post('/disconnect', disconnect);
+router.post('/disconnect', requireAuth, disconnect);
 
 // Fetch transactional emails
-router.get('/emails', fetchEmails);
+router.get('/emails', requireAuth, fetchEmails);
 
 // Parse emails for subscription data
-router.post('/parse', parseEmailsEndpoint);
+router.post('/parse', requireAuth, parseEmailsEndpoint);
 
 // Save parsed emails as subscriptions
-router.post('/save', saveSubscriptions);
+router.post('/save', requireAuth, saveSubscriptions);
 
 export default router;
 
