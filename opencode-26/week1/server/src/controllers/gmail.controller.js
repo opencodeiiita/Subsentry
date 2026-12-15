@@ -5,6 +5,7 @@ import {
     getUserEmail,
     refreshAccessToken,
     encryptToken,
+    rotateStoredTokens,
     decryptToken,
     generateState,
 } from '../config/gmail.config.js';
@@ -169,6 +170,8 @@ export const getStatus = async (req, res) => {
                 connected: false,
             });
         }
+
+        await rotateStoredTokens(gmailToken);
 
         // Check if token is expired and try to refresh
         const isExpired = new Date() > new Date(gmailToken.expiresAt);

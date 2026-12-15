@@ -19,19 +19,33 @@ const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
 
 /**
- * Get encryption key from environment
- * Falls back to derivation from client secret if not set
+ * Validate a 256-bit encryption key encoded as hexadecimal.
  */
-const getEncryptionKey = () => {
-    if (process.env.TOKEN_ENCRYPTION_KEY) {
-        const key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY, 'hex');
-        if (key.length === 32) return key;
+const parseEncryptionKey = (name, optional = false) => {
+    const value = process.env[name];
+
+    if (optional && (value === undefined || value === '')) {
+        return null;
     }
-    // Derive key from client secret as fallback
-    return crypto
-        .createHash('sha256')
-        .update(process.env.GOOGLE_CLIENT_SECRET || 'default-key')
-        .digest();
+
+    if (!value || value.length !== 64 || /[^0-9a-fA-F]/.test(value)) {
+        throw new Error(
+            `${name} must contain exactly 64 hexadecimal characters`
+        );
+    }
+
+    return Buffer.from(value, 'hex');
+};
+
+const getEncryptionKey = () =>
+    parseEncryptionKey('TOKEN_ENCRYPTION_KEY');
+
+const getPreviousEncryptionKey = () =>
+    parseEncryptionKey('TOKEN_ENCRYPTION_KEY_PREVIOUS', true);
+
+export const validateEncryptionConfig = () => {
+    getEncryptionKey();
+    getPreviousEncryptionKey();
 };
 
 /**
@@ -118,25 +132,114 @@ export const encryptToken = (token) => {
  * Decrypt token from database storage
  * @param {string} encryptedToken - Encrypted token string
  */
-export const decryptToken = (encryptedToken) => {
-    const key = getEncryptionKey();
-    const parts = encryptedToken.split(':');
-
-    if (parts.length !== 3) {
-        throw new Error('Invalid encrypted token format');
-    }
-
+const decryptWithKey = (parts, key) => {
     const iv = Buffer.from(parts[0], 'hex');
     const authTag = Buffer.from(parts[1], 'hex');
-    const encryptedData = parts[2];
 
-    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
+    const decipher = crypto.createDecipheriv(
+        ENCRYPTION_ALGORITHM,
+        key,
+        iv,
+        { authTagLength: AUTH_TAG_LENGTH }
+    );
+
     decipher.setAuthTag(authTag);
 
-    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
+    let decrypted = decipher.update(parts[2], 'hex', 'utf8');
     decrypted += decipher.final('utf8');
 
     return decrypted;
+};
+
+export const decryptTokenWithRotation = (encryptedToken) => {
+    const currentKey = getEncryptionKey();
+    const previousKey = getPreviousEncryptionKey();
+
+    if (typeof encryptedToken !== 'string') {
+        throw new Error('Invalid encrypted token format');
+    }
+
+    const parts = encryptedToken.split(':');
+
+    if (
+        parts.length !== 3 ||
+        parts[0].length !== IV_LENGTH * 2 ||
+        parts[1].length !== AUTH_TAG_LENGTH * 2 ||
+        parts[2].length % 2 !== 0 ||
+        !parts.every(part => !/[^0-9a-fA-F]/.test(part))
+    ) {
+        throw new Error('Invalid encrypted token format');
+    }
+
+    try {
+        return {
+            token: decryptWithKey(parts, currentKey),
+            needsRotation: false,
+        };
+    } catch (error) {
+        if (!previousKey) {
+            throw error;
+        }
+
+        return {
+            token: decryptWithKey(parts, previousKey),
+            needsRotation: true,
+        };
+    }
+};
+
+export const decryptToken = (encryptedToken) =>
+    decryptTokenWithRotation(encryptedToken).token;
+
+/**
+ * Re-encrypt stored tokens when they use the previous key.
+ */
+export const rotateStoredTokens = async (gmailToken) => {
+    if (!getPreviousEncryptionKey()) {
+        return false;
+    }
+
+    const originalAccess = gmailToken.accessToken;
+    const originalRefresh = gmailToken.refreshToken;
+
+    const access = decryptTokenWithRotation(originalAccess);
+    const refresh = decryptTokenWithRotation(originalRefresh);
+
+    const updates = {};
+
+    if (access.needsRotation) {
+        updates.accessToken = encryptToken(access.token);
+    }
+
+    if (refresh.needsRotation) {
+        updates.refreshToken = encryptToken(refresh.token);
+    }
+
+    if (Object.keys(updates).length === 0) {
+        return false;
+    }
+
+    const result = await gmailToken.constructor.updateOne(
+        {
+            _id: gmailToken._id,
+            accessToken: originalAccess,
+            refreshToken: originalRefresh,
+        },
+        { $set: updates }
+    );
+
+    if (result.matchedCount !== 1) {
+        throw new Error('Gmail token changed during rotation; retry request');
+    }
+
+    Object.assign(gmailToken, updates);
+
+    if (typeof gmailToken.unmarkModified === 'function') {
+        for (const field of Object.keys(updates)) {
+            gmailToken.unmarkModified(field);
+        }
+    }
+    return true;
 };
 
 /**

@@ -5,6 +5,7 @@ import {
     decryptToken,
     refreshAccessToken,
     encryptToken,
+    rotateStoredTokens,
 } from '../config/gmail.config.js';
 
 /**
@@ -42,6 +43,8 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
     if (!gmailToken) {
         throw new Error('Gmail not connected');
     }
+
+    await rotateStoredTokens(gmailToken);
 
     const invalidateToken = async (reason) => {
         await GmailToken.deleteOne({ userId });
