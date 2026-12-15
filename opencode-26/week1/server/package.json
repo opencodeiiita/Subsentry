@@ -16,7 +16,8 @@
     "googleapis": "^144.0.0",
     "mongoose": "^6.0.0",
     "nodemon": "^3.1.11",
-    "string-similarity": "^4.0.4"
+    "string-similarity": "^4.0.4",
+    "@clerk/backend": "^3.39.0"
   },
   "devDependencies": {
     "supertest": "^7.3.2",
