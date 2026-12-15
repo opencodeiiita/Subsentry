@@ -12,3 +12,11 @@ TOKEN_ENCRYPTION_KEY=
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
 
+# Clerk session token verification (required for any authenticated API call)
+# Your Clerk Frontend API URL, checked against the token's "iss" claim.
+CLERK_ISSUER=
+# Optional: Clerk's PEM public key (Dashboard > API keys > JWT public key) for networkless verification.
+# Without it, keys are fetched from CLERK_ISSUER/.well-known/jwks.json.
+CLERK_JWT_KEY=
+# Optional: comma-separated origins allowed in the token's "azp" claim, e.g. http://localhost:3000
+CLERK_AUTHORIZED_PARTIES=
