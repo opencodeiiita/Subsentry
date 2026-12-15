@@ -45,35 +45,27 @@ npm run dev
 
 ---
 
-## Tests & CI
+## Testing & CI
 
-### Backend tests (`server/`)
+### Backend Tests (`server/`)
 
-The backend uses [Vitest](https://vitest.dev/) and [Supertest](https://github.com/ladjs/supertest). Tests import `src/app.js` directly, so they need no MongoDB connection and no `.env` file.
+The backend uses Vitest and Supertest with native ESM support. Baseline route and auth middleware tests run without a live MongoDB connection:
 
 ```bash
 cd opencode-26/week1/server
-npm install
-npm test            # single run
-npm run test:watch  # re-run on file changes
+npm test            # Single run (used in CI)
+npm run test:watch  # Watch mode for local development
 ```
 
-Tests live in `server/tests/` and match `*.test.js`.
-
-### Continuous integration
-
-[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs on every pull request and on pushes to `main` that touch `opencode-26/week1/`:
-
-| Job | Steps |
-| --- | --- |
-| Client | `npm install` → `npm run lint` → `npx tsc --noEmit` → `npm run build` |
-| Server | `npm install` → `npm test` |
-
-Run the same checks locally before opening a PR:
+### Frontend Checks (`client/`)
 
 ```bash
 cd opencode-26/week1/client
-npm run lint && npx tsc --noEmit && npm run build
+npm run lint
+npx tsc --noEmit
+npm run build
 ```
 
-> Lockfiles are gitignored in this repo, so CI uses `npm install` rather than `npm ci`. CI builds the client with a dummy Clerk publishable key (set in the workflow), so no secrets are needed.
+### GitHub Actions
+
+Every push and pull request targeting `main` runs `.github/workflows/ci.yml` with separate `server` and `client` jobs (`lint`, `tsc --noEmit`, `build`, and `npm test`).
