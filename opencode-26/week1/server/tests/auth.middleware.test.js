@@ -157,14 +157,17 @@ describe('valid Clerk token', () => {
 });
 
 describe('rejected tokens return 401', () => {
-  const expectUnauthorized = (res, error) => {
+  const expectUnauthorized = (res, reason) => {
     expect(res.status).toBe(401);
-    expect(res.body).toEqual({ message: 'Unauthorized', error });
+    expect(res.body).toEqual({ message: 'Unauthorized' });
+    expect(res.headers['www-authenticate']).toBe(
+      reason ? `Bearer error="invalid_token", error_description="${reason}"` : 'Bearer'
+    );
     expect(db.queriedUserIds).toEqual([]);
   };
 
   it('missing token', async () => {
-    expectUnauthorized(await request(app).get('/api/subscriptions'), 'missing_token');
+    expectUnauthorized(await request(app).get('/api/subscriptions'));
   });
 
   it('forged signature (signed with a different private key)', async () => {
