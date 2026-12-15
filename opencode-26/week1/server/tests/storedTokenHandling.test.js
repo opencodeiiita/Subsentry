@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { it as test } from 'vitest';
 import assert from 'node:assert/strict';
 import { encryptToken } from '../src/config/gmail.config.js';
 import { GmailToken } from '../src/models/GmailToken.js';
