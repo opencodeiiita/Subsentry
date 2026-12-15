@@ -6,6 +6,8 @@ import attachUser, { checkAuthConfig, logVerificationFailure } from '../src/midd
 import { TokenVerificationErrorReason } from '@clerk/backend/errors';
 import requireAuth from '../src/middleware/requireAuth.js';
 import app from '../src/app.js';
+import { Subscription } from '../src/models/Subscription.js';
+import { AlertRule } from '../src/models/AlertRule.js';
 
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -143,6 +145,56 @@ const baseEnv = {
   CLERK_AUTHORIZED_PARTIES: 'http://localhost:3000',
   CLERK_ISSUER: 'https://clerk.example.com',
   CLERK_CLOCK_SKEW_MS: '5000',
+};
+
+// Stands in for the database while requests with a valid token reach the controllers:
+// every query is recorded and answered with an empty result
+const withEmptyDatabase = async (fn) => {
+  const queries = [];
+  const record = (model, method, answer) => (filter, ...args) => {
+    queries.push({ model: model.modelName, method, filter });
+    // Mongoose queries are thenable and chainable
+    const query = Promise.resolve(typeof answer === 'function' ? answer(filter, args) : answer);
+    query.sort = query.select = query.lean = () => query;
+    return query;
+  };
+
+  const statics = [
+    [Subscription, 'find', []],
+    [Subscription, 'findOne', null],
+    [Subscription, 'findOneAndDelete', null],
+    [Subscription, 'aggregate', []],
+    [AlertRule, 'findOne', null],
+    [AlertRule, 'findOneAndUpdate', (filter, [, update]) => ({ _id: 'rules', userId: filter.userId, ...update.$set })],
+  ];
+  const originals = statics.map(([model, method]) => [model, method, Object.getOwnPropertyDescriptor(model, method)]);
+  const originalSave = Object.getOwnPropertyDescriptor(Subscription.prototype, 'save');
+
+  for (const [model, method, answer] of statics) {
+    model[method] = record(model, method, answer);
+  }
+  Subscription.prototype.save = async function () {
+    return this;
+  };
+
+  try {
+    await fn(queries);
+  } finally {
+    for (const [model, method, descriptor] of originals) {
+      if (descriptor) {
+        Object.defineProperty(model, method, descriptor);
+      } else {
+        delete model[method];
+      }
+    }
+    if (originalSave) {
+      Object.defineProperty(Subscription.prototype, 'save', originalSave);
+    } else {
+      delete Subscription.prototype.save;
+    }
+  }
+
+  return queries;
 };
 
 test('valid Clerk RS256 JWT populates req.user.id and passes requireAuth', async () => {
@@ -505,4 +557,69 @@ test('a valid Clerk token reaches a protected handler over HTTP', async () => {
       });
     })
   );
+});
+
+test('a valid token only reaches the data of its own subject on every protected router', async () => {
+  const bobsSubscription = '64b0000000000000000000b0b';
+  // Valid for the create endpoint; the owner in the body is deliberately someone else
+  const subscriptionBody = (userId) => ({
+    name: 'Streaming service',
+    amount: 9.99,
+    billingCycle: 'monthly',
+    renewalDate: '2027-01-01',
+    userId,
+  });
+  const requests = [
+    ['GET', '/api/subscriptions', 200],
+    ['POST', '/api/subscriptions', 201],
+    ['PUT', `/api/subscriptions/${bobsSubscription}`, 404],
+    ['DELETE', `/api/subscriptions/${bobsSubscription}`, 404],
+    ['GET', '/api/analytics/overview', 200],
+    ['GET', '/api/alerts/rules', 200],
+    ['POST', '/api/alerts/rules', 200],
+    ['GET', '/api/alerts/upcoming', 200],
+  ];
+
+  for (const subject of ['user_alice', 'user_bob']) {
+    const token = buildToken({ sub: subject });
+    const queries = await withEmptyDatabase(() =>
+      withServer((baseUrl) =>
+        withEnv(baseEnv, async () => {
+          for (const [method, path, expectedStatus] of requests) {
+            const response = await fetch(`${baseUrl}${path}`, {
+              method,
+              headers: {
+                authorization: `Bearer ${token}`,
+                'x-user-id': 'user_mallory',
+                'content-type': 'application/json',
+              },
+              ...(method === 'GET' ? {} : { body: JSON.stringify(subscriptionBody('user_mallory')) }),
+            });
+
+            assert.equal(response.status, expectedStatus, `${method} ${path}`);
+
+            if (method === 'POST' && path === '/api/subscriptions') {
+              // The owner is the verified subject, not the one in the body or header
+              const { subscription } = await response.json();
+              assert.equal(subscription.userId, subject);
+            }
+          }
+        })
+      )
+    );
+
+    // Every query the handlers made was scoped to the verified subject
+    assert.ok(queries.length > 0);
+    for (const { model, method, filter } of queries) {
+      // Aggregations carry the owner in their first $match stage
+      const userId = Array.isArray(filter) ? filter[0].$match.userId : filter.userId;
+      assert.equal(userId, subject, `${model}.${method}`);
+    }
+
+    // Naming another user's subscription does not reach it
+    for (const method of ['findOne', 'findOneAndDelete']) {
+      const { filter } = queries.find((query) => query.model === 'Subscription' && query.method === method);
+      assert.deepEqual({ ...filter }, { _id: bobsSubscription, userId: subject }, method);
+    }
+  }
 });
