@@ -22,21 +22,42 @@ const AUTH_TAG_LENGTH = 16;
  * Get encryption key from environment
  * Falls back to derivation from client secret if not set
  */
-export const getEncryptionKey = () => {
-   const val=process.env.TOKEN_ENCRYPTION_KEY;
+const parseKey= (name) => {
+   const val=process.env[name];
    if(!val) {
-    throw new Error("TOKEN_ENCRYPTION_KEY is not set in .env file");
+    throw new Error(`${name} is not set in .env file`);
    }
     if (val.length !== 64) {
-        throw new Error("TOKEN_ENCRYPTION_KEY must be 64 characters");
+        throw new Error(`${name} must be 64 characters`);
     }
     for (let i = 0; i < val.length; i++) {
         if (!"0123456789abcdefABCDEF".includes(val[i])) {
-            throw new Error("TOKEN_ENCRYPTION_KEY has non hex characters");
+            throw new Error(`${name} has non hex characters`);
         }
     }
     return Buffer.from(val,'hex');
 };
+export const getEncryptionKey = () => parseKey('TOKEN_ENCRYPTION_KEY');
+  
+const decryptWithKey=(encryptedToken,key)=> {
+const parts = encryptedToken.split(':');
+
+    if (parts.length !== 3) {
+        throw new Error('Invalid encrypted token format');
+    }
+
+    const iv = Buffer.from(parts[0], 'hex');
+    const authTag = Buffer.from(parts[1], 'hex');
+    const encryptedData = parts[2];
+
+    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
+    decipher.setAuthTag(authTag);
+
+    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+
+    return decrypted;
+}
 
 /**
  * Create OAuth2 client instance
@@ -123,24 +144,14 @@ export const encryptToken = (token) => {
  * @param {string} encryptedToken - Encrypted token string
  */
 export const decryptToken = (encryptedToken) => {
-    const key = getEncryptionKey();
-    const parts = encryptedToken.split(':');
-
-    if (parts.length !== 3) {
-        throw new Error('Invalid encrypted token format');
+    try {
+        return decryptWithKey(encryptedToken, getEncryptionKey());
+    } catch (error) {
+        if (!process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS) {
+            throw error;
+        }
+        return decryptWithKey(encryptedToken, parseKey('TOKEN_ENCRYPTION_KEY_PREVIOUS'));
     }
-
-    const iv = Buffer.from(parts[0], 'hex');
-    const authTag = Buffer.from(parts[1], 'hex');
-    const encryptedData = parts[2];
-
-    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
-    decipher.setAuthTag(authTag);
-
-    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-
-    return decrypted;
 };
 
 /**
