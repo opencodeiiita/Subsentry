@@ -61,17 +61,24 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    let active = true;
     const params = new URLSearchParams(window.location.search);
     const state = params.get('gmail');
-    if (state === 'success') {
-      setGmailNotice({ message: 'Gmail connected successfully.', tone: 'success' });
-    } else if (state === 'denied') {
-      setGmailNotice({ message: 'Gmail access was denied.', tone: 'error' });
-    } else if (state === 'error') {
-      setGmailNotice({ message: 'Gmail connection failed. Try again.', tone: 'error' });
-    } else {
-      setGmailNotice(null);
-    }
+    queueMicrotask(() => {
+      if (!active) return;
+      if (state === 'success') {
+        setGmailNotice({ message: 'Gmail connected successfully.', tone: 'success' });
+      } else if (state === 'denied') {
+        setGmailNotice({ message: 'Gmail access was denied.', tone: 'error' });
+      } else if (state === 'error') {
+        setGmailNotice({ message: 'Gmail connection failed. Try again.', tone: 'error' });
+      } else {
+        setGmailNotice(null);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleInvalidToken = (message: string) => {
@@ -132,7 +139,9 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
-    fetchStatus();
+    queueMicrotask(() => {
+      void fetchStatus();
+    });
   }, [getToken]);
 
   const fetchAlertRules = async () => {
@@ -168,7 +177,9 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
-    fetchAlertRules();
+    queueMicrotask(() => {
+      void fetchAlertRules();
+    });
   }, [getToken]);
 
   const updateAlertRules = async () => {

@@ -27,7 +27,15 @@ export default function Home() {
     const forceIntro = params.get('intro') === '1';
     const seen = window.localStorage.getItem(INTRO_STORAGE_KEY);
     if (forceIntro || !seen) {
-      setShowIntro(true);
+      let active = true;
+      queueMicrotask(() => {
+        if (active) {
+          setShowIntro(true);
+        }
+      });
+      return () => {
+        active = false;
+      };
     }
   }, [isLoaded, isSignedIn, router]);
 
@@ -49,8 +57,12 @@ export default function Home() {
     if (!showIntro || typeof window === 'undefined') return;
 
     const controller = new AbortController();
-    setIsExiting(false);
-    setVideoError(false);
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) {
+        setIsExiting(false);
+        setVideoError(false);
+      }
+    });
 
     fetch('/fintech-intro.mp4', { method: 'HEAD', signal: controller.signal })
       .then((res) => {
