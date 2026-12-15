@@ -1,6 +1,11 @@
 PORT=5000
 MONGO_URI=mongodb://localhost:27017/subsentry
 
+# Clerk JWT verification (set CLERK_JWT_KEY for networkless verification or CLERK_SECRET_KEY for JWKS lookup)
+CLERK_SECRET_KEY=
+CLERK_JWT_KEY=
+CLERK_AUTHORIZED_PARTIES=http://localhost:3000
+
 # Google OAuth - Gmail (Read-only)
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
@@ -11,4 +16,3 @@ TOKEN_ENCRYPTION_KEY=
 
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
-
