@@ -18,21 +18,63 @@ const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
 
+const CURRENT_KEY_ENV = 'TOKEN_ENCRYPTION_KEY';
+const PREVIOUS_KEY_ENV = 'TOKEN_ENCRYPTION_KEY_PREVIOUS';
+const KEY_HEX_PATTERN = /^[0-9a-fA-F]{64}$/;
+const CIPHERTEXT_VERSION_PREFIX = 'v2';
+
 /**
- * Get encryption key from environment
- * Falls back to derivation from client secret if not set
+ * Parse a 32-byte hex key from an environment variable.
+ * Returns null when unset; throws on malformed values.
  */
-const getEncryptionKey = () => {
-    if (process.env.TOKEN_ENCRYPTION_KEY) {
-        const key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY, 'hex');
-        if (key.length === 32) return key;
+const parseEncryptionKey = (envName) => {
+    const raw = process.env[envName];
+    if (!raw || !raw.trim()) return null;
+    const value = raw.trim();
+    if (!KEY_HEX_PATTERN.test(value)) {
+        throw new Error(
+            `${envName} must be exactly 64 hexadecimal characters (32 bytes). ` +
+            `Generate one with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
+        );
     }
-    // Derive key from client secret as fallback
-    return crypto
-        .createHash('sha256')
-        .update(process.env.GOOGLE_CLIENT_SECRET || 'default-key')
-        .digest();
+    return Buffer.from(value, 'hex');
 };
+
+/**
+ * Get the active token encryption key.
+ * Mandatory: the server must not run with an implicit or derived key.
+ */
+export const getEncryptionKey = () => {
+    const key = parseEncryptionKey(CURRENT_KEY_ENV);
+    if (!key) {
+        throw new Error(
+            `${CURRENT_KEY_ENV} is not set. ` +
+            `Generate one with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
+        );
+    }
+    return key;
+};
+
+/**
+ * Get the previous token encryption key used during rotation, if configured.
+ */
+const getPreviousEncryptionKey = () => parseEncryptionKey(PREVIOUS_KEY_ENV);
+
+/**
+ * Fail fast at startup if token encryption is misconfigured.
+ * Skipped for isolated unit tests (NODE_ENV=test).
+ */
+export const validateTokenEncryptionConfig = () => {
+    getEncryptionKey();
+    getPreviousEncryptionKey();
+};
+
+/**
+ * True when a stored ciphertext predates the versioned format and may need
+ * lazy re-encryption after a successful decrypt.
+ */
+export const isLegacyCiphertext = (encryptedToken) =>
+    typeof encryptedToken === 'string' && !encryptedToken.startsWith(`${CIPHERTEXT_VERSION_PREFIX}:`);
 
 /**
  * Create OAuth2 client instance
@@ -110,8 +152,8 @@ export const encryptToken = (token) => {
     encrypted += cipher.final('hex');
     const authTag = cipher.getAuthTag();
 
-    // Format: iv:authTag:encryptedData
-    return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
+    // Format: v2:iv:authTag:encryptedData
+    return `${CIPHERTEXT_VERSION_PREFIX}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
 };
 
 /**
@@ -119,8 +161,13 @@ export const encryptToken = (token) => {
  * @param {string} encryptedToken - Encrypted token string
  */
 export const decryptToken = (encryptedToken) => {
-    const key = getEncryptionKey();
-    const parts = encryptedToken.split(':');
+    const parts = String(encryptedToken).split(':');
+
+    // Accept both the versioned format (v2:iv:tag:cipher) and the legacy
+    // unversioned format (iv:tag:cipher) written before key rotation support.
+    if (parts[0] === CIPHERTEXT_VERSION_PREFIX) {
+        parts.shift();
+    }
 
     if (parts.length !== 3) {
         throw new Error('Invalid encrypted token format');
@@ -130,13 +177,23 @@ export const decryptToken = (encryptedToken) => {
     const authTag = Buffer.from(parts[1], 'hex');
     const encryptedData = parts[2];
 
-    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
-    decipher.setAuthTag(authTag);
+    const candidateKeys = [getEncryptionKey()];
+    const previousKey = getPreviousEncryptionKey();
+    if (previousKey) candidateKeys.push(previousKey);
 
-    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
+    for (const key of candidateKeys) {
+        try {
+            const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
+            decipher.setAuthTag(authTag);
+            let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
+            decrypted += decipher.final('utf8');
+            return decrypted;
+        } catch {
+            // Try the next configured key (rotation window).
+        }
+    }
 
-    return decrypted;
+    throw new Error('Token decryption failed: no configured key could decrypt this token');
 };
 
 /**

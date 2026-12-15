@@ -5,6 +5,7 @@ import {
     decryptToken,
     refreshAccessToken,
     encryptToken,
+    isLegacyCiphertext,
 } from '../config/gmail.config.js';
 
 /**
@@ -92,6 +93,14 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         }
         throw error;
     }
+
+    // Lazy migration: a legacy (unversioned) ciphertext that decrypted via the
+    // previous key is re-encrypted under the current key on next use.
+    if (isLegacyCiphertext(gmailToken.accessToken)) {
+        gmailToken.accessToken = encryptToken(accessToken);
+        await gmailToken.save();
+    }
+
     return { accessToken, gmailToken };
 };
 
