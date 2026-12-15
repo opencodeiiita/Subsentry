@@ -1,0 +1,70 @@
+name: SubSentry CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    name: Client checks
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: opencode-26/week1/client
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: opencode-26/week1/client/package-lock.json
+
+      - name: Install dependencies
+        id: install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx tsc --noEmit
+
+      - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_test_$(printf 'ci-example.clerk.accounts.dev$' | base64 | tr -d '\\n')"
+          npm run build
+
+  server:
+    name: Server tests
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: opencode-26/week1/server
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: opencode-26/week1/server/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
