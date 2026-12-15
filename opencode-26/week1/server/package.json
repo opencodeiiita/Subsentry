@@ -3,11 +3,11 @@
   "version": "1.0.0",
   "description": "SubSentry Backend Server",
   "scripts": {
-  "start": "node src/server.js",
-  "dev": "nodemon src/server.js",
-  "test": "vitest run",
-  "test:watch": "vitest"
-},
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
   "type": "module",
   "dependencies": {
     "@clerk/backend": "^3.39.0",
