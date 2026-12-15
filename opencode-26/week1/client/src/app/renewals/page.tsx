@@ -43,48 +43,10 @@ export default function RenewalsPage() {
   const [upcomingVersion, refreshUpcoming] = useState(0);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-
-    async function fetchUpcoming() {
-      try {
-        const token = await getToken?.();
-        if (signal.aborted) return;
-        setError(null);
-        setMessage(null);
-        if (!token) {
-          setError('Authentication required');
-          return;
-        }
-
-        const res = await fetch(`${API_BASE_URL}/api/alerts/upcoming`, {
-          signal,
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = await res.json();
-        if (signal.aborted) return;
-        if (!res.ok) {
-          throw new Error(data?.message || 'Failed to fetch upcoming renewals');
-        }
-
-        setUpcoming(Array.isArray(data.subscriptions) ? data.subscriptions : []);
-        setWindowDays(data.windowDays ?? 3);
-        if (data.message) {
-          setMessage(data.message);
-        }
-      } catch (err) {
-        if (signal.aborted) return;
-        const msg =
-          err instanceof Error ? err.message : 'Failed to fetch renewals';
-        setError(msg);
-      } finally {
-        if (!signal.aborted) setIsLoading(false);
-      }
-    }
-
-    void fetchUpcoming();
-    return () => controller.abort();
-  }, [getToken, upcomingVersion]);
+    queueMicrotask(() => {
+      void fetchUpcoming();
+    });
+  }, [getToken]);
 
   return (
     <DashboardLayout

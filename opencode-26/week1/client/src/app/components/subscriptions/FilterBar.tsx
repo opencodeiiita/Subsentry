@@ -61,7 +61,7 @@ const PillFilter = ({
   options,
   value,
   onChange,
-  label
+  label,
 }: {
   options: { value: string; label: string }[];
   value: string;
@@ -98,6 +98,33 @@ const PillFilter = ({
   </DropdownMenu>
 );
 
+const StatusPills = ({
+  statusFilter,
+  onStatusChange,
+}: {
+  statusFilter: FilterStatus;
+  onStatusChange: (status: FilterStatus) => void;
+}) => (
+  <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0a0a0a] border border-[#1a1a1a]">
+    {statusOptions.map((option) => (
+      <motion.button
+        key={option.value}
+        onClick={() => onStatusChange(option.value)}
+        whileHover={{ scale: 1.02 }}
+        whileTap={{ scale: 0.98 }}
+        className={cn(
+          'px-3 py-1.5 text-sm rounded-lg transition-all',
+          statusFilter === option.value
+            ? 'bg-gradient-to-r from-blue-500/20 to-purple-500/20 text-white shadow-sm'
+            : 'text-gray-400 hover:text-white hover:bg-[#1a1a1a]'
+        )}
+      >
+        {option.label === 'All Status' ? 'All' : option.label}
+      </motion.button>
+    ))}
+  </div>
+);
+
 export default function FilterBar({
   statusFilter,
   billingCycleFilter,
@@ -110,28 +137,6 @@ export default function FilterBar({
 }: FilterBarProps) {
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
-  // Quick Status Pills
-  const statusPills = (
-    <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0a0a0a] border border-[#1a1a1a]">
-      {statusOptions.map((option) => (
-        <motion.button
-          key={option.value}
-          onClick={() => onStatusChange(option.value)}
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-          className={cn(
-            'px-3 py-1.5 text-sm rounded-lg transition-all',
-            statusFilter === option.value
-              ? 'bg-gradient-to-r from-blue-500/20 to-purple-500/20 text-white shadow-sm'
-              : 'text-gray-400 hover:text-white hover:bg-[#1a1a1a]'
-          )}
-        >
-          {option.label === 'All Status' ? 'All' : option.label}
-        </motion.button>
-      ))}
-    </div>
-  );
-
   return (
     <div className="space-y-3">
       {/* Desktop Filters */}
@@ -142,7 +147,7 @@ export default function FilterBar({
         </div>
 
         {/* Status Pills - Quick Access */}
-        {statusPills}
+        <StatusPills statusFilter={statusFilter} onStatusChange={onStatusChange} />
 
         {/* Billing Cycle Dropdown */}
         <PillFilter

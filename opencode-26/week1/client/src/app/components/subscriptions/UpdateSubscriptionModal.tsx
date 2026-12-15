@@ -125,6 +125,37 @@ function SubscriptionEditor({
   const icon = useMemo(() => getServiceIcon(formState.serviceName), [formState.serviceName]);
   const colors = useMemo(() => getServiceColors(formState.serviceName), [formState.serviceName]);
 
+  const resetOperationState = useCallback(() => {
+    setValidationErrors({});
+    setOperationState('idle');
+    setOperationMessage('');
+  }, []);
+
+  // Initialize form with subscription data
+  useEffect(() => {
+    if (!subscriptionData) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      setFormState({
+        serviceName: subscriptionData.name,
+        price: subscriptionData.amount.toString(),
+        currencyType: subscriptionData.currency,
+        paymentCycle: subscriptionData.billingCycle,
+        serviceCategory: subscriptionData.category,
+        nextPaymentDate: new Date(subscriptionData.renewalDate),
+        isTrialPeriod: subscriptionData.isTrial,
+        trialExpiryDate: subscriptionData.trialEndsAt ? new Date(subscriptionData.trialEndsAt) : undefined,
+        subscriptionStatus: subscriptionData.status,
+        additionalNotes: '',
+      });
+      resetOperationState();
+    });
+    return () => {
+      active = false;
+    };
+  }, [subscriptionData, resetOperationState]);
+
   const validateFormData = useCallback((): boolean => {
     const errors: ValidationErrors = {};
 
