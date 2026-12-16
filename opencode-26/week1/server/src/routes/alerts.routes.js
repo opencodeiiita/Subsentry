@@ -4,6 +4,7 @@ import requireAuth from '../middleware/requireAuth.js';
 
 const router = Router();
 
+// Protect all routes
 router.use(requireAuth);
 
 router.get('/rules', getRules);

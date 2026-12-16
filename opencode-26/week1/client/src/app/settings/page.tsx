@@ -72,29 +72,7 @@ function SettingsContent() {
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    let active = true;
-    const params = new URLSearchParams(window.location.search);
-    const state = params.get('gmail');
-    queueMicrotask(() => {
-      if (!active) return;
-      if (state === 'success') {
-        setGmailNotice({ message: 'Gmail connected successfully.', tone: 'success' });
-      } else if (state === 'denied') {
-        setGmailNotice({ message: 'Gmail access was denied.', tone: 'error' });
-      } else if (state === 'error') {
-        setGmailNotice({ message: 'Gmail connection failed. Try again.', tone: 'error' });
-      } else {
-        setGmailNotice(null);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleInvalidToken = (message: string) => {
+  const handleInvalidToken = useCallback((message: string) => {
     const normalized = message.toLowerCase();
     const isInvalid =
       normalized.includes('token is invalid') ||
@@ -116,10 +94,8 @@ function SettingsContent() {
   const [statusVersion, refreshStatus] = useState(0);
 
   useEffect(() => {
-    queueMicrotask(() => {
-      void fetchStatus();
-    });
-  }, [getToken]);
+    const controller = new AbortController();
+    const { signal } = controller;
 
     async function fetchStatus() {
       try {
@@ -166,10 +142,47 @@ function SettingsContent() {
   const [alertRulesVersion, refreshAlertRules] = useState(0);
 
   useEffect(() => {
-    queueMicrotask(() => {
-      void fetchAlertRules();
-    });
-  }, [getToken]);
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function fetchAlertRules() {
+      try {
+        const token = await getToken?.();
+        if (signal.aborted) return;
+        setAlertsMessage(null);
+        if (!token) {
+          throw new Error('Sign in to load alert rules.');
+        }
+
+        const res = await fetch(`${API_BASE_URL}/api/alerts/rules`, {
+          signal,
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (signal.aborted) return;
+        if (!res.ok) {
+          throw new Error(data?.message || 'Failed to fetch alert rules');
+        }
+
+        setAlertRules({
+          daysBefore: data.daysBefore ?? 3,
+          channels: data.channels ?? ['email'],
+          enabled: data.enabled ?? true,
+          isDefault: data.isDefault,
+        });
+      } catch (err) {
+        if (signal.aborted) return;
+        const message =
+          err instanceof Error ? err.message : 'Failed to fetch alert rules';
+        setAlertsMessage(message);
+      } finally {
+        if (!signal.aborted) setAlertsBusy(null);
+      }
+    }
+
+    void fetchAlertRules();
+    return () => controller.abort();
+  }, [getToken, alertRulesVersion]);
 
   const updateAlertRules = async () => {
     setAlertsMessage(null);

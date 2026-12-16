@@ -15,23 +15,72 @@ const GMAIL_SCOPES = [
 
 // Encryption settings for token storage
 const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
+const ENCRYPTION_VERSION = 'v2';
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
+const KEY_BYTE_LENGTH = 32;
+const HEX_KEY_REGEX = /^[0-9a-fA-F]{64}$/;
+const HEX_STRING_REGEX = /^[0-9a-fA-F]+$/;
 
 /**
- * Get encryption key from environment
- * Falls back to derivation from client secret if not set
+ * Strictly parse and validate a 32-byte (64-hex-char) encryption key.
+ * Rejects missing, wrong-length, or non-hex values instead of silently truncating.
  */
-const getEncryptionKey = () => {
-    if (process.env.TOKEN_ENCRYPTION_KEY) {
-        const key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY, 'hex');
-        if (key.length === 32) return key;
+const parseEncryptionKey = (rawValue, envVarName) => {
+    if (typeof rawValue !== 'string' || !rawValue.trim()) {
+        throw new Error(
+            `${envVarName} is required and must be a 64-character hex string (32 bytes). ` +
+            `Generate one with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
+        );
     }
-    // Derive key from client secret as fallback
-    return crypto
-        .createHash('sha256')
-        .update(process.env.GOOGLE_CLIENT_SECRET || 'default-key')
-        .digest();
+
+    const trimmed = rawValue.trim();
+    if (!HEX_KEY_REGEX.test(trimmed)) {
+        throw new Error(
+            `${envVarName} is malformed: expected exactly 64 hexadecimal characters (32 bytes).`
+        );
+    }
+
+    const keyBuffer = Buffer.from(trimmed, 'hex');
+    if (keyBuffer.length !== KEY_BYTE_LENGTH) {
+        throw new Error(
+            `${envVarName} must decode to exactly ${KEY_BYTE_LENGTH} bytes.`
+        );
+    }
+
+    return keyBuffer;
+};
+
+/**
+ * Get mandatory primary encryption key from environment (no insecure fallbacks).
+ */
+export const getEncryptionKey = () => {
+    return parseEncryptionKey(process.env.TOKEN_ENCRYPTION_KEY, 'TOKEN_ENCRYPTION_KEY');
+};
+
+/**
+ * Get optional previous encryption key used during zero-downtime key rotation.
+ */
+export const getPreviousEncryptionKey = () => {
+    const rawPrevious = process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS;
+    if (rawPrevious === undefined || rawPrevious === null || rawPrevious.trim() === '') {
+        return null;
+    }
+
+    return parseEncryptionKey(rawPrevious, 'TOKEN_ENCRYPTION_KEY_PREVIOUS');
+};
+
+/**
+ * Validate encryption configuration on server startup (fail fast).
+ */
+export const validateEncryptionConfig = () => {
+    const currentKey = getEncryptionKey();
+    const previousKey = getPreviousEncryptionKey();
+    return {
+        configured: true,
+        hasPreviousKey: Boolean(previousKey),
+        keyLength: currentKey.length,
+    };
 };
 
 /**
@@ -97,11 +146,63 @@ export const refreshAccessToken = async (refreshToken) => {
     return credentials;
 };
 
+const parseCiphertextEnvelope = (encryptedToken) => {
+    if (typeof encryptedToken !== 'string' || !encryptedToken.trim()) {
+        throw new Error('Invalid encrypted token format');
+    }
+
+    const parts = encryptedToken.split(':');
+    let format;
+    let ivHex;
+    let authTagHex;
+    let encryptedHex;
+
+    if (parts.length === 4 && parts[0] === ENCRYPTION_VERSION) {
+        format = ENCRYPTION_VERSION;
+        [, ivHex, authTagHex, encryptedHex] = parts;
+    } else if (parts.length === 3) {
+        format = 'legacy';
+        [ivHex, authTagHex, encryptedHex] = parts;
+    } else {
+        throw new Error('Invalid encrypted token format');
+    }
+
+    if (
+        !HEX_STRING_REGEX.test(ivHex) ||
+        ivHex.length !== IV_LENGTH * 2 ||
+        !HEX_STRING_REGEX.test(authTagHex) ||
+        authTagHex.length !== AUTH_TAG_LENGTH * 2 ||
+        (encryptedHex.length > 0 && (!HEX_STRING_REGEX.test(encryptedHex) || encryptedHex.length % 2 !== 0))
+    ) {
+        throw new Error('Invalid encrypted token format');
+    }
+
+    return {
+        format,
+        iv: Buffer.from(ivHex, 'hex'),
+        authTag: Buffer.from(authTagHex, 'hex'),
+        encryptedHex,
+    };
+};
+
+const decryptWithKey = (envelope, key) => {
+    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, envelope.iv);
+    decipher.setAuthTag(envelope.authTag);
+    let decrypted = decipher.update(envelope.encryptedHex, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+    return decrypted;
+};
+
 /**
- * Encrypt token for secure database storage
+ * Encrypt token for secure database storage using versioned AES-256-GCM envelope.
+ * Format: v2:<ivHex>:<authTagHex>:<ciphertextHex>
  * @param {string} token - Plain text token
  */
 export const encryptToken = (token) => {
+    if (typeof token !== 'string') {
+        throw new Error('Token to encrypt must be a string');
+    }
+
     const key = getEncryptionKey();
     const iv = crypto.randomBytes(IV_LENGTH);
     const cipher = crypto.createCipheriv(ENCRYPTION_ALGORITHM, key, iv);
@@ -110,33 +211,70 @@ export const encryptToken = (token) => {
     encrypted += cipher.final('hex');
     const authTag = cipher.getAuthTag();
 
-    // Format: iv:authTag:encryptedData
-    return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
+    return `${ENCRYPTION_VERSION}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
 };
 
 /**
- * Decrypt token from database storage
+ * Decrypt token and return rotation metadata so callers can lazily re-encrypt
+ * legacy or previous-key records under the current TOKEN_ENCRYPTION_KEY.
+ * @param {string} encryptedToken - Encrypted token string (v2 or legacy format)
+ */
+export const decryptTokenWithMeta = (encryptedToken) => {
+    const envelope = parseCiphertextEnvelope(encryptedToken);
+    const currentKey = getEncryptionKey();
+
+    try {
+        const plaintext = decryptWithKey(envelope, currentKey);
+        return {
+            plaintext,
+            keyUsed: 'current',
+            format: envelope.format,
+            needsReencrypt: envelope.format !== ENCRYPTION_VERSION,
+        };
+    } catch (currentError) {
+        const previousKey = getPreviousEncryptionKey();
+        if (!previousKey) {
+            throw new Error(`Failed to decrypt token: ${currentError.message}`);
+        }
+
+        try {
+            const plaintext = decryptWithKey(envelope, previousKey);
+            return {
+                plaintext,
+                keyUsed: 'previous',
+                format: envelope.format,
+                needsReencrypt: true,
+            };
+        } catch (previousError) {
+            throw new Error(`Failed to decrypt token with current or previous key: ${previousError.message}`);
+        }
+    }
+};
+
+/**
+ * Decrypt token from database storage (supports current key, previous key, and legacy format).
  * @param {string} encryptedToken - Encrypted token string
  */
 export const decryptToken = (encryptedToken) => {
-    const key = getEncryptionKey();
-    const parts = encryptedToken.split(':');
+    return decryptTokenWithMeta(encryptedToken).plaintext;
+};
 
-    if (parts.length !== 3) {
-        throw new Error('Invalid encrypted token format');
+/**
+ * Decrypt a stored token and re-encrypt it with the current key in v2 format if needed.
+ * @param {string} encryptedToken - Stored ciphertext
+ * @returns {{ plaintext: string, encryptedToken: string, rotated: boolean }}
+ */
+export const reencryptIfNeeded = (encryptedToken) => {
+    const { plaintext, needsReencrypt } = decryptTokenWithMeta(encryptedToken);
+    if (!needsReencrypt) {
+        return { plaintext, encryptedToken, rotated: false };
     }
 
-    const iv = Buffer.from(parts[0], 'hex');
-    const authTag = Buffer.from(parts[1], 'hex');
-    const encryptedData = parts[2];
-
-    const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
-    decipher.setAuthTag(authTag);
-
-    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-
-    return decrypted;
+    return {
+        plaintext,
+        encryptedToken: encryptToken(plaintext),
+        rotated: true,
+    };
 };
 
 /**

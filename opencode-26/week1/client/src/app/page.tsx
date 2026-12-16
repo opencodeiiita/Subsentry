@@ -20,28 +20,7 @@ export default function Home() {
   const [videoError, setVideoError] = useState(false);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (!isLoaded) return;
-
-    if (isSignedIn) {
-      router.replace('/dashboard');
-      return;
-    }
-
-    const params = new URLSearchParams(window.location.search);
-    const forceIntro = params.get('intro') === '1';
-    const seen = window.localStorage.getItem(INTRO_STORAGE_KEY);
-    if (forceIntro || !seen) {
-      let active = true;
-      queueMicrotask(() => {
-        if (active) {
-          setShowIntro(true);
-        }
-      });
-      return () => {
-        active = false;
-      };
-    }
+    if (isLoaded && isSignedIn) router.replace('/dashboard');
   }, [isLoaded, isSignedIn, router]);
 
   const finishIntro = useCallback(() => {
@@ -62,12 +41,6 @@ export default function Home() {
     if (!showIntro || typeof window === 'undefined') return;
 
     const controller = new AbortController();
-    queueMicrotask(() => {
-      if (!controller.signal.aborted) {
-        setIsExiting(false);
-        setVideoError(false);
-      }
-    });
 
     fetch('/fintech-intro.mp4', { method: 'HEAD', signal: controller.signal })
       .then((res) => {
