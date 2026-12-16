@@ -129,6 +129,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/icyfire8.png?size=80" width="48" alt="icyfire8 avatar"> | **Ankit Pal** | Tech Enthusiast Sophomore @IIIT Allahabad, interested in Web Dev, DSA and Open-source. | [@icyfire8](https://github.com/icyfire8) |
 | <img src="https://github.com/Subham-531.png?size=80" width="48" alt="Subham-531 avatar"> | **Subham Kumar** | B.Tech CSE student building full-stack projects and contributing to open source. | [@Subham-531](https://github.com/Subham-531) |
 | <img src="https://github.com/hritikaaaaa.png?size=80" width="48" alt="hritikaaaaa avatar"> | **Hritika Singh** | first year IT btech student and a tech enthusiast eager to learn something new everyday | [@hritikaaaaa](https://github.com/hritikaaaaa) |
+| <img src="https://github.com/nitishgautam48.png?size=80" width="48" alt="nitishgautam48 avatar"> | **Nitish Gautam** | 2nd-year B.S. AI & ML student at IIIT Vadodara, interested in data science and competitive programming. | [@nitishgautam48](https://github.com/nitishgautam48) |
 ---
 
 ## 🧩 Notes
