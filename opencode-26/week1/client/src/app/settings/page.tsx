@@ -1,7 +1,8 @@
 'use client';
 
 import { useAuth } from '@clerk/nextjs';
-import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -37,12 +38,24 @@ type UpcomingRenewal = {
   currency?: string;
 };
 
+const gmailNotices = new Map([
+  ['success', { message: 'Gmail connected successfully.', tone: 'success' }],
+  ['denied', { message: 'Gmail access was denied.', tone: 'error' }],
+  ['error', { message: 'Gmail connection failed. Try again.', tone: 'error' }],
+]);
+
 export default function SettingsPage() {
+  return (
+    <Suspense fallback={null}>
+      <SettingsContent />
+    </Suspense>
+  );
+}
+
+function SettingsContent() {
   const { getToken } = useAuth();
-  const [gmailNotice, setGmailNotice] = useState<{
-    message: string;
-    tone: 'success' | 'warning' | 'error';
-  } | null>(null);
+  const gmailState = useSearchParams().get('gmail');
+  const [tokenWarning, setTokenWarning] = useState(false);
   const [status, setStatus] = useState<GmailStatus | null>(null);
   const [emails, setEmails] = useState<EmailPreview[]>([]);
   const [verifiedEmails, setVerifiedEmails] = useState<string[]>([]);
@@ -56,25 +69,10 @@ export default function SettingsPage() {
   const [upcomingAlerts, setUpcomingAlerts] = useState<UpcomingRenewal[]>([]);
   const [alertsMessage, setAlertsMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [alertsBusy, setAlertsBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>('status');
+  const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const state = params.get('gmail');
-    if (state === 'success') {
-      setGmailNotice({ message: 'Gmail connected successfully.', tone: 'success' });
-    } else if (state === 'denied') {
-      setGmailNotice({ message: 'Gmail access was denied.', tone: 'error' });
-    } else if (state === 'error') {
-      setGmailNotice({ message: 'Gmail connection failed. Try again.', tone: 'error' });
-    } else {
-      setGmailNotice(null);
-    }
-  }, []);
-
-  const handleInvalidToken = (message: string) => {
+  const handleInvalidToken = useCallback((message: string) => {
     const normalized = message.toLowerCase();
     const isInvalid =
       normalized.includes('token is invalid') ||
@@ -82,10 +80,7 @@ export default function SettingsPage() {
       normalized.includes('unsupported state');
 
     if (isInvalid) {
-      setGmailNotice({
-        message: 'Gmail token invalid or expired. Please disconnect and reconnect Gmail.',
-        tone: 'warning',
-      });
+      setTokenWarning(true);
       setStatus({ connected: false });
       setEmails([]);
       setParsedCount(null);
@@ -94,82 +89,100 @@ export default function SettingsPage() {
     }
 
     return false;
-  };
+  }, []);
 
-  const fetchStatus = async () => {
-    setError(null);
-    setBusy('status');
-    try {
-      const token = await getToken?.();
-      if (!token) {
-        setStatus(null);
-        return;
-      }
-
-      const res = await fetch(`${API_BASE_URL}/api/gmail/status`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Failed to fetch Gmail status');
-      }
-
-      setStatus({
-        connected: Boolean(data.connected),
-        email: data.email,
-        connectedAt: data.connectedAt,
-        message: data.message,
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to fetch Gmail status';
-      setError(message);
-      handleInvalidToken(message);
-    } finally {
-      setBusy(null);
-    }
-  };
+  const [statusVersion, refreshStatus] = useState(0);
 
   useEffect(() => {
-    fetchStatus();
-  }, [getToken]);
+    const controller = new AbortController();
+    const { signal } = controller;
 
-  const fetchAlertRules = async () => {
-    setAlertsMessage(null);
-    setAlertsBusy('rules');
-    try {
-      const token = await getToken?.();
-      if (!token) {
-        throw new Error('Sign in to load alert rules.');
+    async function fetchStatus() {
+      try {
+        const token = await getToken?.();
+        if (signal.aborted) return;
+        setError(null);
+        if (!token) {
+          setStatus(null);
+          return;
+        }
+
+        const res = await fetch(`${API_BASE_URL}/api/gmail/status`, {
+          signal,
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        const data = await res.json();
+        if (signal.aborted) return;
+        if (!res.ok) {
+          throw new Error(data?.error || 'Failed to fetch Gmail status');
+        }
+
+        setStatus({
+          connected: Boolean(data.connected),
+          email: data.email,
+          connectedAt: data.connectedAt,
+          message: data.message,
+        });
+      } catch (err) {
+        if (signal.aborted) return;
+        const message =
+          err instanceof Error ? err.message : 'Failed to fetch Gmail status';
+        setError(message);
+        handleInvalidToken(message);
+      } finally {
+        if (!signal.aborted) setBusy(null);
       }
-
-      const res = await fetch(`${API_BASE_URL}/api/alerts/rules`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.message || 'Failed to fetch alert rules');
-      }
-
-      setAlertRules({
-        daysBefore: data.daysBefore ?? 3,
-        channels: data.channels ?? ['email'],
-        enabled: data.enabled ?? true,
-        isDefault: data.isDefault,
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to fetch alert rules';
-      setAlertsMessage(message);
-    } finally {
-      setAlertsBusy(null);
     }
-  };
+
+    void fetchStatus();
+    return () => controller.abort();
+  }, [getToken, statusVersion, handleInvalidToken]);
+
+  const [alertRulesVersion, refreshAlertRules] = useState(0);
 
   useEffect(() => {
-    fetchAlertRules();
-  }, [getToken]);
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function fetchAlertRules() {
+      try {
+        const token = await getToken?.();
+        if (signal.aborted) return;
+        setAlertsMessage(null);
+        if (!token) {
+          throw new Error('Sign in to load alert rules.');
+        }
+
+        const res = await fetch(`${API_BASE_URL}/api/alerts/rules`, {
+          signal,
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (signal.aborted) return;
+        if (!res.ok) {
+          throw new Error(data?.message || 'Failed to fetch alert rules');
+        }
+
+        setAlertRules({
+          daysBefore: data.daysBefore ?? 3,
+          channels: data.channels ?? ['email'],
+          enabled: data.enabled ?? true,
+          isDefault: data.isDefault,
+        });
+      } catch (err) {
+        if (signal.aborted) return;
+        const message =
+          err instanceof Error ? err.message : 'Failed to fetch alert rules';
+        setAlertsMessage(message);
+      } finally {
+        if (!signal.aborted) setAlertsBusy(null);
+      }
+    }
+
+    void fetchAlertRules();
+    return () => controller.abort();
+  }, [getToken, alertRulesVersion]);
 
   const updateAlertRules = async () => {
     setAlertsMessage(null);
@@ -418,6 +431,10 @@ export default function SettingsPage() {
     }
   };
 
+  const gmailNotice = tokenWarning
+    ? { message: 'Gmail token invalid or expired. Please disconnect and reconnect Gmail.', tone: 'warning' }
+    : gmailNotices.get(gmailState ?? '');
+
   return (
     <DashboardLayout title="Settings" subtitle="Gmail ingestion controls">
       <div className="space-y-6">
@@ -466,7 +483,10 @@ export default function SettingsPage() {
 
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
-              onClick={fetchStatus}
+              onClick={() => {
+                setBusy('status');
+                refreshStatus((version) => version + 1);
+              }}
               disabled={busy === 'status'}
             >
               {busy === 'status' ? 'Refreshing...' : 'Refresh Status'}
@@ -588,7 +608,10 @@ export default function SettingsPage() {
               {alertsBusy === 'upcoming' ? 'Checking...' : 'Check Upcoming'}
             </button>
             <button
-              onClick={fetchAlertRules}
+              onClick={() => {
+                setAlertsBusy('rules');
+                refreshAlertRules((version) => version + 1);
+              }}
               disabled={alertsBusy === 'rules'}
               className="px-3 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
             >

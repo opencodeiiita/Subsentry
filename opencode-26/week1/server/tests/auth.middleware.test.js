@@ -1,5 +1,7 @@
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
+import request from 'supertest';
+import app from '../src/app.js';
 import crypto from 'node:crypto';
 import express from 'express';
 import attachUser from '../src/middleware/attachUser.js';
@@ -194,3 +196,155 @@ it('accepts valid token, rejects forged/expired/missing tokens and x-user-id spo
   }
 });
 
+
+
+function createRs256Jwt(payload, privateKey, headerOverrides = {}) {
+  const header = { alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA', ...headerOverrides };
+  const signingInput = `${base64Url(header)}.${base64Url(payload)}`;
+  const signature = crypto
+    .sign('RSA-SHA256', Buffer.from(signingInput), privateKey)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  return `${signingInput}.${signature}`;
+}
+
+describe('attachUser + requireAuth real Clerk RS256 verification', () => {
+  const originalJwtKey = process.env.CLERK_JWT_KEY;
+  const originalSecretKey = process.env.CLERK_SECRET_KEY;
+  const originalAzp = process.env.CLERK_AUTHORIZED_PARTIES;
+  const originalSkew = process.env.CLERK_CLOCK_SKEW_MS;
+
+  afterEach(() => {
+    if (originalJwtKey === undefined) delete process.env.CLERK_JWT_KEY;
+    else process.env.CLERK_JWT_KEY = originalJwtKey;
+    if (originalSecretKey === undefined) delete process.env.CLERK_SECRET_KEY;
+    else process.env.CLERK_SECRET_KEY = originalSecretKey;
+    if (originalAzp === undefined) delete process.env.CLERK_AUTHORIZED_PARTIES;
+    else process.env.CLERK_AUTHORIZED_PARTIES = originalAzp;
+    if (originalSkew === undefined) delete process.env.CLERK_CLOCK_SKEW_MS;
+    else process.env.CLERK_CLOCK_SKEW_MS = originalSkew;
+  });
+
+  it('verifies valid RS256 tokens, handles clock skew, and rejects forged/expired/malformed/x-user-id requests', async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const { privateKey: wrongPrivateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+
+    process.env.CLERK_JWT_KEY = publicKey;
+    delete process.env.CLERK_SECRET_KEY;
+    process.env.CLERK_AUTHORIZED_PARTIES = 'http://localhost:3000';
+    process.env.CLERK_CLOCK_SKEW_MS = '5000';
+
+    const testApp = express();
+    testApp.use(attachUser);
+    testApp.get('/protected', requireAuth, (req, res) => {
+      res.status(200).json({ userId: req.user.id });
+    });
+
+    const now = Math.floor(Date.now() / 1000);
+    const validToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://clerk.example.com',
+        azp: 'http://localhost:3000',
+        iat: now - 10,
+        nbf: now - 10,
+        exp: now + 300,
+      },
+      privateKey,
+    );
+    const withinSkewToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://clerk.example.com',
+        azp: 'http://localhost:3000',
+        iat: now - 30,
+        nbf: now - 30,
+        exp: now - 1,
+      },
+      privateKey,
+    );
+    const expiredToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://clerk.example.com',
+        azp: 'http://localhost:3000',
+        iat: now - 300,
+        nbf: now - 300,
+        exp: now - 60,
+      },
+      privateKey,
+    );
+    const forgedToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://clerk.example.com',
+        azp: 'http://localhost:3000',
+        iat: now - 10,
+        exp: now + 300,
+      },
+      wrongPrivateKey,
+    );
+
+    const validRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${validToken}`);
+    expect(validRes.status).toBe(200);
+    expect(validRes.body).toEqual({ userId: 'user_alice' });
+
+    const skewRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${withinSkewToken}`);
+    expect(skewRes.status).toBe(200);
+
+    const expiredRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${expiredToken}`);
+    expect(expiredRes.status).toBe(401);
+    expect(expiredRes.body.error.code).toBe('TOKEN_EXPIRED');
+
+    const forgedWithSpoofRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${forgedToken}`)
+      .set('x-user-id', 'user_alice');
+    expect(forgedWithSpoofRes.status).toBe(401);
+    expect(forgedWithSpoofRes.body.error.code).toBe('INVALID_TOKEN');
+
+    const malformedRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', 'Basic abc123')
+      .set('x-user-id', 'user_alice');
+    expect(malformedRes.status).toBe(401);
+    expect(malformedRes.body.error.code).toBe('INVALID_AUTH_HEADER');
+
+    const spoofOnlyRes = await request(testApp)
+      .get('/protected')
+      .set('x-user-id', 'user_alice');
+    expect(spoofOnlyRes.status).toBe(401);
+    expect(spoofOnlyRes.body.error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('rejects unauthenticated and forged requests on analytics and alerts routes on app', async () => {
+    for (const path of ['/api/subscriptions', '/api/analytics/overview', '/api/alerts/rules']) {
+      const noAuthRes = await request(app).get(path).set('x-user-id', 'user_alice');
+      expect(noAuthRes.status).toBe(401);
+      expect(noAuthRes.body.error.code).toBe('UNAUTHORIZED');
+
+      const badBearerRes = await request(app)
+        .get(path)
+        .set('Authorization', 'Bearer not.a.valid.jwt')
+        .set('x-user-id', 'user_alice');
+      expect(badBearerRes.status).toBe(401);
+      expect(badBearerRes.body.error.code).toBe('INVALID_TOKEN');
+    }
+  });
+});
