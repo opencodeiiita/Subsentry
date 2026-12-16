@@ -64,7 +64,6 @@ export default function Header({ title, subtitle, onMobileMenuClick }: HeaderPro
         {/* User Button */}
         <div className="pl-2 md:pl-4 border-l border-[#2a2a2a]">
           <UserButton 
-            afterSignOutUrl="/"
             appearance={{
               elements: {
                 avatarBox: 'w-8 h-8 md:w-9 md:h-9',

@@ -48,10 +48,6 @@ export default function Page() {
               // Password show/hide
               formFieldInputShowPasswordButton: 'text-gray-500 hover:text-gray-700',
             },
-            layout: {
-              socialButtonsPlacement: 'top',
-              socialButtonsVariant: 'blockButton',
-            },
           }}
         />
       </div>
