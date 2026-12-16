@@ -30,4 +30,3 @@ TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
-

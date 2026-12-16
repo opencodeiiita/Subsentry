@@ -7,11 +7,8 @@ const router = Router();
 // Protect all routes
 router.use(requireAuth);
 
-// Rules Management
 router.get('/rules', getRules);
 router.post('/rules', updateRules);
-
-// Upcoming Renewals (based on rules)
 router.get('/upcoming', getUpcoming);
 
 export default router;
