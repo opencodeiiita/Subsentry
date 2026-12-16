@@ -33,5 +33,18 @@ TOKEN_ENCRYPTION_KEY_PREVIOUS=
 # See docs/SECURITY_KEY_ROTATION.md
 TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
-# Frontend URL for OAuth redirects
+# Frontend URL for OAuth redirects. Also the CORS allow-list:
+# comma-separated origins are supported, e.g. http://localhost:3000,https://staging.subsentry.app
+# Leave empty to allow all origins (local development only).
 CLIENT_URL=http://localhost:3000
+
+# Rate limiting (express-rate-limit). Skipped automatically when NODE_ENV=test.
+# RATE_LIMIT_ENABLED=true forces it on, RATE_LIMIT_ENABLED=false turns it off.
+RATE_LIMIT_ENABLED=
+# General /api limit per 15 minutes (per user, or per IP when signed out)
+RATE_LIMIT_WINDOW_MS=900000
+RATE_LIMIT_MAX=300
+# All /api/gmail/* routes, per 15 minutes
+GMAIL_RATE_LIMIT_MAX=60
+# Stricter limit for /api/gmail/auth, /sync and /save, per 15 minutes
+GMAIL_STRICT_RATE_LIMIT_MAX=10
