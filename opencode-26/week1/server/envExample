@@ -1,12 +1,17 @@
 PORT=5000
 MONGO_URI=mongodb://localhost:27017/subsentry
 
-# Clerk JWT Authentication (provide CLERK_SECRET_KEY and/or CLERK_JWT_KEY)
-CLERK_SECRET_KEY=
+# Clerk session-token verification (set at least one of CLERK_JWT_KEY / CLERK_SECRET_KEY)
+# CLERK_JWT_KEY: Clerk dashboard > API keys > "JWT public key" (PEM). Verifies tokens with no network calls.
+#   Single-line form is fine: use 
+ for the line breaks.
 CLERK_JWT_KEY=
-CLERK_ISSUER=
+# CLERK_SECRET_KEY: used to fetch Clerk's JWKS when CLERK_JWT_KEY is not set.
+CLERK_SECRET_KEY=
+# Optional: your Clerk Frontend API URL; tokens with any other `iss` are rejected.
+CLERK_ISSUER=https://your-app.clerk.accounts.dev
+# Optional: comma-separated origins allowed in the token's `azp` claim.
 CLERK_AUTHORIZED_PARTIES=http://localhost:3000
-CLERK_CLOCK_SKEW_MS=5000
 
 # Google OAuth - Gmail (Read-only)
 GOOGLE_CLIENT_ID=
