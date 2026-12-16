@@ -1,23 +1,33 @@
 import 'dotenv/config';
 
-import mongoose from 'mongoose';
-import { rotateGmailTokens, validateEncryptionKeys } from './config/gmail.config.js';
+import app from './app.js';
+import { connectDB } from './config/db.js';
+import { validateEncryptionConfig } from './config/gmail.config.js';
 
 const PORT = process.env.PORT || 5000;
 
-async function startServer() {
-  validateEncryptionKeys();
-  // Mongoose must register query hooks before the app compiles its models.
-  if (process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS) {
-    mongoose.plugin(rotateGmailTokens);
+export const validateStartupConfig = () => {
+  const skipValidation =
+    process.env.NODE_ENV === 'test' &&
+    process.env.SKIP_STARTUP_KEY_VALIDATION === 'true';
+
+  if (skipValidation) {
+    return;
   }
-  const { default: app } = await import('./app.js');
-  const { connectDB } = await import('./config/db.js');
+
+  validateEncryptionConfig();
+};
+
+export async function startServer() {
+  validateStartupConfig();
   await connectDB();
 
-  app.listen(PORT, () => {
+  return app.listen(PORT, () => {
     console.log(`SubSentry API running on port ${PORT}`);
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error(`[Startup Error] ${err.message}`);
+  process.exit(1);
+});

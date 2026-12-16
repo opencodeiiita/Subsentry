@@ -1,104 +1,81 @@
-# Gmail token key rotation
+# SubSentry Token Encryption Key Rotation Guide
 
-SubSentry encrypts each access and refresh token with AES-256-GCM. The stored
-format stays `iv:tag:ciphertext`. The server validates keys before connecting
-to MongoDB or accepting traffic. Restart each instance after changing secrets.
+This guide explains how to generate, enforce, and rotate `TOKEN_ENCRYPTION_KEY` in `opencode-26/week1/server` with **zero downtime** and without invalidating active user Gmail OAuth connections.
 
-## Prepare
+---
 
-1. Back up MongoDB and verify that the current key (A) can decrypt existing
-   records. Keep backup keys in a restricted secret manager for the lifetime
-   of their backups. Never put keys or plaintext tokens in source control,
-   tickets or logs.
-2. Generate an independent key (B) in a private shell and store it securely.
-   Each key must contain exactly 64 hexadecimal characters, without whitespace.
+## 1. Key Requirements & Generation
 
-   ```sh
-   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
-   ```
+SubSentry encrypts stored Gmail OAuth access and refresh tokens (`GmailToken` records) using **AES-256-GCM** with a random 16-byte IV and a 16-byte authentication tag.
 
-3. If a deployment previously used a derived fallback, recover the exact
-   historical 32-byte key through an approved offline recovery process.
-   Supply it explicitly during migration. An OAuth client secret is not an
-   encryption key. If the old key is unavailable, affected users must reconnect
-   Gmail. Revoke and replace any tokens known to have been exposed.
-4. Run `node --test tests/tokenCrypto.test.js` from the server directory.
-   Validate a Gmail connection and refresh in staging before production.
+- `TOKEN_ENCRYPTION_KEY` is **mandatory**. The server validates it on startup (`server.js`) and refuses to boot if it is missing, not valid hexadecimal, or not exactly 32 bytes (64 hex characters).
+- No fallback keys (`GOOGLE_CLIENT_SECRET`, `'default-key'`, or any hardcoded default) are ever used.
 
-## Roll out without downtime
+Generate a cryptographically secure 32-byte key:
 
-Keep at least one healthy replica serving traffic throughout. Roll one replica
-at a time, waiting for startup, a successful health check and a Gmail read
-before continuing. Include any workers that access these records.
-
-| Phase | TOKEN_ENCRYPTION_KEY | TOKEN_ENCRYPTION_KEY_PREVIOUS |
-| --- | --- | --- |
-| Deploy rotation support to every replica | A | unset |
-| Prepare every replica to read B | A | B |
-| Switch writers to B | B | A |
-| After verification | B | unset |
-
-**Finish each phase across the fleet before starting the next.** During the
-writer switch, old and new replicas can read each other's writes. Old replicas
-can still rewrite a token under A, so wait until all writers use B before
-checking migration progress. Never introduce a third key during this window.
-
-## Migrate and verify
-
-On a Gmail token lookup, the server tries the current key first and the
-previous key only if needed. It re-encrypts only fields that used the previous
-key. A single conditional update checks both original values to avoid
-overwriting a concurrent refresh. A later lookup retries skipped records.
-
-Dormant accounts will not migrate on their own. After all writers use B, run
-the following from the server directory in a restricted maintenance session
-with the same MongoDB connection and keys as the server. The first pass
-triggers the usual lookup for every record. The second pass checks both
-fields with B alone in this process. It prints counts only. Schedule the
-scan during low traffic and monitor database load.
-
-```js
-// Run with node --input-type=module, with this block on standard input.
-import 'dotenv/config';
-import mongoose from 'mongoose';
-import { validateEncryptionKeys, rotateGmailTokens, decryptToken } from './src/config/gmail.config.js';
-
-validateEncryptionKeys();
-if (!process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS) throw new Error('Missing migration key');
-mongoose.plugin(rotateGmailTokens);
-const { GmailToken } = await import('./src/models/GmailToken.js');
-await mongoose.connect(process.env.MONGO_URI);
-try {
-    for await (const row of GmailToken.find().select('_id').lean().cursor()) {
-        await GmailToken.findById(row._id);
-    }
-    delete process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS;
-    let checked = 0, failed = 0;
-    for await (const row of GmailToken.find().lean().cursor()) {
-        checked++;
-        try {
-            decryptToken(row.accessToken);
-            decryptToken(row.refreshToken);
-        } catch {
-            failed++;
-        }
-    }
-    console.log({ checked, failed });
-    if (failed) process.exitCode = 1;
-} finally {
-    await mongoose.disconnect();
-}
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-Confirm the count matches the expected population. If the scan fails, keep
-both keys, investigate failures and repeat. Only remove A from the running
-fleet after a complete scan with zero failures. Verify Gmail reads and
-refreshes again after removal.
+---
 
-## Rollback
+## 2. Ciphertext Format
 
-Pause the rollout if reads or refreshes fail. Keep both keys available.
-If B has already been used, roll back to A as current with B as previous
-on rotation-aware replicas. Repeat migration and verification with the roles
-reversed before retiring B. Do not roll back to a single-key binary while
-records can still require both keys.
+- **Current format (versioned):** `v2:<ivHex>:<authTagHex>:<ciphertextHex>`
+- **Legacy format (unversioned):** `<ivHex>:<authTagHex>:<ciphertextHex>`
+
+During decryption:
+1. SubSentry attempts to decrypt with `TOKEN_ENCRYPTION_KEY` first.
+2. If decryption fails and `TOKEN_ENCRYPTION_KEY_PREVIOUS` is configured, SubSentry falls back to decrypting with `TOKEN_ENCRYPTION_KEY_PREVIOUS`.
+3. Any token decrypted with `TOKEN_ENCRYPTION_KEY_PREVIOUS` (or stored in the legacy unversioned format) is flagged for **lazy re-encryption** and immediately re-encrypted with `TOKEN_ENCRYPTION_KEY` in `v2:` format on next use.
+
+---
+
+## 3. Zero-Downtime Rotation Procedure
+
+### Phase 1: Generate the New Key
+Generate a fresh 64-hex-char key (`NEW_KEY`) using the command in Section 1. Never reuse a previous key.
+
+### Phase 2: Dual-Key Rollout
+Update your secret manager / environment variables so both keys are present:
+
+```env
+TOKEN_ENCRYPTION_KEY=<NEW_KEY>
+TOKEN_ENCRYPTION_KEY_PREVIOUS=<OLD_KEY>
+```
+
+Deploy/restart the backend server:
+- Startup validation verifies both keys are valid 64-character hex strings (32 bytes).
+- All newly created or refreshed `GmailToken` records are encrypted with `NEW_KEY` using the `v2:` prefix.
+- Existing records (both legacy `iv:tag:cipher` and `v2:` encrypted under `OLD_KEY`) continue decrypting seamlessly via `TOKEN_ENCRYPTION_KEY_PREVIOUS` and are lazily re-encrypted to `v2:` under `NEW_KEY` as users access Gmail features.
+
+### Phase 3: Optional Batch Re-Encryption for Inactive Users
+If you want to retire `OLD_KEY` before every user logs in again, run a one-off maintenance pass against `GmailToken` documents using `reencryptIfNeeded()` from `src/config/gmail.config.js`:
+
+1. Iterate through all `GmailToken` documents in MongoDB.
+2. Run `reencryptIfNeeded(doc.accessToken)` and `reencryptIfNeeded(doc.refreshToken)`.
+3. If `rotated === true`, persist the new `encryptedToken` values to MongoDB.
+
+### Phase 4: Verify Migration & Retire the Previous Key
+1. Confirm all `GmailToken` documents use the `v2:` prefix and decrypt cleanly with `NEW_KEY` alone.
+2. Remove `TOKEN_ENCRYPTION_KEY_PREVIOUS` from your environment / secret manager.
+3. Restart the server and verify startup succeeds with only `TOKEN_ENCRYPTION_KEY` set.
+
+---
+
+## 4. Emergency Key Compromise Response
+
+If `TOKEN_ENCRYPTION_KEY` is suspected to be leaked:
+
+1. **Do not** set the compromised key as `TOKEN_ENCRYPTION_KEY_PREVIOUS` longer than necessary — rotate immediately to a brand-new `TOKEN_ENCRYPTION_KEY`.
+2. Revoke existing Google OAuth refresh tokens (or delete affected `GmailToken` records) so users reconnect Gmail under the new key.
+3. Audit access logs and rotate `GOOGLE_CLIENT_SECRET` as well if the environment itself was exposed.
+
+---
+
+## 5. Verification Checklist
+
+- [ ] `TOKEN_ENCRYPTION_KEY` is 64 hex characters (32 bytes) generated from a CSPRNG.
+- [ ] Server fails fast on startup if `TOKEN_ENCRYPTION_KEY` is missing, non-hex, or wrong length.
+- [ ] `npm test` in `opencode-26/week1/server` passes all `tokenCrypto.test.js` round-trip and rotation tests.
+- [ ] `TOKEN_ENCRYPTION_KEY_PREVIOUS` is removed once migration is complete.
