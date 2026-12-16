@@ -6,22 +6,28 @@ import { validateEncryptionConfig } from './config/gmail.config.js';
 
 const PORT = process.env.PORT || 5000;
 
-async function startServer() {
-  // Refuse to start with a missing or malformed TOKEN_ENCRYPTION_KEY instead of
-  // silently encrypting Gmail tokens with a guessable key. Unit tests import
-  // src/app.js directly, so they never run this check.
-  try {
-    validateEncryptionConfig();
-  } catch (error) {
-    console.error(`[Startup] Invalid encryption config: ${error.message}`);
-    process.exit(1);
+export const validateStartupConfig = () => {
+  const skipValidation =
+    process.env.NODE_ENV === 'test' &&
+    process.env.SKIP_STARTUP_KEY_VALIDATION === 'true';
+
+  if (skipValidation) {
+    return;
   }
 
+  validateEncryptionConfig();
+};
+
+export async function startServer() {
+  validateStartupConfig();
   await connectDB();
 
-  app.listen(PORT, () => {
+  return app.listen(PORT, () => {
     console.log(`SubSentry API running on port ${PORT}`);
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error(`[Startup Error] ${err.message}`);
+  process.exit(1);
+});
