@@ -124,6 +124,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/lalit71718-bit.png?size=80" width="48" alt="lalit71718-bit avatar"> | **Lalit Kumar Singh** | I am a 2nd year AI/ML student at BMS Institute of Technology & Management, Bengaluru. | [@lalit71718-bit](https://github.com/lalit71718-bit) |
 | <img src="https://github.com/thevidhipandey.png?size=80" width="48" alt="thevidhipandey avatar"> | **Vidhi Pandey** | First-year CSE undergrad curious about open source, web development, and building fun side projects along the way. | [@thevidhipandey](https://github.com/thevidhipandey) |
 | <img src="https://github.com/aman13-oss.png?size=80" width="48" alt="aman13-oss avatar"> | **Aman Kumar** | I am a second-year CSE student at PW Institute of Innovation with a strong interest in AI/ML and Web Development. I am currently learning DSA, Machine Learning, and Deep Learning while continuously improving my technical skills. My goal is to build practical projects, explore new technologies, and actively contribute to open-source projects. | [@aman13-oss](https://github.com/aman13-oss) |
+| <img src="https://github.com/Pranjal-khetan.png?size=80" width="48" alt="Pranjal-khetan avatar"> | **Pranjal Khetan** | Second-year CSE student at NIT Allahabad, Interested in Competitive Programming, DSA, backend development, and open-source contributions. | [@Pranjal-khetan](https://github.com/Pranjal-khetan) |
 ---
 
 ## 🧩 Notes
