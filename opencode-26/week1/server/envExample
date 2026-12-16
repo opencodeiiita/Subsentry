@@ -33,5 +33,15 @@ TOKEN_ENCRYPTION_KEY_PREVIOUS=
 # See docs/SECURITY_KEY_ROTATION.md
 TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
-# Frontend URL for OAuth redirects
-CLIENT_URL=http://localhost:3000
+# Allowed frontend origins (comma-separated for local/staging/production) and OAuth redirect base
+CLIENT_URL=http://localhost:3000,https://staging.subsentry.app
+
+# Security & Rate Limiting
+JSON_BODY_LIMIT=1mb
+TRUST_PROXY=false
+RATE_LIMIT_WINDOW_MS=900000
+RATE_LIMIT_MAX=200
+GMAIL_RATE_LIMIT_MAX=40
+GMAIL_SENSITIVE_RATE_LIMIT_MAX=10
+# Set to true only if testing HTTP 429 behavior explicitly under NODE_ENV=test
+ENABLE_RATE_LIMIT_IN_TEST=false

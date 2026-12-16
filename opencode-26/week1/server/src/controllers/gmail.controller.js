@@ -15,6 +15,15 @@ import { saveEmailSubscriptions, saveCandidates } from '../services/subscription
 // In-memory state store for CSRF protection (use Redis in production)
 const stateStore = new Map();
 
+function getClientRedirectBaseUrl() {
+    const raw = process.env.CLIENT_URL || '';
+    const firstOrigin = raw
+        .split(',')
+        .map((entry) => entry.trim().replace(/\/+$/, ''))
+        .find(Boolean);
+    return firstOrigin || 'http://localhost:3000';
+}
+
 /**
  * Initiate Gmail OAuth flow
  * GET /api/gmail/auth
@@ -67,17 +76,19 @@ export const handleCallback = async (req, res) => {
 
         console.log('[Gmail OAuth] Callback received:', { code: !!code, state: !!state, error });
 
+        const clientBaseUrl = getClientRedirectBaseUrl();
+
         // Handle user denial
         if (error === 'access_denied') {
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=denied`
+                `${clientBaseUrl}/settings?gmail=denied`
             );
         }
 
         if (!code || !state) {
             console.log('[Gmail OAuth] Missing params:', { code: !!code, state: !!state });
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=missing_params`
+                `${clientBaseUrl}/settings?gmail=error&message=missing_params`
             );
         }
 
@@ -87,7 +98,7 @@ export const handleCallback = async (req, res) => {
 
         if (!stateData) {
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=invalid_state`
+                `${clientBaseUrl}/settings?gmail=error&message=invalid_state`
             );
         }
 
@@ -104,7 +115,7 @@ export const handleCallback = async (req, res) => {
 
         if (!tokens.access_token || !tokens.refresh_token) {
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=token_exchange_failed`
+                `${clientBaseUrl}/settings?gmail=error&message=token_exchange_failed`
             );
         }
 
@@ -137,13 +148,13 @@ export const handleCallback = async (req, res) => {
 
         console.log('[Gmail OAuth] Success! Redirecting...');
         res.redirect(
-            `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=success`
+            `${clientBaseUrl}/settings?gmail=success`
         );
     } catch (error) {
         console.error('[Gmail OAuth] ERROR:', error.message);
         console.error('[Gmail OAuth] Stack:', error.stack);
         res.redirect(
-            `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=callback_failed`
+            `${getClientRedirectBaseUrl()}/settings?gmail=error&message=callback_failed`
         );
     }
 };
