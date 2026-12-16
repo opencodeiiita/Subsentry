@@ -33,5 +33,15 @@ TOKEN_ENCRYPTION_KEY_PREVIOUS=
 # See docs/SECURITY_KEY_ROTATION.md
 TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
-# Frontend URL for OAuth redirects
+# Frontend URL(s) allowed to call the API from a browser (CORS). Comma-separate several, e.g.
+# CLIENT_URL=https://app.example.com,https://staging.example.com,http://localhost:3000
+# OAuth redirects go to the first one. Without it, any origin is allowed in development and none in production.
 CLIENT_URL=http://localhost:3000
+
+# Optional: requests allowed per user (or per IP when signed out) every 15 minutes
+RATE_LIMIT_API_MAX=300
+RATE_LIMIT_GMAIL_MAX=30
+# Optional: set to false to turn rate limiting off. It is always off when NODE_ENV=test unless set to true.
+RATE_LIMIT_ENABLED=
+# Number of reverse proxies in front of the server (usually 1 on a hosting platform, 0 locally).
+TRUST_PROXY_HOPS=0

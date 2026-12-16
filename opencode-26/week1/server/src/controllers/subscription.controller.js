@@ -2,7 +2,7 @@ import { Subscription } from '../models/Subscription.js';
 import { validateCreateSubscription } from '../validators/subscription.validator.js';
 import { calculateMonthlySpend, calculateYearlySpend } from '../services/subscriptionMetrics.js';
 
-export const createSubscription = async (req, res) => {
+export const createSubscription = async (req, res, next) => {
   try {
     const userId = req.user?.id;
 
@@ -27,14 +27,11 @@ export const createSubscription = async (req, res) => {
       subscription: savedSubscription,
     });
   } catch (error) {
-    return res.status(500).json({
-      message: 'Failed to create subscription',
-      error: error.message,
-    });
+    return next(error);
   }
 };
 
-export const getUserSubscriptions = async (req, res) => {
+export const getUserSubscriptions = async (req, res, next) => {
   try {
     const userId = req.user?.id;
 
@@ -57,14 +54,11 @@ export const getUserSubscriptions = async (req, res) => {
       },
     });
   } catch (error) {
-    return res.status(500).json({
-      message: 'Failed to fetch subscriptions',
-      error: error.message,
-    });
+    return next(error);
   }
 };
 
-export const updateSubscription = async (req, res) => {
+export const updateSubscription = async (req, res, next) => {
   try {
     const userId = req.user?.id;
     const { id } = req.params;
@@ -105,14 +99,11 @@ export const updateSubscription = async (req, res) => {
       subscription: updatedSubscription,
     });
   } catch (error) {
-    return res.status(500).json({
-      message: 'Failed to update subscription',
-      error: error.message,
-    });
+    return next(error);
   }
 };
 
-export const deleteSubscription = async (req, res) => {
+export const deleteSubscription = async (req, res, next) => {
   try {
     const userId = req.user?.id;
     const { id } = req.params;
@@ -130,9 +121,6 @@ export const deleteSubscription = async (req, res) => {
       message: 'Subscription deleted successfully',
     });
   } catch (error) {
-    return res.status(500).json({
-      message: 'Failed to delete subscription',
-      error: error.message,
-    });
+    return next(error);
   }
 };
