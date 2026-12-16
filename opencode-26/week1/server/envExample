@@ -33,5 +33,16 @@ TOKEN_ENCRYPTION_KEY_PREVIOUS=
 # See docs/SECURITY_KEY_ROTATION.md
 TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
-# Frontend URL for OAuth redirects
-CLIENT_URL=http://localhost:3000
+# Frontend URL(s) for OAuth redirects and CORS allowlist (comma-separated for local/staging/prod)
+CLIENT_URL=http://localhost:3000,https://staging.subsentry.app
+
+# API Rate Limiting (optional overrides; defaults are applied per environment)
+API_RATE_LIMIT_WINDOW_MS=900000
+API_RATE_LIMIT_MAX=100
+GMAIL_RATE_LIMIT_WINDOW_MS=900000
+GMAIL_RATE_LIMIT_MAX=30
+GMAIL_STRICT_RATE_LIMIT_WINDOW_MS=900000
+GMAIL_STRICT_RATE_LIMIT_MAX=10
+
+# Set to number of reverse-proxy hops in production (e.g. 1 behind Vercel/Render/Nginx)
+# TRUST_PROXY=1
