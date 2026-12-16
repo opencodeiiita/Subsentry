@@ -4,7 +4,7 @@ import requireAuth from '../middleware/requireAuth.js';
 
 const router = Router();
 
-// Protect all routes (attachUser runs app-wide in app.js)
+// Protect all routes
 router.use(requireAuth);
 
 // Rules Management

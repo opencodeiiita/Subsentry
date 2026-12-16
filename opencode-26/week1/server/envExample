@@ -17,9 +17,16 @@ CLERK_AUTHORIZED_PARTIES=http://localhost:3000
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:5000/api/gmail/callback
+CLERK_SECRET_KEY=sk_test_your_clerk_secret_key
+CLERK_JWT_KEY=
+CLERK_AUTHORIZED_PARTIES=http://localhost:3000,https://subsentry.app
+CLERK_CLOCK_SKEW_MS=5000
 
-# Token encryption (generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+# Token encryption (REQUIRED: 32-byte / 64-hex-char key)
+# Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 TOKEN_ENCRYPTION_KEY=
+# Optional previous 64-hex-char key during zero-downtime key rotation (see docs/SECURITY_KEY_ROTATION.md)
+TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000

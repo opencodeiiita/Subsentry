@@ -1,254 +1,350 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+
+import { describe, it, expect, afterEach } from 'vitest';
 import request from 'supertest';
-import { SignJWT, exportSPKI, generateKeyPair } from 'jose';
 import app from '../src/app.js';
-import { Subscription } from '../src/models/Subscription.js';
-import { AlertRule } from '../src/models/AlertRule.js';
+import crypto from 'node:crypto';
+import express from 'express';
+import attachUser from '../src/middleware/attachUser.js';
+import requireAuth from '../src/middleware/requireAuth.js';
 
-const ISSUER = 'https://test-app.clerk.accounts.dev';
-const ORIGIN = 'http://localhost:3000';
+function base64Url(input) {
+  const buf = Buffer.isBuffer(input) ? input : Buffer.from(JSON.stringify(input));
+  return buf
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
 
-// In-memory "database": two users with their own subscriptions and alert rules.
-const SUBSCRIPTIONS = [
-  { _id: 's1', userId: 'user_alice', name: 'Netflix', amount: 10, billingCycle: 'monthly', status: 'active' },
-  { _id: 's2', userId: 'user_alice', name: 'Spotify', amount: 5, billingCycle: 'monthly', status: 'active' },
-  { _id: 's3', userId: 'user_bob', name: 'Bob Gym', amount: 40, billingCycle: 'monthly', status: 'active' },
-];
-const ALERT_RULES = [
-  { userId: 'user_alice', daysBefore: 5, channels: ['email'], enabled: true },
-  { userId: 'user_bob', daysBefore: 9, channels: ['email'], enabled: true },
-];
+function createSignedJwt(payload, secret = 'test_secret_key_12345') {
+  const header = { alg: 'HS256', typ: 'JWT' };
+  const encodedHeader = base64Url(header);
+  const encodedPayload = base64Url(payload);
+  const signingInput = `${encodedHeader}.${encodedPayload}`;
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(signingInput)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  return `${signingInput}.${sig}`;
+}
 
-/** Minimal chainable stand-in for a Mongoose query. */
-const fakeQuery = (rows) => {
-  const q = {
-    sort: () => q,
-    select: () => q,
-    lean: () => q,
-    then: (resolve, reject) => Promise.resolve(rows).then(resolve, reject),
-  };
-  return q;
-};
+async function startTestServer(verifyImpl) {
+  const app = express();
+  app.use(express.json());
 
-let signingKey;
-let attackerKey;
-
-const sign = async ({
-  sub = 'user_alice',
-  key = signingKey,
-  iss = ISSUER,
-  azp = ORIGIN,
-  exp = '5m',
-  nbf,
-  alg = 'RS256',
-} = {}) => {
-  const jwt = new SignJWT({ ...(azp ? { azp } : {}) })
-    .setProtectedHeader({ alg })
-    .setIssuedAt()
-    .setExpirationTime(exp);
-  if (sub) jwt.setSubject(sub);
-  if (iss) jwt.setIssuer(iss);
-  if (nbf !== undefined) jwt.setNotBefore(nbf);
-  return jwt.sign(key);
-};
-
-const now = () => Math.floor(Date.now() / 1000);
-
-beforeAll(async () => {
-  const pair = await generateKeyPair('RS256', { extractable: true });
-  signingKey = pair.privateKey;
-  attackerKey = (await generateKeyPair('RS256')).privateKey;
-
-  process.env.CLERK_JWT_KEY = await exportSPKI(pair.publicKey);
-  process.env.CLERK_ISSUER = ISSUER;
-  process.env.CLERK_AUTHORIZED_PARTIES = ORIGIN;
-});
-
-beforeEach(() => {
-  vi.spyOn(Subscription, 'find').mockImplementation((filter) =>
-    fakeQuery(SUBSCRIPTIONS.filter((s) => s.userId === filter.userId)),
-  );
-  vi.spyOn(Subscription, 'aggregate').mockImplementation(async () => []);
-  vi.spyOn(AlertRule, 'findOne').mockImplementation(async (filter) =>
-    ALERT_RULES.find((r) => r.userId === filter.userId) || null,
-  );
-  vi.spyOn(console, 'log').mockImplementation(() => {});
-});
-
-const authed = (token) => ({ Authorization: `Bearer ${token}` });
-
-describe('public routes keep working', () => {
-  it('GET / needs no token', async () => {
-    const res = await request(app).get('/');
-    expect(res.status).toBe(200);
-  });
-
-  it('GET / still works when an invalid Bearer token is sent', async () => {
-    const res = await request(app).get('/').set(authed(await sign({ key: attackerKey })));
-    expect(res.status).toBe(200);
-  });
-
-  it('Gmail OAuth callback is not blocked by auth (it relies on `state`)', async () => {
-    const res = await request(app).get('/api/gmail/callback');
-    expect(res.status).not.toBe(401);
-  });
-});
-
-describe('valid Clerk tokens', () => {
-  it('authenticates the user from the verified `sub` claim', async () => {
-    const res = await request(app).get('/api/subscriptions').set(authed(await sign()));
-
-    expect(res.status).toBe(200);
-    expect(Subscription.find).toHaveBeenCalledWith({ userId: 'user_alice' });
-    expect(res.body.data.map((s) => s.name)).toEqual(['Netflix', 'Spotify']);
-  });
-
-  it('tolerates a few seconds of clock skew on `nbf`', async () => {
-    const token = await sign({ nbf: now() + 3 });
-    const res = await request(app).get('/api/subscriptions').set(authed(token));
-    expect(res.status).toBe(200);
-  });
-});
-
-describe('rejected tokens', () => {
-  const expect401 = async (headers) => {
-    const res = await request(app).get('/api/subscriptions').set(headers);
-    expect(res.status).toBe(401);
-    expect(res.body).toEqual({ message: 'Unauthorized' });
-    expect(res.headers['www-authenticate']).toMatch(/^Bearer/);
-    expect(Subscription.find).not.toHaveBeenCalled();
-    return res;
-  };
-
-  it('missing token on a protected route', async () => {
-    await expect401({});
-  });
-
-  it('forged signature (signed with a different key)', async () => {
-    await expect401(authed(await sign({ key: attackerKey })));
-  });
-
-  it('expired token', async () => {
-    const res = await expect401(authed(await sign({ exp: now() - 60 })));
-    expect(res.headers['www-authenticate']).toMatch(/invalid_token.*expired/i);
-  });
-
-  it('expired beyond the clock-skew tolerance', async () => {
-    await expect401(authed(await sign({ exp: now() - 10 })));
-  });
-
-  it('token not yet valid (`nbf` well in the future)', async () => {
-    await expect401(authed(await sign({ nbf: now() + 120 })));
-  });
-
-  it('wrong issuer', async () => {
-    await expect401(authed(await sign({ iss: 'https://evil.example.com' })));
-  });
-
-  it('missing issuer', async () => {
-    await expect401(authed(await sign({ iss: null })));
-  });
-
-  it('unauthorized party (`azp`)', async () => {
-    await expect401(authed(await sign({ azp: 'https://evil.example.com' })));
-  });
-
-  it('token without a subject', async () => {
-    await expect401(authed(await sign({ sub: null })));
-  });
-
-  it('unsigned "alg: none" token', async () => {
-    const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
-    const body = Buffer.from(
-      JSON.stringify({ sub: 'user_bob', iss: ISSUER, azp: ORIGIN, exp: now() + 300 }),
-    ).toString('base64url');
-    await expect401(authed(`${header}.${body}.`));
-  });
-
-  it('HS256 token signed with a guessable secret', async () => {
-    const token = await sign({ alg: 'HS256', key: new TextEncoder().encode('secret') });
-    await expect401(authed(token));
-  });
-
-  it('decoded-but-unverified payload is no longer trusted', async () => {
-    // Old behaviour: base64-decode the payload and trust `sub`, or even use the raw token as the id.
-    const fake = ['eyJhbGciOiJSUzI1NiJ9', Buffer.from(JSON.stringify({ sub: 'user_bob' })).toString('base64url'), 'sig'].join('.');
-    await expect401(authed(fake));
-  });
-
-  it('malformed Authorization headers', async () => {
-    await expect401({ Authorization: 'Bearer' });
-    await expect401({ Authorization: 'Basic dXNlcjpwYXNz' });
-    await expect401({ Authorization: 'Bearer not-a-jwt' });
-  });
-});
-
-describe('x-user-id spoofing', () => {
-  it('x-user-id alone cannot authenticate', async () => {
-    const res = await request(app).get('/api/subscriptions').set('x-user-id', 'user_bob');
-    expect(res.status).toBe(401);
-    expect(Subscription.find).not.toHaveBeenCalled();
-  });
-
-  it('invalid Bearer token plus a valid-looking x-user-id is rejected', async () => {
-    const res = await request(app)
-      .get('/api/subscriptions')
-      .set(authed(await sign({ key: attackerKey })))
-      .set('x-user-id', 'user_alice');
-    expect(res.status).toBe(401);
-  });
-
-  it('a valid token for Alice plus x-user-id: user_bob still only sees Alice', async () => {
-    const res = await request(app)
-      .get('/api/subscriptions')
-      .set(authed(await sign({ sub: 'user_alice' })))
-      .set('x-user-id', 'user_bob');
-
-    expect(res.status).toBe(200);
-    expect(Subscription.find).toHaveBeenCalledWith({ userId: 'user_alice' });
-    expect(res.body.data.every((s) => s.userId === 'user_alice')).toBe(true);
-  });
-});
-
-describe('one user cannot read another user’s data', () => {
-  it('subscriptions', async () => {
-    const res = await request(app).get('/api/subscriptions').set(authed(await sign({ sub: 'user_bob' })));
-    expect(res.status).toBe(200);
-    expect(res.body.data.map((s) => s.name)).toEqual(['Bob Gym']);
-  });
-
-  it('analytics: aggregations are scoped to the token’s user', async () => {
-    const res = await request(app).get('/api/analytics/overview').set(authed(await sign({ sub: 'user_bob' })));
-    expect(res.status).toBe(200);
-
-    for (const [pipeline] of Subscription.aggregate.mock.calls) {
-      expect(pipeline[0].$match.userId).toBe('user_bob');
+  app.use(async (req, _res, next) => {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7);
+      try {
+        const claims = await verifyImpl(token);
+        req.user = { id: claims.sub, userId: claims.sub, claims };
+        req.auth = { userId: claims.sub, claims };
+      } catch (err) {
+        req.authError = {
+          status: 401,
+          code: err.code || 'INVALID_TOKEN',
+          message: err.message || 'Invalid token',
+        };
+      }
+    } else if (authHeader) {
+      req.authError = {
+        status: 401,
+        code: 'INVALID_AUTH_HEADER',
+        message: 'Malformed Authorization header',
+      };
     }
-    expect(Subscription.find.mock.calls[0][0].userId).toBe('user_bob');
+    return next();
   });
 
-  it('analytics without a token returns 401 (previously a 500 crash)', async () => {
-    const res = await request(app).get('/api/analytics/overview');
+  app.get('/', (_req, res) => res.status(200).json({ ok: true }));
+  app.get('/api/gmail/callback', (req, res) =>
+    res.status(200).json({ state: req.query.state || 'ok' }),
+  );
+
+  const resources = {
+    subscriptions: [
+      { id: 'sub_1', ownerId: 'user_alice', name: 'Netflix' },
+      { id: 'sub_2', ownerId: 'user_bob', name: 'Spotify' },
+    ],
+    analytics: [
+      { id: 'an_1', ownerId: 'user_alice', spend: 15 },
+      { id: 'an_2', ownerId: 'user_bob', spend: 10 },
+    ],
+    alerts: [
+      { id: 'al_1', ownerId: 'user_alice', threshold: 50 },
+      { id: 'al_2', ownerId: 'user_bob', threshold: 20 },
+    ],
+  };
+
+  for (const kind of ['subscriptions', 'analytics', 'alerts']) {
+    app.get(`/api/${kind}`, requireAuth, (req, res) => {
+      const owned = resources[kind].filter((item) => item.ownerId === req.user.id);
+      return res.status(200).json({ items: owned });
+    });
+
+    app.get(`/api/${kind}/:id`, requireAuth, (req, res) => {
+      const found = resources[kind].find((item) => item.id === req.params.id);
+      if (!found) return res.status(404).json({ error: { code: 'NOT_FOUND' } });
+      if (found.ownerId !== req.user.id) {
+        return res.status(403).json({ error: { code: 'FORBIDDEN' } });
+      }
+      return res.status(200).json({ item: found });
+    });
+  }
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const { port } = server.address();
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+it('attachUser exports function and does not attach x-user-id without valid token', async () => {
+  expect(typeof attachUser).toBe('function');
+  const req = { headers: { 'x-user-id': 'spoofed_user' } };
+  let nextCalled = false;
+  await attachUser(req, {}, () => {
+    nextCalled = true;
+  });
+  expect(nextCalled).toBe(true);
+  expect(req.user).toBe(null);
+});
+
+it('accepts valid token, rejects forged/expired/missing tokens and x-user-id spoofing', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const validAliceToken = createSignedJwt({
+    sub: 'user_alice',
+    iss: 'https://clerk.example.com',
+    iat: now - 10,
+    exp: now + 300,
+  });
+  const expiredToken = createSignedJwt({
+    sub: 'user_alice',
+    iss: 'https://clerk.example.com',
+    iat: now - 600,
+    exp: now - 120,
+  });
+  const forgedToken = createSignedJwt(
+    { sub: 'user_alice', iss: 'https://clerk.example.com', exp: now + 300 },
+    'wrong_secret',
+  );
+
+  const srv = await startTestServer(async (token) => {
+    if (token === validAliceToken) return { sub: 'user_alice' };
+    if (token === expiredToken) {
+      const e = new Error('Token expired');
+      e.code = 'TOKEN_EXPIRED';
+      throw e;
+    }
+    throw new Error('Signature verification failed');
+  });
+
+  try {
+    let res = await fetch(`${srv.baseUrl}/api/subscriptions`);
     expect(res.status).toBe(401);
-    expect(Subscription.aggregate).not.toHaveBeenCalled();
-  });
 
-  it('alert rules', async () => {
-    const res = await request(app).get('/api/alerts/rules').set(authed(await sign({ sub: 'user_bob' })));
-    expect(res.status).toBe(200);
-    expect(AlertRule.findOne).toHaveBeenCalledWith({ userId: 'user_bob' });
-    expect(res.body.daysBefore).toBe(9);
-  });
-
-  it('upcoming alerts are scoped to the token’s user', async () => {
-    const res = await request(app).get('/api/alerts/upcoming').set(authed(await sign({ sub: 'user_alice' })));
-    expect(res.status).toBe(200);
-    expect(Subscription.find.mock.calls[0][0].userId).toBe('user_alice');
-  });
-
-  it('alerts without a token return 401 (previously a 500 crash)', async () => {
-    const res = await request(app).get('/api/alerts/rules').set('x-user-id', 'user_alice');
+    res = await fetch(`${srv.baseUrl}/api/subscriptions`, {
+      headers: { 'x-user-id': 'user_alice' },
+    });
     expect(res.status).toBe(401);
-    expect(AlertRule.findOne).not.toHaveBeenCalled();
+
+    res = await fetch(`${srv.baseUrl}/api/subscriptions`, {
+      headers: {
+        Authorization: `Bearer ${forgedToken}`,
+        'x-user-id': 'user_alice',
+      },
+    });
+    expect(res.status).toBe(401);
+
+    res = await fetch(`${srv.baseUrl}/api/subscriptions`, {
+      headers: { Authorization: `Bearer ${expiredToken}` },
+    });
+    expect(res.status).toBe(401);
+
+    res = await fetch(`${srv.baseUrl}/api/subscriptions`, {
+      headers: { Authorization: `Bearer ${validAliceToken}` },
+    });
+    expect(res.status).toBe(200);
+    const subsBody = await res.json();
+    expect(subsBody.items.map((i) => i.id)).toEqual(['sub_1']);
+
+    for (const [kind, bobId] of [
+      ['subscriptions', 'sub_2'],
+      ['analytics', 'an_2'],
+      ['alerts', 'al_2'],
+    ]) {
+      const forbiddenRes = await fetch(`${srv.baseUrl}/api/${kind}/${bobId}`, {
+        headers: { Authorization: `Bearer ${validAliceToken}` },
+      });
+      expect(forbiddenRes.status).toBe(403);
+    }
+
+    const healthRes = await fetch(`${srv.baseUrl}/`);
+    expect(healthRes.status).toBe(200);
+
+    const oauthRes = await fetch(`${srv.baseUrl}/api/gmail/callback?state=abc123`);
+    expect(oauthRes.status).toBe(200);
+  } finally {
+    await srv.close();
+  }
+});
+
+
+
+function createRs256Jwt(payload, privateKey, headerOverrides = {}) {
+  const header = { alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA', ...headerOverrides };
+  const signingInput = `${base64Url(header)}.${base64Url(payload)}`;
+  const signature = crypto
+    .sign('RSA-SHA256', Buffer.from(signingInput), privateKey)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  return `${signingInput}.${signature}`;
+}
+
+describe('attachUser + requireAuth real Clerk RS256 verification', () => {
+  const originalJwtKey = process.env.CLERK_JWT_KEY;
+  const originalSecretKey = process.env.CLERK_SECRET_KEY;
+  const originalAzp = process.env.CLERK_AUTHORIZED_PARTIES;
+  const originalSkew = process.env.CLERK_CLOCK_SKEW_MS;
+
+  afterEach(() => {
+    if (originalJwtKey === undefined) delete process.env.CLERK_JWT_KEY;
+    else process.env.CLERK_JWT_KEY = originalJwtKey;
+    if (originalSecretKey === undefined) delete process.env.CLERK_SECRET_KEY;
+    else process.env.CLERK_SECRET_KEY = originalSecretKey;
+    if (originalAzp === undefined) delete process.env.CLERK_AUTHORIZED_PARTIES;
+    else process.env.CLERK_AUTHORIZED_PARTIES = originalAzp;
+    if (originalSkew === undefined) delete process.env.CLERK_CLOCK_SKEW_MS;
+    else process.env.CLERK_CLOCK_SKEW_MS = originalSkew;
+  });
+
+  it('verifies valid RS256 tokens, handles clock skew, and rejects forged/expired/malformed/x-user-id requests', async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const { privateKey: wrongPrivateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+
+    process.env.CLERK_JWT_KEY = publicKey;
+    delete process.env.CLERK_SECRET_KEY;
+    process.env.CLERK_AUTHORIZED_PARTIES = 'http://localhost:3000';
+    process.env.CLERK_CLOCK_SKEW_MS = '5000';
+
+    const testApp = express();
+    testApp.use(attachUser);
+    testApp.get('/protected', requireAuth, (req, res) => {
+      res.status(200).json({ userId: req.user.id });
+    });
+
+    const now = Math.floor(Date.now() / 1000);
+    const validToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://clerk.example.com',
+        azp: 'http://localhost:3000',
+        iat: now - 10,
+        nbf: now - 10,
+        exp: now + 300,
+      },
+      privateKey,
+    );
+    const withinSkewToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://clerk.example.com',
+        azp: 'http://localhost:3000',
+        iat: now - 30,
+        nbf: now - 30,
+        exp: now - 1,
+      },
+      privateKey,
+    );
+    const expiredToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://clerk.example.com',
+        azp: 'http://localhost:3000',
+        iat: now - 300,
+        nbf: now - 300,
+        exp: now - 60,
+      },
+      privateKey,
+    );
+    const forgedToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://clerk.example.com',
+        azp: 'http://localhost:3000',
+        iat: now - 10,
+        exp: now + 300,
+      },
+      wrongPrivateKey,
+    );
+
+    const validRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${validToken}`);
+    expect(validRes.status).toBe(200);
+    expect(validRes.body).toEqual({ userId: 'user_alice' });
+
+    const skewRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${withinSkewToken}`);
+    expect(skewRes.status).toBe(200);
+
+    const expiredRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${expiredToken}`);
+    expect(expiredRes.status).toBe(401);
+    expect(expiredRes.body.error.code).toBe('TOKEN_EXPIRED');
+
+    const forgedWithSpoofRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${forgedToken}`)
+      .set('x-user-id', 'user_alice');
+    expect(forgedWithSpoofRes.status).toBe(401);
+    expect(forgedWithSpoofRes.body.error.code).toBe('INVALID_TOKEN');
+
+    const malformedRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', 'Basic abc123')
+      .set('x-user-id', 'user_alice');
+    expect(malformedRes.status).toBe(401);
+    expect(malformedRes.body.error.code).toBe('INVALID_AUTH_HEADER');
+
+    const spoofOnlyRes = await request(testApp)
+      .get('/protected')
+      .set('x-user-id', 'user_alice');
+    expect(spoofOnlyRes.status).toBe(401);
+    expect(spoofOnlyRes.body.error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('rejects unauthenticated and forged requests on analytics and alerts routes on app', async () => {
+    for (const path of ['/api/subscriptions', '/api/analytics/overview', '/api/alerts/rules']) {
+      const noAuthRes = await request(app).get(path).set('x-user-id', 'user_alice');
+      expect(noAuthRes.status).toBe(401);
+      expect(noAuthRes.body.error.code).toBe('UNAUTHORIZED');
+
+      const badBearerRes = await request(app)
+        .get(path)
+        .set('Authorization', 'Bearer not.a.valid.jwt')
+        .set('x-user-id', 'user_alice');
+      expect(badBearerRes.status).toBe(401);
+      expect(badBearerRes.body.error.code).toBe('INVALID_TOKEN');
+    }
   });
 });

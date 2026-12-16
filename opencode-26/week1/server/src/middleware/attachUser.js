@@ -1,114 +1,109 @@
-import { createRemoteJWKSet, errors as joseErrors, importSPKI, jwtVerify } from 'jose';
+import { verifyToken } from '@clerk/backend';
 
-/**
- * attachUser
- *
- * Verifies a Clerk session JWT from `Authorization: Bearer <token>` and sets
- * `req.user = { id }` only when the token is cryptographically valid.
- *
- * - Signature is checked against Clerk's public key (CLERK_JWT_KEY, networkless)
- *   or Clerk's JWKS (fetched with CLERK_SECRET_KEY, cached by jose).
- * - `exp` / `nbf` are enforced with a small clock-skew tolerance.
- * - `iss` must match CLERK_ISSUER when set, and must always be an https URL.
- * - `azp` must be one of CLERK_AUTHORIZED_PARTIES when set.
- *
- * The `x-user-id` header is never trusted, and the raw token is never used as an id.
- * A missing, malformed or invalid token never authenticates: `req.user` stays unset
- * and the reason is kept on `req.authError`. Public routes (`GET /`, the Gmail OAuth
- * callback) keep working; protected routes are rejected by `requireAuth` with 401.
- */
+const DEFAULT_CLOCK_SKEW_MS = 5000;
 
-const CLOCK_SKEW_SECONDS = 5;
-const CLERK_JWKS_URL = 'https://api.clerk.com/v1/jwks';
-
-let cachedKeySource = null;
-let cachedKeySourceConfig = null;
-
-const getKeySource = async () => {
-  const { CLERK_JWT_KEY, CLERK_SECRET_KEY } = process.env;
-  const config = `${CLERK_JWT_KEY || ''}|${CLERK_SECRET_KEY || ''}`;
-
-  if (cachedKeySource && cachedKeySourceConfig === config) {
-    return cachedKeySource;
-  }
-
-  if (CLERK_JWT_KEY) {
-    // Clerk dashboard > API keys > "JWT public key" (PEM). Verifies without network calls.
-    const pem = CLERK_JWT_KEY.replace(/\\n/g, '\n');
-    cachedKeySource = await importSPKI(pem, 'RS256');
-  } else if (CLERK_SECRET_KEY) {
-    cachedKeySource = createRemoteJWKSet(new URL(CLERK_JWKS_URL), {
-      headers: { Authorization: `Bearer ${CLERK_SECRET_KEY}` },
-    });
-  } else {
-    throw new Error('Clerk verification key is not configured (set CLERK_JWT_KEY or CLERK_SECRET_KEY)');
-  }
-
-  cachedKeySourceConfig = config;
-  return cachedKeySource;
-};
-
-const authorizedParties = () =>
-  (process.env.CLERK_AUTHORIZED_PARTIES || '')
+function parseAuthorizedParties() {
+  const raw = process.env.CLERK_AUTHORIZED_PARTIES;
+  if (!raw) return undefined;
+  const list = raw
     .split(',')
-    .map((p) => p.trim())
+    .map((origin) => origin.trim())
     .filter(Boolean);
+  return list.length > 0 ? list : undefined;
+}
 
-/**
- * Verify a Clerk session token.
- * @param {string} token
- * @returns {Promise<string>} the Clerk user id (`sub`)
- * @throws if the token is invalid in any way
- */
-export const verifyClerkToken = async (token) => {
-  const key = await getKeySource();
-  const issuer = process.env.CLERK_ISSUER?.trim() || undefined;
+function getClockSkewMs() {
+  const parsed = Number(process.env.CLERK_CLOCK_SKEW_MS);
+  if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 10000) {
+    return parsed;
+  }
+  return DEFAULT_CLOCK_SKEW_MS;
+}
 
-  const { payload } = await jwtVerify(token, key, {
-    algorithms: ['RS256'],
-    clockTolerance: CLOCK_SKEW_SECONDS,
-    ...(issuer ? { issuer } : {}),
-  });
-
-  if (typeof payload.iss !== 'string' || !payload.iss.startsWith('https://')) {
-    throw new Error('Token issuer is missing or invalid');
+function extractBearerToken(req) {
+  const authHeader = req.headers?.authorization || '';
+  if (!authHeader || typeof authHeader !== 'string') {
+    return { token: '', malformed: false };
   }
 
-  const parties = authorizedParties();
-  if (parties.length && !parties.includes(payload.azp)) {
-    throw new Error('Token was issued for an unauthorized party');
+  if (!authHeader.startsWith('Bearer ')) {
+    return { token: '', malformed: true };
   }
 
-  if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
-    throw new Error('Token has no subject');
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return { token: '', malformed: true };
   }
 
-  return payload.sub;
-};
+  return { token, malformed: false };
+}
 
 const attachUser = async (req, _res, next) => {
-  // Never trust a client-supplied identity header.
-  delete req.user;
+  req.user = null;
+  req.auth = null;
+  req.authError = null;
 
-  const authHeader = req.headers.authorization;
-  if (!authHeader) {
+  const { token, malformed } = extractBearerToken(req);
+
+  if (malformed) {
+    req.authError = {
+      status: 401,
+      code: 'INVALID_AUTH_HEADER',
+      message: 'Malformed Authorization header. Expected Bearer token.',
+    };
     return next();
   }
 
-  const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
-  if (!match) {
-    req.authError = 'Malformed Authorization header';
+  if (!token) {
     return next();
   }
 
   try {
-    const userId = await verifyClerkToken(match[1]);
-    req.user = { id: userId };
-  } catch (error) {
-    req.authError =
-      error instanceof joseErrors.JWTExpired ? 'Session token has expired' : 'Invalid session token';
+    const verified = await verifyToken(token, {
+      secretKey: process.env.CLERK_SECRET_KEY,
+      jwtKey: process.env.CLERK_JWT_KEY || undefined,
+      authorizedParties: parseAuthorizedParties(),
+      clockSkewInMs: getClockSkewMs(),
+    });
+
+    const userId = verified?.sub;
+    if (!userId || typeof userId !== 'string') {
+      req.authError = {
+        status: 401,
+        code: 'INVALID_TOKEN_SUBJECT',
+        message: 'Token is missing a valid subject claim.',
+      };
+      return next();
+    }
+
+    req.auth = {
+      userId,
+      sessionId: verified.sid ?? null,
+      claims: verified,
+    };
+
+    req.user = {
+      id: userId,
+      userId,
+      email: verified.email ?? verified.primary_email_address ?? null,
+      claims: verified,
+    };
+
+    return next();
+  } catch (err) {
+    const isExpired =
+      err?.reason === 'token-expired' ||
+      /expired/i.test(String(err?.message ?? ''));
+
+    req.authError = {
+      status: 401,
+      code: isExpired ? 'TOKEN_EXPIRED' : 'INVALID_TOKEN',
+      message: isExpired
+        ? 'Authentication token has expired.'
+        : 'Invalid or forged authentication token.',
+    };
+    return next();
   }
-  return next();
 };
 
 export default attachUser;

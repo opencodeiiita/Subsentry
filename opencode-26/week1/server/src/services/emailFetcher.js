@@ -5,6 +5,7 @@ import {
     decryptToken,
     refreshAccessToken,
     encryptToken,
+    reencryptIfNeeded,
 } from '../config/gmail.config.js';
 
 /**
@@ -82,12 +83,21 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         return { accessToken: newTokens.access_token, gmailToken };
     }
 
-    // Decrypt and return existing token
+    // Decrypt and lazily re-encrypt if stored under a previous key or legacy format
     let accessToken;
     try {
-        accessToken = decryptToken(gmailToken.accessToken);
+        const result = reencryptIfNeeded(gmailToken.accessToken);
+        accessToken = result.plaintext;
+        if (result.rotated) {
+            gmailToken.accessToken = result.encryptedToken;
+            await gmailToken.save();
+        }
     } catch (error) {
-        if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
+        if (
+            error?.message?.includes('Invalid encrypted token') ||
+            error?.message?.includes('Unsupported state') ||
+            error?.message?.includes('Failed to decrypt token')
+        ) {
             return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
         }
         throw error;

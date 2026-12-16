@@ -4,7 +4,7 @@ import requireAuth from '../middleware/requireAuth.js';
 
 const router = Router();
 
-// All analytics routes require a verified user (attachUser runs app-wide in app.js)
+// All analytics routes require authentication
 router.use(requireAuth);
 
 router.get('/overview', getOverview);
