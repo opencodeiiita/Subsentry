@@ -22,6 +22,15 @@ const KEY_BYTE_LENGTH = 32;
 const HEX_KEY_REGEX = /^[0-9a-fA-F]{64}$/;
 const HEX_STRING_REGEX = /^[0-9a-fA-F]+$/;
 
+// Ciphertext written by this version: v2:<iv>:<authTag>:<cipher>
+// Legacy ciphertext (pre-v2):            <iv>:<authTag>:<cipher>
+const CIPHERTEXT_VERSION = 'v2';
+
+// A key is exactly 32 bytes written as 64 hex characters. Checking the string
+// first matters: Buffer.from(str, 'hex') silently stops at the first non-hex
+// character, so "zz..." would otherwise turn into a shorter, weaker key.
+const HEX_KEY_PATTERN = /^[0-9a-fA-F]{64}$/;
+
 /**
  * Strictly parse and validate a 32-byte (64-hex-char) encryption key.
  * Rejects missing, wrong-length, or non-hex values instead of silently truncating.
@@ -205,7 +214,9 @@ export const encryptToken = (token) => {
 
     const key = getEncryptionKey();
     const iv = crypto.randomBytes(IV_LENGTH);
-    const cipher = crypto.createCipheriv(ENCRYPTION_ALGORITHM, key, iv);
+    const cipher = crypto.createCipheriv(ENCRYPTION_ALGORITHM, key, iv, {
+        authTagLength: AUTH_TAG_LENGTH,
+    });
 
     let encrypted = cipher.update(token, 'utf8', 'hex');
     encrypted += cipher.final('hex');

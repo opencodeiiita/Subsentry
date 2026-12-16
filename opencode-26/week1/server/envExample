@@ -28,5 +28,10 @@ TOKEN_ENCRYPTION_KEY=
 # Optional previous 64-hex-char key during zero-downtime key rotation (see docs/SECURITY_KEY_ROTATION.md)
 TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
+# Optional, only during a key rotation: the key you are rotating away from.
+# Tokens encrypted with it are still decrypted and re-encrypted with TOKEN_ENCRYPTION_KEY on next use.
+# See docs/SECURITY_KEY_ROTATION.md
+TOKEN_ENCRYPTION_KEY_PREVIOUS=
+
 # Frontend URL for OAuth redirects
 CLIENT_URL=http://localhost:3000
