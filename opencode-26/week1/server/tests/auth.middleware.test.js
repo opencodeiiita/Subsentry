@@ -1,6 +1,5 @@
 
-import test from 'node:test';
-import assert from 'node:assert/strict';
+import { describe, it, expect } from 'vitest';
 import crypto from 'node:crypto';
 import express from 'express';
 import attachUser from '../src/middleware/attachUser.js';
@@ -105,18 +104,18 @@ async function startTestServer(verifyImpl) {
   };
 }
 
-test('attachUser exports function and does not attach x-user-id without valid token', async () => {
-  assert.equal(typeof attachUser, 'function');
+it('attachUser exports function and does not attach x-user-id without valid token', async () => {
+  expect(typeof attachUser).toBe('function');
   const req = { headers: { 'x-user-id': 'spoofed_user' } };
   let nextCalled = false;
   await attachUser(req, {}, () => {
     nextCalled = true;
   });
-  assert.equal(nextCalled, true);
-  assert.equal(req.user, null);
+  expect(nextCalled).toBe(true);
+  expect(req.user).toBe(null);
 });
 
-test('accepts valid token, rejects forged/expired/missing tokens and x-user-id spoofing', async () => {
+it('accepts valid token, rejects forged/expired/missing tokens and x-user-id spoofing', async () => {
   const now = Math.floor(Date.now() / 1000);
   const validAliceToken = createSignedJwt({
     sub: 'user_alice',
@@ -147,12 +146,12 @@ test('accepts valid token, rejects forged/expired/missing tokens and x-user-id s
 
   try {
     let res = await fetch(`${srv.baseUrl}/api/subscriptions`);
-    assert.equal(res.status, 401);
+    expect(res.status).toBe(401);
 
     res = await fetch(`${srv.baseUrl}/api/subscriptions`, {
       headers: { 'x-user-id': 'user_alice' },
     });
-    assert.equal(res.status, 401);
+    expect(res.status).toBe(401);
 
     res = await fetch(`${srv.baseUrl}/api/subscriptions`, {
       headers: {
@@ -160,22 +159,19 @@ test('accepts valid token, rejects forged/expired/missing tokens and x-user-id s
         'x-user-id': 'user_alice',
       },
     });
-    assert.equal(res.status, 401);
+    expect(res.status).toBe(401);
 
     res = await fetch(`${srv.baseUrl}/api/subscriptions`, {
       headers: { Authorization: `Bearer ${expiredToken}` },
     });
-    assert.equal(res.status, 401);
+    expect(res.status).toBe(401);
 
     res = await fetch(`${srv.baseUrl}/api/subscriptions`, {
       headers: { Authorization: `Bearer ${validAliceToken}` },
     });
-    assert.equal(res.status, 200);
+    expect(res.status).toBe(200);
     const subsBody = await res.json();
-    assert.deepEqual(
-      subsBody.items.map((i) => i.id),
-      ['sub_1'],
-    );
+    expect(subsBody.items.map((i) => i.id)).toEqual(['sub_1']);
 
     for (const [kind, bobId] of [
       ['subscriptions', 'sub_2'],
@@ -185,14 +181,14 @@ test('accepts valid token, rejects forged/expired/missing tokens and x-user-id s
       const forbiddenRes = await fetch(`${srv.baseUrl}/api/${kind}/${bobId}`, {
         headers: { Authorization: `Bearer ${validAliceToken}` },
       });
-      assert.equal(forbiddenRes.status, 403);
+      expect(forbiddenRes.status).toBe(403);
     }
 
     const healthRes = await fetch(`${srv.baseUrl}/`);
-    assert.equal(healthRes.status, 200);
+    expect(healthRes.status).toBe(200);
 
     const oauthRes = await fetch(`${srv.baseUrl}/api/gmail/callback?state=abc123`);
-    assert.equal(oauthRes.status, 200);
+    expect(oauthRes.status).toBe(200);
   } finally {
     await srv.close();
   }
