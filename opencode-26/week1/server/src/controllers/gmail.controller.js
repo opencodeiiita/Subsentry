@@ -28,6 +28,10 @@ export const initiateAuth = async (req, res) => {
             });
         }
 
+        if (!req.app.locals.clientUrl) {
+            return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
+        }
+
         // Generate state for CSRF protection
         const state = generateState();
         stateStore.set(state, {
@@ -62,6 +66,10 @@ export const initiateAuth = async (req, res) => {
  * GET /api/gmail/callback
  */
 export const handleCallback = async (req, res) => {
+    if (!req.app.locals.clientUrl) {
+        return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
+    }
+
     try {
         const { code, state, error } = req.query;
 

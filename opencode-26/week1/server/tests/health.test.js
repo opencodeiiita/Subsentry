@@ -47,6 +47,7 @@ describe('API security middleware', () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it('allows configured origins and rejects lookalikes, including preflights', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('CLIENT_URL', 'http://localhost:3000, https://staging.example.com/');
     const api = request(createApp());
     for (const origin of ['http://localhost:3000', 'https://staging.example.com']) {
@@ -60,6 +61,27 @@ describe('API security middleware', () => {
       expect(res.headers['access-control-allow-origin']).toBeUndefined();
       expect(res.body).toEqual({ success: false, error: 'Forbidden' });
     }
+  });
+
+  it.each([undefined, '', '   '])('blocks browser origins in production with CLIENT_URL=%j', async (value) => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('CLIENT_URL', value);
+    const api = request(createApp());
+    await api.get('/').expect(200);
+    for (const method of ['get', 'options']) {
+      const res = await api[method]('/').set('Origin', 'http://localhost:3000')
+        .expect(403, { success: false, error: 'Forbidden' });
+      expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    }
+    const callback = await api.get('/api/gmail/callback?error=access_denied').expect(503);
+    expect(callback.headers.location).toBeUndefined();
+  });
+
+  it('defaults to localhost in development', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('CLIENT_URL', undefined);
+    await request(createApp()).get('/').set('Origin', 'http://localhost:3000')
+      .expect(200).expect('Access-Control-Allow-Origin', 'http://localhost:3000');
   });
 
   it('rejects wildcard and empty origin lists at startup', () => {

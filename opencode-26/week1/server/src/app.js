@@ -11,7 +11,12 @@ import errorHandler from './middleware/errorHandler.js';
 import { createRateLimiter } from './middleware/rateLimiter.js';
 
 function clientOrigins() {
-  const urls = (process.env.CLIENT_URL || 'http://localhost:3000')
+  const configured = process.env.CLIENT_URL?.trim();
+  if (!configured) {
+    return process.env.NODE_ENV === 'production' ? [] : ['http://localhost:3000'];
+  }
+
+  const urls = configured
     .split(',')
     .map((url) => url.trim())
     .filter(Boolean);
