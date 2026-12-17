@@ -5,6 +5,7 @@ import {
   normalizeSubscriptionInput,
   validateCreateSubscription,
   validateSubscriptionInput,
+  validateSubscriptionPayload,
 } from '../src/validators/subscription.validator.js';
 
 const basePayload = () => ({
@@ -15,6 +16,29 @@ const basePayload = () => ({
 });
 
 describe('Subscription Validator & Edge-Case Normalization (#451)', () => {
+  describe('create controller payload contract', () => {
+    it('returns normalized values and drops fields outside the subscription contract', () => {
+      const result = validateSubscriptionPayload({
+        ...basePayload(),
+        currency: ' inr ',
+        userId: 'ignored',
+      });
+
+      expect(result.errors).toEqual([]);
+      expect(result.value).toMatchObject({ name: 'Netflix', currency: 'INR' });
+      expect(result.value).not.toHaveProperty('userId');
+    });
+
+    it('returns structured errors and no value for an invalid payload', () => {
+      const result = validateSubscriptionPayload({ ...basePayload(), amount: -1 });
+
+      expect(result.value).toBeNull();
+      expect(result.errors).toEqual([
+        expect.objectContaining({ field: 'amount', code: 'NEGATIVE_AMOUNT' }),
+      ]);
+    });
+  });
+
   describe('valid payloads and normalization', () => {
     it('normalizes vendor whitespace, currency casing, enum casing, amounts, and defaults', () => {
       const input = {

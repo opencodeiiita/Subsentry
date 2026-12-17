@@ -455,6 +455,11 @@ export function validateSubscriptionInput(data) {
   };
 }
 
+export function validateSubscriptionPayload(data) {
+  const { data: value, errors } = validateSubscriptionInput(data);
+  return { value, errors };
+}
+
 export const validateCreateSubscription = (data) => {
   const result = validateSubscriptionInput(data);
   if (!result.valid) {
