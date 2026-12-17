@@ -131,6 +131,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/hritikaaaaa.png?size=80" width="48" alt="hritikaaaaa avatar"> | **Hritika Singh** | first year IT btech student and a tech enthusiast eager to learn something new everyday | [@hritikaaaaa](https://github.com/hritikaaaaa) |
 | <img src="https://github.com/nitishgautam48.png?size=80" width="48" alt="nitishgautam48 avatar"> | **Nitish Gautam** | 2nd-year B.S. AI & ML student at IIIT Vadodara, interested in data science and competitive programming. | [@nitishgautam48](https://github.com/nitishgautam48) |
 | <img src="https://github.com/mann126.png?size=80" width="48" alt="mann126 avatar"> | **Mann Kumar Gupta** | I am a sophomore in ECE at IIIT Allahabad and is really curious upon exploring the projects listed on OpenCode'26, would love to exlpore more upon Subsentry | [@mann126](https://github.com/mann126) |
+| <img src="https://github.com/iampranshusethi.png?size=80" width="48" alt="iampranshusethi avatar"> | **Pranshu Sethi** | 2nd-year B.Tech IT student at IIIT Allahabad. | [@iampranshusethi](https://github.com/iampranshusethi) |
 ---
 
 ## 🧩 Notes
