@@ -1,186 +1,314 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_AMOUNT,
+  MAX_NAME_LENGTH,
+  normalizeSubscriptionInput,
   validateCreateSubscription,
-  validateSubscriptionPayload,
+  validateSubscriptionInput,
 } from '../src/validators/subscription.validator.js';
 
-const valid = {
+const basePayload = () => ({
   name: 'Netflix',
-  amount: 649,
-  currency: 'INR',
+  amount: 15.99,
   billingCycle: 'monthly',
-  renewalDate: '2027-01-15',
-};
-
-const errorsFor = (data) => validateSubscriptionPayload(data).errors;
-const fieldsWithErrors = (data) => errorsFor(data).map((e) => e.field);
-
-describe('valid payloads', () => {
-  it('accepts a minimal subscription and fills in safe defaults', () => {
-    const { value, errors } = validateSubscriptionPayload({
-      name: 'Spotify',
-      amount: 119,
-      billingCycle: 'monthly',
-      renewalDate: '2027-01-01',
-    });
-
-    expect(errors).toEqual([]);
-    expect(value).toEqual({
-      name: 'Spotify',
-      amount: 119,
-      currency: 'USD',
-      billingCycle: 'monthly',
-      renewalDate: new Date('2027-01-01T00:00:00.000Z'),
-      isTrial: false,
-      category: 'other',
-      source: 'manual',
-      status: 'active',
-    });
-  });
-
-  it('accepts a free plan (amount 0)', () => {
-    expect(errorsFor({ ...valid, amount: 0 })).toEqual([]);
-  });
-
-  it('accepts a trial that ends on or before the renewal date', () => {
-    const { value, errors } = validateSubscriptionPayload({
-      ...valid,
-      isTrial: true,
-      trialEndsAt: '2027-01-15',
-    });
-
-    expect(errors).toEqual([]);
-    expect(value.isTrial).toBe(true);
-    expect(value.trialEndsAt).toEqual(new Date('2027-01-15T00:00:00.000Z'));
-  });
+  renewalDate: '2026-06-15',
 });
 
-describe('normalisation', () => {
-  it('trims the name and collapses inner spaces', () => {
-    expect(validateSubscriptionPayload({ ...valid, name: '  Amazon   Prime  ' }).value.name).toBe('Amazon Prime');
-  });
+describe('Subscription Validator & Edge-Case Normalization (#451)', () => {
+  describe('valid payloads and normalization', () => {
+    it('normalizes vendor whitespace, currency casing, enum casing, amounts, and defaults', () => {
+      const input = {
+        name: '   YouTube   Premium  ',
+        amount: 12.345,
+        currency: ' inr ',
+        billingCycle: '  YEARLY ',
+        category: ' Entertainment ',
+        renewalDate: '2026-08-15T10:30:00.000Z',
+        source: ' GMAIL ',
+        status: ' Paused ',
+      };
 
-  it('upper-cases and trims currency codes', () => {
-    expect(validateSubscriptionPayload({ ...valid, currency: ' eur ' }).value.currency).toBe('EUR');
-  });
+      const result = validateSubscriptionInput(input);
 
-  it('lower-cases billing cycle, category, source and status', () => {
-    const { value } = validateSubscriptionPayload({
-      ...valid,
-      billingCycle: ' Yearly ',
-      category: 'MUSIC',
-      source: 'Gmail',
-      status: 'PAUSED',
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+      expect(result.data).toEqual({
+        name: 'YouTube Premium',
+        amount: 12.35,
+        currency: 'INR',
+        billingCycle: 'yearly',
+        category: 'entertainment',
+        renewalDate: new Date('2026-08-15T10:30:00.000Z'),
+        isTrial: false,
+        source: 'gmail',
+        status: 'paused',
+      });
+      // Original caller payload must remain unmutated for pure validator
+      expect(input.name).toBe('   YouTube   Premium  ');
+      expect(input.currency).toBe(' inr ');
     });
 
-    expect(value).toMatchObject({ billingCycle: 'yearly', category: 'music', source: 'gmail', status: 'paused' });
+    it('fills safe defaults when optional fields are omitted or null', () => {
+      const result = validateSubscriptionInput({
+        ...basePayload(),
+        currency: null,
+        category: undefined,
+        source: null,
+        status: undefined,
+        isTrial: null,
+      });
+
+      expect(result.valid).toBe(true);
+      expect(result.data).toMatchObject({
+        currency: 'USD',
+        category: 'other',
+        source: 'manual',
+        status: 'active',
+        isTrial: false,
+      });
+      expect(result.data).not.toHaveProperty('trialEndsAt');
+    });
+
+    it('accepts amount = 0 for free tier or trial subscriptions', () => {
+      const result = validateSubscriptionInput({
+        name: 'Notion Plus Trial',
+        amount: 0,
+        billingCycle: 'monthly',
+        renewalDate: '2026-07-01',
+        isTrial: true,
+        trialEndsAt: '2026-06-30',
+      });
+
+      expect(result.valid).toBe(true);
+      expect(result.data.amount).toBe(0);
+      expect(result.data.isTrial).toBe(true);
+      expect(result.data.trialEndsAt).toEqual(new Date('2026-06-30T00:00:00.000Z'));
+    });
+
+    it('accepts leap day in leap year and Date instances', () => {
+      const result = validateSubscriptionInput({
+        name: 'Linear',
+        amount: 8,
+        billingCycle: 'monthly',
+        renewalDate: new Date('2028-02-29T00:00:00.000Z'),
+      });
+
+      expect(result.valid).toBe(true);
+      expect(result.data.renewalDate).toEqual(new Date('2028-02-29T00:00:00.000Z'));
+    });
+
+    it('supports normalizeSubscriptionInput helper directly for pre-sanitization', () => {
+      expect(normalizeSubscriptionInput(null)).toBeNull();
+      expect(
+        normalizeSubscriptionInput({
+          name: '  Spotify  ',
+          amount: 9.994,
+          currency: 'eur',
+          billingCycle: 'MONTHLY',
+          renewalDate: '2026-09-01',
+        })
+      ).toMatchObject({
+        name: 'Spotify',
+        amount: 9.99,
+        currency: 'EUR',
+        billingCycle: 'monthly',
+        category: 'other',
+        source: 'manual',
+        status: 'active',
+        isTrial: false,
+      });
+    });
   });
 
-  it('turns numeric strings into numbers rounded to paise/cents', () => {
-    expect(validateSubscriptionPayload({ ...valid, amount: ' 9.999 ' }).value.amount).toBe(10);
-    expect(validateSubscriptionPayload({ ...valid, amount: 12.345 }).value.amount).toBe(12.35);
+  describe('edge-case rejections and structured errors', () => {
+    it.each([
+      { label: 'null', payload: null },
+      { label: 'undefined', payload: undefined },
+      { label: 'array', payload: [] },
+      { label: 'string', payload: 'string' },
+      { label: 'number', payload: 42 },
+      { label: 'Date instance', payload: new Date() },
+    ])('rejects non-object payload ($label) cleanly without throwing', ({ payload }) => {
+      const result = validateSubscriptionInput(payload);
+      expect(result.valid).toBe(false);
+      expect(result.data).toBeNull();
+      expect(result.errors[0]).toMatchObject({
+        field: 'body',
+        code: 'INVALID_PAYLOAD',
+      });
+    });
+
+    it('rejects empty, whitespace-only, non-string, and oversized vendor names', () => {
+      for (const badName of ['', '   \t\n ', 12345, { text: 'Netflix' }, 'A'.repeat(MAX_NAME_LENGTH + 1)]) {
+        const result = validateSubscriptionInput({
+          ...basePayload(),
+          name: badName,
+        });
+        expect(result.valid).toBe(false);
+        expect(result.errors.some((e) => e.field === 'name')).toBe(true);
+      }
+    });
+
+    it('rejects negative, NaN, Infinity, non-numeric, and excessive amounts', () => {
+      for (const badAmount of [-0.01, -50, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, '15.99', true, MAX_AMOUNT + 1]) {
+        const result = validateSubscriptionInput({
+          ...basePayload(),
+          amount: badAmount,
+        });
+        expect(result.valid).toBe(false);
+        expect(result.errors.some((e) => e.field === 'amount')).toBe(true);
+      }
+    });
+
+    it('rejects unsupported, malformed, and non-string currency codes', () => {
+      for (const badCurrency of ['', '   ', 'US', 'USDA', 'ZZZ', 'RUPEE', '$', 840]) {
+        const result = validateSubscriptionInput({
+          ...basePayload(),
+          currency: badCurrency,
+        });
+        expect(result.valid).toBe(false);
+        expect(result.errors.some((e) => e.field === 'currency')).toBe(true);
+      }
+    });
+
+    it('rejects invalid enums across billingCycle, category, source, and status', () => {
+      const result = validateSubscriptionInput({
+        ...basePayload(),
+        billingCycle: 'biweekly',
+        category: 'gaming',
+        source: 'slack',
+        status: 'expired',
+      });
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.map((e) => e.field)).toEqual([
+        'billingCycle',
+        'category',
+        'source',
+        'status',
+      ]);
+      for (const err of result.errors) {
+        expect(err.code).toBe('INVALID_ENUM');
+      }
+    });
+
+    it('rejects impossible calendar dates and malformed date strings', () => {
+      for (const badDate of [
+        '',
+        'next-tuesday',
+        '2026-02-29', // 2026 is not a leap year
+        '2026-02-30',
+        '2026-04-31',
+        '2026-13-01',
+        '2026-00-10',
+        '15-06-2026',
+        1770000000000,
+        new Date('invalid'),
+      ]) {
+        const result = validateSubscriptionInput({
+          ...basePayload(),
+          renewalDate: badDate,
+        });
+        expect(result.valid).toBe(false);
+        expect(result.errors.some((e) => e.field === 'renewalDate')).toBe(true);
+      }
+    });
+
+    it('enforces trial consistency between isTrial and trialEndsAt', () => {
+      const missingTrialEnd = validateSubscriptionInput({
+        ...basePayload(),
+        isTrial: true,
+      });
+      expect(missingTrialEnd.valid).toBe(false);
+      expect(missingTrialEnd.errors[0]).toMatchObject({
+        field: 'trialEndsAt',
+        code: 'REQUIRED',
+      });
+
+      const invalidTrialDate = validateSubscriptionInput({
+        ...basePayload(),
+        isTrial: true,
+        trialEndsAt: '2026-02-30',
+      });
+      expect(invalidTrialDate.valid).toBe(false);
+      expect(invalidTrialDate.errors[0]).toMatchObject({
+        field: 'trialEndsAt',
+        code: 'INVALID_DATE',
+      });
+
+      const unexpectedTrialDate = validateSubscriptionInput({
+        ...basePayload(),
+        isTrial: false,
+        trialEndsAt: '2026-06-01',
+      });
+      expect(unexpectedTrialDate.valid).toBe(false);
+      expect(unexpectedTrialDate.errors[0]).toMatchObject({
+        field: 'trialEndsAt',
+        code: 'UNEXPECTED_TRIAL_END',
+      });
+
+      const badTrialFlag = validateSubscriptionInput({
+        ...basePayload(),
+        isTrial: 'yes',
+      });
+      expect(badTrialFlag.valid).toBe(false);
+      expect(badTrialFlag.errors[0]).toMatchObject({
+        field: 'isTrial',
+        code: 'INVALID_TYPE',
+      });
+    });
+
+    it('collects multiple field errors in a single validation pass', () => {
+      const result = validateSubscriptionInput({
+        name: '  ',
+        amount: -10,
+        currency: 'XXX',
+        billingCycle: 'quarterly',
+        renewalDate: '2026-02-31',
+      });
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.map((e) => e.field)).toEqual([
+        'name',
+        'amount',
+        'currency',
+        'billingCycle',
+        'renewalDate',
+      ]);
+    });
   });
 
-  it('accepts "true"/"false" strings for isTrial', () => {
-    const { value } = validateSubscriptionPayload({ ...valid, isTrial: 'false' });
-    expect(value.isTrial).toBe(false);
-  });
+  describe('validateCreateSubscription backward compatibility', () => {
+    it('returns null and mutates payload with normalized values when valid', () => {
+      const payload = {
+        name: '  Figma Pro  ',
+        amount: 0,
+        currency: 'eur',
+        billingCycle: ' MONTHLY ',
+        renewalDate: '2026-07-10',
+      };
 
-  it('accepts full ISO timestamps, Date objects and epoch milliseconds', () => {
-    const when = new Date('2027-03-01T10:30:00.000Z');
-    for (const renewalDate of ['2027-03-01T10:30:00.000Z', when, when.getTime()]) {
-      expect(validateSubscriptionPayload({ ...valid, renewalDate }).value.renewalDate).toEqual(when);
-    }
-  });
+      const err = validateCreateSubscription(payload);
 
-  it('drops fields it does not know, such as userId or _id', () => {
-    const { value } = validateSubscriptionPayload({ ...valid, userId: 'someone-else', _id: 'x', isAdmin: true });
+      expect(err).toBeNull();
+      expect(payload).toMatchObject({
+        name: 'Figma Pro',
+        amount: 0,
+        currency: 'EUR',
+        billingCycle: 'monthly',
+        category: 'other',
+        source: 'manual',
+        status: 'active',
+        isTrial: false,
+      });
+      expect(payload.renewalDate).toEqual(new Date('2026-07-10T00:00:00.000Z'));
+    });
 
-    expect(value).not.toHaveProperty('userId');
-    expect(value).not.toHaveProperty('_id');
-    expect(value).not.toHaveProperty('isAdmin');
-  });
-
-  it('drops trialEndsAt when the subscription is not a trial', () => {
-    const { value } = validateSubscriptionPayload({ ...valid, isTrial: false, trialEndsAt: '2027-01-01' });
-    expect(value).not.toHaveProperty('trialEndsAt');
-  });
-});
-
-describe('rejected payloads', () => {
-  it.each([undefined, null, 'Netflix', 42, []])('rejects a body that is not an object: %j', (body) => {
-    expect(errorsFor(body)).toEqual([{ field: 'body', message: 'Request body must be a JSON object' }]);
-  });
-
-  it('lists every missing required field at once', () => {
-    expect(errorsFor({})).toEqual([
-      { field: 'name', message: 'name is required' },
-      { field: 'amount', message: 'amount is required' },
-      { field: 'billingCycle', message: 'billingCycle is required' },
-      { field: 'renewalDate', message: 'renewalDate is required' },
-    ]);
-  });
-
-  it.each(['', '   ', null])('rejects an empty vendor name: %j', (name) => {
-    expect(fieldsWithErrors({ ...valid, name })).toEqual(['name']);
-  });
-
-  it('rejects names that are not text or are too long', () => {
-    expect(fieldsWithErrors({ ...valid, name: 123 })).toEqual(['name']);
-    expect(fieldsWithErrors({ ...valid, name: 'x'.repeat(101) })).toEqual(['name']);
-  });
-
-  it.each([
-    [-1, 'amount cannot be negative'],
-    [Number.NaN, 'amount must be a number'],
-    [Number.POSITIVE_INFINITY, 'amount must be a number'],
-    ['12abc', 'amount must be a number'],
-    [true, 'amount must be a number'],
-    [2_000_000, 'amount cannot be more than 1000000'],
-  ])('rejects the amount %j', (amount, message) => {
-    expect(errorsFor({ ...valid, amount })).toEqual([{ field: 'amount', message }]);
-  });
-
-  it.each(['JPY', 'RUPEES', 'US', 7])('rejects the unsupported currency %j', (currency) => {
-    expect(fieldsWithErrors({ ...valid, currency })).toEqual(['currency']);
-  });
-
-  it.each(['daily', 'month', 'every 2 weeks'])('rejects the billing cycle %j', (billingCycle) => {
-    expect(errorsFor({ ...valid, billingCycle })).toEqual([
-      { field: 'billingCycle', message: 'billingCycle must be one of: monthly, yearly, weekly, custom' },
-    ]);
-  });
-
-  it.each(['2026-02-30', '2026-13-01', 'next friday', '15/01/2027', {}])('rejects the malformed date %j', (renewalDate) => {
-    expect(fieldsWithErrors({ ...valid, renewalDate })).toEqual(['renewalDate']);
-  });
-
-  it('requires trialEndsAt for trials and checks it', () => {
-    expect(errorsFor({ ...valid, isTrial: true })).toEqual([
-      { field: 'trialEndsAt', message: 'trialEndsAt is required when isTrial is true' },
-    ]);
-    expect(fieldsWithErrors({ ...valid, isTrial: true, trialEndsAt: 'soon' })).toEqual(['trialEndsAt']);
-    expect(errorsFor({ ...valid, isTrial: true, trialEndsAt: '2027-02-01' })).toEqual([
-      { field: 'trialEndsAt', message: 'trialEndsAt cannot be after renewalDate' },
-    ]);
-  });
-
-  it('rejects isTrial values that are not booleans', () => {
-    expect(fieldsWithErrors({ ...valid, isTrial: 'yes' })).toEqual(['isTrial']);
-  });
-
-  it('rejects unknown category, source and status values', () => {
-    expect(fieldsWithErrors({ ...valid, category: 'gaming', source: 'sms', status: 'deleted' })).toEqual([
-      'category',
-      'source',
-      'status',
-    ]);
-  });
-});
-
-describe('validateCreateSubscription (used before this change)', () => {
-  it('still returns null for a valid payload and the first message otherwise', () => {
-    expect(validateCreateSubscription(valid)).toBeNull();
-    expect(validateCreateSubscription({ ...valid, amount: -5 })).toBe('amount cannot be negative');
+    it('returns clear first error message string when invalid', () => {
+      expect(validateCreateSubscription({ ...basePayload(), amount: -5 })).toBe(
+        'Amount must be a non-negative number'
+      );
+      expect(validateCreateSubscription(null)).toBe('Request body must be a plain object');
+    });
   });
 });
