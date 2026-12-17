@@ -1,6 +1,9 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
-import app from '../src/app.js';
+import express from 'express';
+import mongoose from 'mongoose';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import app, { createApp } from '../src/app.js';
+import errorHandler from '../src/middleware/errorHandler.js';
 
 describe('SubSentry API baseline smoke tests', () => {
   it('GET / returns 200 and health text without MongoDB', async () => {
@@ -8,7 +11,9 @@ describe('SubSentry API baseline smoke tests', () => {
 
     expect(res.status).toBe(200);
     expect(res.text).toBe('SubSentry API running');
-    expect(res.headers['access-control-allow-origin']).toBe('*');
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['x-powered-by']).toBeUndefined();
   });
 
   it('GET / accepts x-user-id and Bearer JWT headers', async () => {
@@ -35,5 +40,86 @@ describe('SubSentry API baseline smoke tests', () => {
     const res = await request(app).get('/api/does-not-exist');
 
     expect(res.status).toBe(404);
+  });
+});
+
+describe('API security middleware', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('allows configured origins and rejects lookalikes, including preflights', async () => {
+    vi.stubEnv('CLIENT_URL', 'http://localhost:3000, https://staging.example.com/');
+    const api = request(createApp());
+    for (const origin of ['http://localhost:3000', 'https://staging.example.com']) {
+      await api.get('/').set('Origin', origin).expect(200).expect('Access-Control-Allow-Origin', origin);
+      await api.options('/api/gmail/save').set('Origin', origin).expect(204);
+    }
+    for (const method of ['get', 'options']) {
+      const res = await api[method]('/api/gmail/auth')
+        .set('Origin', 'https://staging.example.com.evil.example')
+        .expect(403);
+      expect(res.headers['access-control-allow-origin']).toBeUndefined();
+      expect(res.body).toEqual({ success: false, error: 'Forbidden' });
+    }
+  });
+
+  it('rejects wildcard and empty origin lists at startup', () => {
+    for (const value of ['*', 'https://*.example.com', ' , ']) {
+      vi.stubEnv('CLIENT_URL', value);
+      expect(createApp).toThrow();
+    }
+  });
+
+  it('redirects Gmail callbacks to the first configured client', async () => {
+    vi.stubEnv('CLIENT_URL', 'https://app.example.com/, http://localhost:3000');
+    await request(createApp()).get('/api/gmail/callback?error=access_denied')
+      .expect(302).expect('Location', 'https://app.example.com/settings?gmail=denied');
+  });
+
+  it('returns JSON for malformed request bodies', async () => {
+    await request(app).post('/api/subscriptions').type('json').send('{')
+      .expect(400, { success: false, error: 'Invalid JSON' });
+  });
+
+  it('hides sync and async error details in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const api = express();
+    api.get('/sync', () => { throw new Error('private details'); });
+    api.get('/async', async () => { throw new Error('private details'); });
+    api.use(errorHandler);
+    for (const url of ['/sync', '/async']) {
+      await request(api).get(url).expect(500, { success: false, error: 'Internal Server Error' });
+    }
+  });
+
+  it.each([
+    { err: new mongoose.Error.ValidationError(), message: 'Validation failed' },
+    { err: new mongoose.Error.CastError('ObjectId', 'invalid', '_id'), message: 'Invalid value' },
+  ])('maps Mongoose $err.name to 400', async ({ err, message }) => {
+    const api = express();
+    api.get('/', () => { throw err; });
+    api.use(errorHandler);
+    await request(api).get('/').expect(400, { success: false, error: message });
+  });
+
+  it('limits Gmail before other API routes and returns consistent JSON 429s', async () => {
+    vi.stubEnv('API_RATE_LIMIT_MAX', '3');
+    vi.stubEnv('GMAIL_RATE_LIMIT_MAX', '1');
+    const api = request(createApp());
+    await api.get('/api/gmail/auth').expect(401);
+    const gmail = await api.post('/api/gmail/save').expect(429);
+    expect(gmail.body).toEqual({ success: false, error: expect.any(String) });
+    expect(gmail.headers['retry-after']).toBeDefined();
+    await api.get('/api/subscriptions').expect(401);
+    await api.get('/api/alerts/rules').expect(429, gmail.body);
+    await api.get('/').expect(200);
+  });
+
+  it.each(['development', 'test', 'production'])('uses the default Gmail policy in %s', async (env) => {
+    vi.stubEnv('NODE_ENV', env);
+    vi.stubEnv('GMAIL_RATE_LIMIT_MAX', undefined);
+    vi.stubEnv('API_RATE_LIMIT_MAX', undefined);
+    const api = request(createApp());
+    for (let i = 0; i < 10; i++) await api.get('/api/gmail/auth').expect(401);
+    await api.get('/api/gmail/auth').expect(env === 'production' ? 429 : 401);
   });
 });

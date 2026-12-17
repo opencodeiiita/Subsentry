@@ -70,14 +70,14 @@ export const handleCallback = async (req, res) => {
         // Handle user denial
         if (error === 'access_denied') {
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=denied`
+                `${req.app.locals.clientUrl}/settings?gmail=denied`
             );
         }
 
         if (!code || !state) {
             console.log('[Gmail OAuth] Missing params:', { code: !!code, state: !!state });
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=missing_params`
+                `${req.app.locals.clientUrl}/settings?gmail=error&message=missing_params`
             );
         }
 
@@ -87,7 +87,7 @@ export const handleCallback = async (req, res) => {
 
         if (!stateData) {
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=invalid_state`
+                `${req.app.locals.clientUrl}/settings?gmail=error&message=invalid_state`
             );
         }
 
@@ -104,7 +104,7 @@ export const handleCallback = async (req, res) => {
 
         if (!tokens.access_token || !tokens.refresh_token) {
             return res.redirect(
-                `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=token_exchange_failed`
+                `${req.app.locals.clientUrl}/settings?gmail=error&message=token_exchange_failed`
             );
         }
 
@@ -137,13 +137,13 @@ export const handleCallback = async (req, res) => {
 
         console.log('[Gmail OAuth] Success! Redirecting...');
         res.redirect(
-            `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=success`
+            `${req.app.locals.clientUrl}/settings?gmail=success`
         );
     } catch (error) {
         console.error('[Gmail OAuth] ERROR:', error.message);
         console.error('[Gmail OAuth] Stack:', error.stack);
         res.redirect(
-            `${process.env.CLIENT_URL || 'http://localhost:3000'}/settings?gmail=error&message=callback_failed`
+            `${req.app.locals.clientUrl}/settings?gmail=error&message=callback_failed`
         );
     }
 };
