@@ -33,5 +33,11 @@ TOKEN_ENCRYPTION_KEY_PREVIOUS=
 # See docs/SECURITY_KEY_ROTATION.md
 TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
-# Frontend URL for OAuth redirects
+# Frontend URL for OAuth redirects. Also the CORS allowlist: comma-separate several origins
+# (e.g. local + staging). If left empty, CORS is open in development and closed in production.
 CLIENT_URL=http://localhost:3000
+
+# Optional rate-limit overrides (requests per 15 minutes). Limits are skipped when NODE_ENV=test.
+RATE_LIMIT_API_MAX=300
+RATE_LIMIT_GMAIL_AUTH_MAX=10
+RATE_LIMIT_GMAIL_SCAN_MAX=20
