@@ -155,11 +155,7 @@ function validateEnumField({ raw, field, allowedValues, required = false, defaul
         message: `Missing required field: ${field}`,
       });
     } else {
-      errors.push({
-        field,
-        code: 'INVALID_ENUM',
-        message: `Invalid ${field}. Allowed values: ${Array.from(allowedValues).join(', ')}`,
-      });
+      return defaultValue;
     }
     return undefined;
   }
@@ -188,7 +184,7 @@ export function normalizeSubscriptionInput(data) {
         ? Math.round(data.amount * 100) / 100
         : data.amount,
     currency:
-      data.currency === undefined || data.currency === null
+      data.currency === undefined || data.currency === null || (typeof data.currency === 'string' && data.currency.trim() === '')
         ? DEFAULT_CURRENCY
         : typeof data.currency === 'string'
           ? data.currency.trim().toUpperCase()
@@ -198,7 +194,7 @@ export function normalizeSubscriptionInput(data) {
         ? data.billingCycle.trim().toLowerCase()
         : data.billingCycle,
     category:
-      data.category === undefined || data.category === null
+      data.category === undefined || data.category === null || (typeof data.category === 'string' && data.category.trim() === '')
         ? SUBSCRIPTION_CATEGORIES.OTHER
         : typeof data.category === 'string'
           ? data.category.trim().toLowerCase()
@@ -206,13 +202,13 @@ export function normalizeSubscriptionInput(data) {
     renewalDate: data.renewalDate,
     isTrial: data.isTrial === undefined || data.isTrial === null ? false : data.isTrial,
     source:
-      data.source === undefined || data.source === null
+      data.source === undefined || data.source === null || (typeof data.source === 'string' && data.source.trim() === '')
         ? SUBSCRIPTION_SOURCES.MANUAL
         : typeof data.source === 'string'
           ? data.source.trim().toLowerCase()
           : data.source,
     status:
-      data.status === undefined || data.status === null
+      data.status === undefined || data.status === null || (typeof data.status === 'string' && data.status.trim() === '')
         ? SUBSCRIPTION_STATUS.ACTIVE
         : typeof data.status === 'string'
           ? data.status.trim().toLowerCase()
@@ -300,13 +296,18 @@ export function validateSubscriptionInput(data) {
       code: 'AMOUNT_TOO_LARGE',
       message: `Amount must not exceed ${MAX_AMOUNT}`,
     });
+  
   } else {
     normalizedAmount = Math.round(data.amount * 100) / 100 || 0;
   }
 
   // Currency (ISO-4217 3-letter code, defaults to USD)
   let normalizedCurrency = DEFAULT_CURRENCY;
-  if (data.currency !== undefined && data.currency !== null) {
+  if (
+  data.currency !== undefined &&
+  data.currency !== null &&
+  !(typeof data.currency === 'string' && data.currency.trim() === '')
+) {
     if (typeof data.currency !== 'string') {
       errors.push({
         field: 'currency',

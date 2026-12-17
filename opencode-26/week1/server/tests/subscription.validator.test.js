@@ -69,6 +69,24 @@ describe('Subscription Validator & Edge-Case Normalization (#451)', () => {
       expect(result.data).not.toHaveProperty('trialEndsAt');
     });
 
+    it('fills safe defaults when optional fields are blank strings', () => {
+      const result = validateSubscriptionInput({
+        ...basePayload(),
+        currency: '   ',
+        category: '',
+        source: '  ',
+        status: '',
+      });
+
+      expect(result.valid).toBe(true);
+      expect(result.data).toMatchObject({
+        currency: 'USD',
+        category: 'other',
+        source: 'manual',
+        status: 'active',
+      });
+    });
+
     it('accepts amount = 0 for free tier or trial subscriptions', () => {
       const result = validateSubscriptionInput({
         name: 'Notion Plus Trial',
@@ -161,7 +179,7 @@ describe('Subscription Validator & Edge-Case Normalization (#451)', () => {
     });
 
     it('rejects unsupported, malformed, and non-string currency codes', () => {
-      for (const badCurrency of ['', '   ', 'US', 'USDA', 'ZZZ', 'RUPEE', '$', 840]) {
+      for (const badCurrency of ['US', 'USDA', 'ZZZ', 'RUPEE', '$', 840]) {
         const result = validateSubscriptionInput({
           ...basePayload(),
           currency: badCurrency,
