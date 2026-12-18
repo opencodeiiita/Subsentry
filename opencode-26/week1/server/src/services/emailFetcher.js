@@ -2,7 +2,6 @@ import { GmailToken } from '../models/GmailToken.js';
 import {
     searchEmails,
     getEmailMetadata,
-    decryptToken,
     refreshAccessToken,
     encryptToken,
     reencryptIfNeeded,
@@ -52,9 +51,11 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
     // Lazily move tokens written with TOKEN_ENCRYPTION_KEY_PREVIOUS or the legacy
     // (unversioned) format onto the current key, so a rotation needs no migration script.
     try {
-        if (reEncryptStoredTokens(gmailToken)) {
+        const refresh = reencryptIfNeeded(gmailToken.refreshToken);
+        if (refresh.rotated) {
+            gmailToken.refreshToken = refresh.encryptedToken;
             await gmailToken.save();
-            console.log('[Gmail] Re-encrypted stored tokens with the current key');
+            console.log('[Gmail] Re-encrypted refresh token with the current key');
         }
     } catch (error) {
         if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
