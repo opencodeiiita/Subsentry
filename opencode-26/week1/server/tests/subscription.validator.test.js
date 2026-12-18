@@ -5,6 +5,8 @@ import {
   normalizeSubscriptionInput,
   validateCreateSubscription,
   validateSubscriptionInput,
+  validateSubscriptionPayload,
+  validateSubscriptionUpdateInput,
 } from '../src/validators/subscription.validator.js';
 
 const basePayload = () => ({
@@ -309,6 +311,77 @@ describe('Subscription Validator & Edge-Case Normalization (#451)', () => {
         'Amount must be a non-negative number'
       );
       expect(validateCreateSubscription(null)).toBe('Request body must be a plain object');
+    });
+  });
+
+  describe('controller compatibility & additional edge-case hardening', () => {
+    it('exports validateSubscriptionPayload returning { value, errors } for subscription.controller.js', () => {
+      const ok = validateSubscriptionPayload({
+        name: '  Notion\u0000Pro  ',
+        amount: -0,
+        currency: ' usd ',
+        billingCycle: 'MONTHLY',
+        renewalDate: '2026-07-10',
+        trialEndsAt: '   ',
+      });
+
+      expect(ok.errors).toEqual([]);
+      expect(ok.value).toMatchObject({
+        name: 'Notion Pro',
+        amount: 0,
+        currency: 'USD',
+        billingCycle: 'monthly',
+      });
+      expect(Object.is(ok.value.amount, -0)).toBe(false);
+
+      const bad = validateSubscriptionPayload({ name: '\u0000\u0007' });
+      expect(bad.value).toBeNull();
+      expect(bad.errors.length > 0).toBe(true);
+    });
+
+    it('rejects malformed time suffixes and timezone-shifted out-of-range ISO dates', () => {
+      for (const badDate of [
+        '2026-06-15 foo',
+        '2026-06-15T25:00:00Z',
+        '2026-06-15T10:30:00+99:00',
+        '1970-01-01T00:00:00+05:00',
+        '2100-12-31T23:59:59-05:00',
+      ]) {
+        const result = validateSubscriptionInput({
+          ...basePayload(),
+          renewalDate: badDate,
+        });
+        expect(result.valid).toBe(false);
+        expect(result.errors.some((e) => e.field === 'renewalDate' && e.code === 'INVALID_DATE')).toBe(true);
+      }
+    });
+
+    it('validates and normalizes partial updates via validateSubscriptionUpdateInput', () => {
+      const validUpdate = validateSubscriptionUpdateInput({
+        name: '  Spotify   Duo ',
+        amount: 14.996,
+        status: ' PAUSED ',
+      });
+
+      expect(validUpdate.valid).toBe(true);
+      expect(validUpdate.errors).toEqual([]);
+      expect(validUpdate.data).toEqual({
+        name: 'Spotify Duo',
+        amount: 15,
+        status: 'paused',
+      });
+
+      const emptyUpdate = validateSubscriptionUpdateInput({});
+      expect(emptyUpdate.valid).toBe(false);
+      expect(emptyUpdate.errors[0]).toMatchObject({ field: 'body', code: 'NO_UPDATES' });
+
+      const badUpdate = validateSubscriptionUpdateInput({
+        amount: -1,
+        isTrial: false,
+        trialEndsAt: '2026-08-01',
+      });
+      expect(badUpdate.valid).toBe(false);
+      expect(badUpdate.errors.map((e) => e.field)).toEqual(['amount', 'trialEndsAt']);
     });
   });
 });

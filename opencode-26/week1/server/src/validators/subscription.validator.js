@@ -38,9 +38,11 @@ const FALLBACK_CURRENCIES = [
 ];
 
 const ISO_DATE_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})(?:([T\s])(.+))?$/;
+const ISO_TIME_SUFFIX_RE = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/i;
 const CURRENCY_CODE_RE = /^[A-Z]{3}$/;
 const MIN_VALID_YEAR = 1970;
 const MAX_VALID_YEAR = 2100;
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
 
 function buildSupportedCurrencies() {
   if (typeof Intl !== 'undefined' && typeof Intl.supportedValuesOf === 'function') {
@@ -64,7 +66,12 @@ function isPlainObject(value) {
 }
 
 function normalizeWhitespace(value) {
-  return value.trim().replace(/\s+/g, ' ');
+  return value.replace(CONTROL_CHARS_RE, ' ').trim().replace(/\s+/g, ' ');
+}
+
+function roundAmount(value) {
+  const rounded = Math.round(value * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 function parseValidDate(value) {
@@ -116,8 +123,19 @@ function parseValidDate(value) {
     return utcDate;
   }
 
-  const parsed = new Date(trimmed);
+  const timePart = (match[5] || '').trim();
+  if (!ISO_TIME_SUFFIX_RE.test(timePart)) {
+    return null;
+  }
+
+  const normalizedIso = `${match[1]}-${match[2]}-${match[3]}T${timePart}`;
+  const parsed = new Date(normalizedIso);
   if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+
+  const utcYear = parsed.getUTCFullYear();
+  if (utcYear < MIN_VALID_YEAR || utcYear > MAX_VALID_YEAR) {
     return null;
   }
 
@@ -185,7 +203,7 @@ export function normalizeSubscriptionInput(data) {
     name: typeof data.name === 'string' ? normalizeWhitespace(data.name) : data.name,
     amount:
       typeof data.amount === 'number' && Number.isFinite(data.amount)
-        ? Math.round(data.amount * 100) / 100
+        ? roundAmount(data.amount)
         : data.amount,
     currency:
       data.currency === undefined || data.currency === null
@@ -219,7 +237,12 @@ export function normalizeSubscriptionInput(data) {
           : data.status,
   };
 
-  if (data.trialEndsAt !== undefined && data.trialEndsAt !== null && data.trialEndsAt !== '') {
+  const hasTrialEndsAt =
+    data.trialEndsAt !== undefined &&
+    data.trialEndsAt !== null &&
+    !(typeof data.trialEndsAt === 'string' && data.trialEndsAt.trim() === '');
+
+  if (hasTrialEndsAt) {
     normalized.trialEndsAt = data.trialEndsAt;
   }
 
@@ -301,7 +324,7 @@ export function validateSubscriptionInput(data) {
       message: `Amount must not exceed ${MAX_AMOUNT}`,
     });
   } else {
-    normalizedAmount = Math.round(data.amount * 100) / 100 || 0;
+    normalizedAmount = roundAmount(data.amount);
   }
 
   // Currency (ISO-4217 3-letter code, defaults to USD)
@@ -446,6 +469,226 @@ export function validateSubscriptionInput(data) {
 
   if (normalizedTrialEndsAt) {
     normalizedData.trialEndsAt = normalizedTrialEndsAt;
+  }
+
+  return {
+    valid: true,
+    errors: [],
+    data: normalizedData,
+  };
+}
+
+export const validateSubscriptionPayload = (data) => {
+  const result = validateSubscriptionInput(data);
+  return {
+    value: result.data,
+    errors: result.errors,
+  };
+};
+
+export function validateSubscriptionUpdateInput(data) {
+  if (!isPlainObject(data)) {
+    return {
+      valid: false,
+      errors: [
+        {
+          field: 'body',
+          code: 'INVALID_PAYLOAD',
+          message: 'Request body must be a plain object',
+        },
+      ],
+      data: null,
+    };
+  }
+
+  const errors = [];
+  const normalizedData = {};
+
+  if (data.name !== undefined) {
+    if (data.name === null || typeof data.name !== 'string') {
+      errors.push({
+        field: 'name',
+        code: data.name === null ? 'REQUIRED' : 'INVALID_TYPE',
+        message: data.name === null ? 'Vendor name cannot be empty' : 'Vendor name must be a string',
+      });
+    } else {
+      const normalizedName = normalizeWhitespace(data.name);
+      if (!normalizedName) {
+        errors.push({
+          field: 'name',
+          code: 'REQUIRED',
+          message: 'Vendor name cannot be empty',
+        });
+      } else if (normalizedName.length > MAX_NAME_LENGTH) {
+        errors.push({
+          field: 'name',
+          code: 'MAX_LENGTH',
+          message: `Vendor name must not exceed ${MAX_NAME_LENGTH} characters`,
+        });
+      } else {
+        normalizedData.name = normalizedName;
+      }
+    }
+  }
+
+  if (data.amount !== undefined) {
+    if (data.amount === null || typeof data.amount !== 'number' || !Number.isFinite(data.amount)) {
+      errors.push({
+        field: 'amount',
+        code: 'INVALID_AMOUNT',
+        message: 'Amount must be a finite number',
+      });
+    } else if (data.amount < 0) {
+      errors.push({
+        field: 'amount',
+        code: 'NEGATIVE_AMOUNT',
+        message: 'Amount must be a non-negative number',
+      });
+    } else if (data.amount > MAX_AMOUNT) {
+      errors.push({
+        field: 'amount',
+        code: 'AMOUNT_TOO_LARGE',
+        message: `Amount must not exceed ${MAX_AMOUNT}`,
+      });
+    } else {
+      normalizedData.amount = roundAmount(data.amount);
+    }
+  }
+
+  if (data.currency !== undefined) {
+    if (typeof data.currency !== 'string') {
+      errors.push({
+        field: 'currency',
+        code: 'INVALID_TYPE',
+        message: 'Currency must be a 3-letter ISO-4217 string',
+      });
+    } else {
+      const normalizedCurrency = data.currency.trim().toUpperCase();
+      if (!CURRENCY_CODE_RE.test(normalizedCurrency) || !SUPPORTED_CURRENCIES.has(normalizedCurrency)) {
+        errors.push({
+          field: 'currency',
+          code: 'INVALID_CURRENCY',
+          message: `Unsupported currency code: ${data.currency}`,
+        });
+      } else {
+        normalizedData.currency = normalizedCurrency;
+      }
+    }
+  }
+
+  if (data.billingCycle !== undefined) {
+    const val = validateEnumField({
+      raw: data.billingCycle,
+      field: 'billingCycle',
+      allowedValues: BILLING_CYCLE_VALUES,
+      required: true,
+      errors,
+    });
+    if (val !== undefined) normalizedData.billingCycle = val;
+  }
+
+  if (data.category !== undefined) {
+    const val = validateEnumField({
+      raw: data.category,
+      field: 'category',
+      allowedValues: CATEGORY_VALUES,
+      required: false,
+      errors,
+    });
+    if (val !== undefined) normalizedData.category = val;
+  }
+
+  if (data.source !== undefined) {
+    const val = validateEnumField({
+      raw: data.source,
+      field: 'source',
+      allowedValues: SOURCE_VALUES,
+      required: false,
+      errors,
+    });
+    if (val !== undefined) normalizedData.source = val;
+  }
+
+  if (data.status !== undefined) {
+    const val = validateEnumField({
+      raw: data.status,
+      field: 'status',
+      allowedValues: STATUS_VALUES,
+      required: false,
+      errors,
+    });
+    if (val !== undefined) normalizedData.status = val;
+  }
+
+  if (data.renewalDate !== undefined) {
+    const parsedRenewal = parseValidDate(data.renewalDate);
+    if (!parsedRenewal) {
+      errors.push({
+        field: 'renewalDate',
+        code: 'INVALID_DATE',
+        message: 'Invalid renewalDate; expected a valid ISO date',
+      });
+    } else {
+      normalizedData.renewalDate = parsedRenewal;
+    }
+  }
+
+  if (data.isTrial !== undefined) {
+    if (typeof data.isTrial !== 'boolean') {
+      errors.push({
+        field: 'isTrial',
+        code: 'INVALID_TYPE',
+        message: 'isTrial must be a boolean',
+      });
+    } else {
+      normalizedData.isTrial = data.isTrial;
+    }
+  }
+
+  const hasTrialEndsAt =
+    data.trialEndsAt !== undefined &&
+    data.trialEndsAt !== null &&
+    !(typeof data.trialEndsAt === 'string' && data.trialEndsAt.trim() === '');
+
+  if (data.isTrial === false && hasTrialEndsAt) {
+    errors.push({
+      field: 'trialEndsAt',
+      code: 'UNEXPECTED_TRIAL_END',
+      message: 'trialEndsAt cannot be set when isTrial is false',
+    });
+  } else if (data.isTrial === true && !hasTrialEndsAt && data.trialEndsAt !== undefined) {
+    errors.push({
+      field: 'trialEndsAt',
+      code: 'REQUIRED',
+      message: 'trialEndsAt is required when isTrial is true',
+    });
+  } else if (hasTrialEndsAt) {
+    const parsedTrialEnd = parseValidDate(data.trialEndsAt);
+    if (!parsedTrialEnd) {
+      errors.push({
+        field: 'trialEndsAt',
+        code: 'INVALID_DATE',
+        message: 'Invalid trialEndsAt; expected a valid ISO date',
+      });
+    } else {
+      normalizedData.trialEndsAt = parsedTrialEnd;
+    }
+  }
+
+  if (errors.length === 0 && Object.keys(normalizedData).length === 0) {
+    errors.push({
+      field: 'body',
+      code: 'NO_UPDATES',
+      message: 'At least one valid subscription field must be provided for update',
+    });
+  }
+
+  if (errors.length > 0) {
+    return {
+      valid: false,
+      errors,
+      data: null,
+    };
   }
 
   return {
