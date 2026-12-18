@@ -15,6 +15,16 @@ import { saveEmailSubscriptions, saveCandidates } from '../services/subscription
 // In-memory state store for CSRF protection (use Redis in production)
 const stateStore = new Map();
 
+function requireControllerAuth(req, res) {
+    if (req.user?.id) return req.user.id;
+    res.status(401).json({
+        success: false,
+        code: req.authError?.code || 'UNAUTHORIZED',
+        error: req.authError?.message || 'Authentication required',
+    });
+    return null;
+}
+
 function getClientRedirectBaseUrl() {
     const raw = process.env.CLIENT_URL || '';
     const firstOrigin = raw
@@ -30,12 +40,8 @@ function getClientRedirectBaseUrl() {
  */
 export const initiateAuth = async (req, res) => {
     try {
-        if (!req.user?.id) {
-            return res.status(401).json({
-                success: false,
-                error: 'Authentication required',
-            });
-        }
+        const userId = requireControllerAuth(req, res);
+        if (!userId) return;
 
         if (!req.app.locals.clientUrl) {
             return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
@@ -173,14 +179,10 @@ export const handleCallback = async (req, res) => {
  */
 export const getStatus = async (req, res) => {
     try {
-        if (!req.user?.id) {
-            return res.status(401).json({
-                success: false,
-                error: 'Authentication required',
-            });
-        }
+        const userId = requireControllerAuth(req, res);
+        if (!userId) return;
 
-        const gmailToken = await GmailToken.findOne({ userId: req.user.id });
+        const gmailToken = await GmailToken.findOne({ userId });
 
         if (!gmailToken) {
             return res.json({
@@ -231,14 +233,10 @@ export const getStatus = async (req, res) => {
  */
 export const disconnect = async (req, res) => {
     try {
-        if (!req.user?.id) {
-            return res.status(401).json({
-                success: false,
-                error: 'Authentication required',
-            });
-        }
+        const userId = requireControllerAuth(req, res);
+        if (!userId) return;
 
-        const result = await GmailToken.deleteOne({ userId: req.user.id });
+        const result = await GmailToken.deleteOne({ userId });
 
         if (result.deletedCount === 0) {
             return res.status(404).json({
@@ -265,12 +263,8 @@ export const disconnect = async (req, res) => {
  */
 export const fetchEmails = async (req, res) => {
     try {
-        if (!req.user?.id) {
-            return res.status(401).json({
-                success: false,
-                error: 'Authentication required',
-            });
-        }
+        const userId = requireControllerAuth(req, res);
+        if (!userId) return;
 
         // Parse query parameters
         const maxResults = Math.min(parseInt(req.query.limit) || 20, 100);
@@ -320,12 +314,8 @@ export const fetchEmails = async (req, res) => {
  */
 export const parseEmailsEndpoint = async (req, res) => {
     try {
-        if (!req.user?.id) {
-            return res.status(401).json({
-                success: false,
-                error: 'Authentication required',
-            });
-        }
+        const userId = requireControllerAuth(req, res);
+        if (!userId) return;
 
         // Option 1: Parse provided emails from request body
         if (req.body.emails && Array.isArray(req.body.emails)) {
@@ -393,12 +383,8 @@ export const parseEmailsEndpoint = async (req, res) => {
  */
 export const saveSubscriptions = async (req, res) => {
     try {
-        if (!req.user?.id) {
-            return res.status(401).json({
-                success: false,
-                error: 'Authentication required',
-            });
-        }
+        const userId = requireControllerAuth(req, res);
+        if (!userId) return;
 
         // Option 1: Use provided parsed emails from request body
         let parsedEmails = req.body.parsedEmails;
