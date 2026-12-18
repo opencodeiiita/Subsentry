@@ -2,25 +2,19 @@ PORT=5000
 MONGO_URI=mongodb://localhost:27017/subsentry
 
 # Clerk session-token verification (set at least one of CLERK_JWT_KEY / CLERK_SECRET_KEY)
-# CLERK_JWT_KEY: Clerk dashboard > API keys > "JWT public key" (PEM). Verifies tokens with no network calls.
-#   Single-line form is fine: use 
- for the line breaks.
+# CLERK_JWT_KEY: Clerk dashboard > API keys > "JWT public key" (PEM).
+# Single-line form is supported using \n for line breaks.
 CLERK_JWT_KEY=
 # CLERK_SECRET_KEY: used to fetch Clerk's JWKS when CLERK_JWT_KEY is not set.
-CLERK_SECRET_KEY=
-# Optional: your Clerk Frontend API URL; tokens with any other `iss` are rejected.
-CLERK_ISSUER=https://your-app.clerk.accounts.dev
+CLERK_SECRET_KEY=sk_test_your_clerk_secret_key
 # Optional: comma-separated origins allowed in the token's `azp` claim.
-CLERK_AUTHORIZED_PARTIES=http://localhost:3000
+CLERK_AUTHORIZED_PARTIES=http://localhost:3000,https://subsentry.app
+CLERK_CLOCK_SKEW_MS=5000
 
 # Google OAuth - Gmail (Read-only)
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:5000/api/gmail/callback
-CLERK_SECRET_KEY=sk_test_your_clerk_secret_key
-CLERK_JWT_KEY=
-CLERK_AUTHORIZED_PARTIES=http://localhost:3000,https://subsentry.app
-CLERK_CLOCK_SKEW_MS=5000
 
 # Token encryption (REQUIRED: 32-byte / 64-hex-char key)
 # Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
@@ -28,10 +22,11 @@ TOKEN_ENCRYPTION_KEY=
 # Optional previous 64-hex-char key during zero-downtime key rotation (see docs/SECURITY_KEY_ROTATION.md)
 TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
-# Optional, only during a key rotation: the key you are rotating away from.
-# Tokens encrypted with it are still decrypted and re-encrypted with TOKEN_ENCRYPTION_KEY on next use.
-# See docs/SECURITY_KEY_ROTATION.md
-TOKEN_ENCRYPTION_KEY_PREVIOUS=
-
-# Frontend URL for OAuth redirects
+# Frontend origin(s) for CORS & OAuth redirects (comma-separated for multiple origins)
 CLIENT_URL=http://localhost:3000
+
+# Optional rate limiting overrides (defaults: 15 min window, 100 API, 30 Gmail, 10 Gmail strict)
+RATE_LIMIT_WINDOW_MS=900000
+RATE_LIMIT_MAX=100
+GMAIL_RATE_LIMIT_MAX=30
+GMAIL_STRICT_RATE_LIMIT_MAX=10
