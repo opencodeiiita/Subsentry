@@ -464,3 +464,5 @@ export const validateCreateSubscription = (data) => {
   Object.assign(data, result.data);
   return null;
 };
+
+export const validateSubscriptionPayload = validateCreateSubscription;
