@@ -35,8 +35,8 @@ const VALID_CATEGORIES = new Set(Object.values(SUBSCRIPTION_CATEGORIES));
 const VALID_SOURCES = new Set(Object.values(SUBSCRIPTION_SOURCES));
 const VALID_STATUSES = new Set(Object.values(SUBSCRIPTION_STATUS));
 
-const MAX_NAME_LENGTH = 120;
-const MAX_AMOUNT = 1_000_000;
+export const MAX_NAME_LENGTH = 120;
+export const MAX_AMOUNT = 1_000_000;
 const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const isPlainObject = (value) =>
@@ -314,6 +314,9 @@ export const validateAndNormalizeSubscription = (data) => {
     errors: [],
   };
 };
+
+export const validateSubscriptionPayload = validateAndNormalizeSubscription;
+export const validateSubscriptionInput = validateAndNormalizeSubscription;
 
 export const validateCreateSubscription = (data) => {
   const result = validateAndNormalizeSubscription(data);
