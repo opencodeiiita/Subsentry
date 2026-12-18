@@ -27,10 +27,10 @@ const callback = '/api/gmail/callback';
 // Keep the database boundary across controller reloads without requiring a running MongoDB in CI.
 let saved;
 let api;
-async function startApp() {
+async function startApp(clientUrl = client) {
   const { default: routes } = await import('../src/routes/gmail.routes.js');
   const app = express();
-  app.locals.clientUrl = client;
+  app.locals.clientUrl = clientUrl;
   app.use('/api/gmail', (req, _res, next) => {
     if (req.path === '/auth') req.user = { id: 'alice' };
     next();
@@ -92,6 +92,54 @@ describe('Gmail OAuth state', () => {
     saved.expiresAt = new Date(Date.now() - 1);
     await api.get(callback).query({ state, code: 'ok' }).expect(302).expect('Location', invalid);
     expect(exchangeCodeForTokens).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'not-a-url', 'https://', '//other.example', 'javascript:alert(1)',
+    'https://*.example.test', 'https://user:pass@other.example',
+    'https://app.example.test/path', 'https://app.example.test?next=//other.example',
+    'https://app.example.test#fragment',
+  ])('refuses unsafe client configuration %s before issuing or consuming state', async url => {
+    const unsafe = await startApp(url);
+    await unsafe.get('/api/gmail/auth').expect(503);
+    const res = await unsafe.get(callback).query({ code: 'ok', state: 'sample' }).expect(503);
+    expect(res.headers.location).toBeUndefined();
+    expect(OAuthState.create).not.toHaveBeenCalled();
+    expect(OAuthState.findOneAndDelete).not.toHaveBeenCalled();
+  });
+
+  it('normalizes the configured origin and ignores redirect parameters', async () => {
+    const local = await startApp('http://localhost:3000/');
+    await local.get(callback).query({ redirect_uri: '//other.example' })
+      .expect(302).expect('Location', 'http://localhost:3000/settings?gmail=error&message=invalid_state');
+  });
+
+  it('rejects object-shaped state before querying MongoDB', async () => {
+    await api.get(callback).query({ 'state[$ne]': 'x', code: 'ok' }).expect(302).expect('Location', invalid);
+    expect(OAuthState.findOneAndDelete).not.toHaveBeenCalled();
+    expect(exchangeCodeForTokens).not.toHaveBeenCalled();
+  });
+
+  it('consumes valid state even when the authorization code is missing', async () => {
+    const state = await authorize();
+    await api.get(callback).query({ state }).expect(302).expect('Location', `${settings}error&message=missing_params`);
+    await api.get(callback).query({ state, code: 'ok' }).expect(302).expect('Location', invalid);
+    expect(exchangeCodeForTokens).not.toHaveBeenCalled();
+  });
+
+  it('does not return an authorization URL when state storage fails', async () => {
+    OAuthState.create.mockRejectedValueOnce(new Error('database unavailable'));
+    const { body } = await api.get('/api/gmail/auth').expect(500);
+    expect(body).toEqual({ success: false, error: 'Failed to initiate OAuth flow' });
+  });
+
+  it('skips token exchange when the database cannot consume state', async () => {
+    const state = await authorize();
+    OAuthState.findOneAndDelete.mockRejectedValueOnce(new Error('database unavailable'));
+    await api.get(callback).query({ state, code: 'ok' })
+      .expect(302).expect('Location', `${settings}error&message=callback_failed`);
+    expect(exchangeCodeForTokens).not.toHaveBeenCalled();
+    expect(GmailToken.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it.each([

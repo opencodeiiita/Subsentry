@@ -13,6 +13,19 @@ import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
 import { saveEmailSubscriptions, saveCandidates } from '../services/subscriptionSaver.js';
 
+// app.js selects the first CLIENT_URL entry. Only a bare HTTP(S) origin is safe here.
+function clientOrigin(value) {
+    if (typeof value !== 'string' || !/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(value)) {
+        return null;
+    }
+    try {
+        const url = new URL(value);
+        return url.hostname.includes('*') ? null : url.origin;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Initiate Gmail OAuth flow
  * GET /api/gmail/auth
@@ -26,7 +39,7 @@ export const initiateAuth = async (req, res) => {
             });
         }
 
-        if (!req.app.locals.clientUrl) {
+        if (!clientOrigin(req.app.locals.clientUrl)) {
             return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
         }
 
@@ -51,7 +64,7 @@ export const initiateAuth = async (req, res) => {
  * GET /api/gmail/callback
  */
 export const handleCallback = async (req, res) => {
-    const { clientUrl } = req.app.locals;
+    const clientUrl = clientOrigin(req.app.locals.clientUrl);
     if (!clientUrl) {
         return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
     }
