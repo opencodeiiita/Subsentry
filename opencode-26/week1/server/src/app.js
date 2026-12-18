@@ -1,3 +1,4 @@
+import 'express-async-errors';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
@@ -6,101 +7,82 @@ import gmailRoutes from './routes/gmail.routes.js';
 import analyticsRoutes from './routes/analytics.routes.js';
 import alertsRoutes from './routes/alerts.routes.js';
 import attachUser from './middleware/attachUser.js';
-import { AppError, errorHandler, notFoundHandler } from './middleware/errorHandler.js';
-import { createRateLimiters } from './middleware/rateLimiter.js';
+import { errorHandler, forwardAsyncErrors, notFoundHandler } from './middleware/errorHandler.js';
+import { apiLimiter, gmailAuthLimiter, gmailScanLimiter } from './middleware/rateLimiter.js';
 
-export function parseAllowedOrigins(rawClientUrl = process.env.CLIENT_URL) {
-  if (typeof rawClientUrl !== 'string' || !rawClientUrl.trim()) {
-    return [];
+/** CLIENT_URL may list several origins, comma-separated (e.g. local + staging). */
+const allowedOrigins = () =>
+  (process.env.CLIENT_URL || '')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+const corsOptions = {
+  origin(origin, callback) {
+    const allowed = allowedOrigins();
+
+    // Not configured: open in development, closed to browsers in production.
+    if (allowed.length === 0) {
+      return callback(null, process.env.NODE_ENV === 'production' ? false : '*');
+    }
+    // Server-to-server calls and curl send no Origin header.
+    if (!origin || allowed.includes(origin)) {
+      return callback(null, origin || false);
+    }
+    return callback(new Error('Not allowed by CORS'));
+  },
+  credentials: true,
+};
+
+function clientOrigins() {
+  const configured = process.env.CLIENT_URL?.trim();
+  if (!configured) {
+    return process.env.NODE_ENV === 'production' ? [] : ['http://localhost:3000'];
   }
 
-  const origins = new Set();
-  for (const part of rawClientUrl.split(',')) {
-    const trimmed = part.trim().replace(/\/+$/, '');
-    if (!trimmed) continue;
+app.set('trust proxy', 1);
+app.use(helmet());
+app.use(cors(corsOptions));
+app.use(express.json({ limit: '1mb' }));
+app.use(attachUser);
 
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        origins.add(parsed.origin);
-      }
-    } catch {
-      // Ignore malformed origin strings cleanly rather than crashing requests
+  if (!urls.length) throw new Error('CLIENT_URL must include at least one origin');
+  return urls.map((url) => {
+    const { protocol, origin, username, password, pathname, search, hash } = new URL(url);
+    if (!['http:', 'https:'].includes(protocol) || url.includes('*') ||
+        username || password || pathname !== '/' || search || hash) {
+      throw new Error('CLIENT_URL must contain HTTP or HTTPS origins');
     }
-  }
-
-  return Array.from(origins);
+    return origin;
+  });
 }
 
-export function getPrimaryClientUrl(rawClientUrl = process.env.CLIENT_URL) {
-  const allowed = parseAllowedOrigins(rawClientUrl);
-  return allowed[0] || 'http://localhost:3000';
-}
+app.use('/api', apiLimiter);
+app.use(['/api/gmail/auth', '/api/gmail/callback'], gmailAuthLimiter);
+app.use(['/api/gmail/emails', '/api/gmail/parse', '/api/gmail/save'], gmailScanLimiter);
 
-function parseTrustProxy(raw = process.env.TRUST_PROXY) {
-  if (raw === undefined || raw === null || raw === '') return false;
-  if (raw === 'true') return true;
-  if (raw === 'false') return false;
-  const hops = Number.parseInt(String(raw), 10);
-  return Number.isFinite(hops) && hops >= 0 ? hops : raw;
-}
+app.use('/api/subscriptions', forwardAsyncErrors(subscriptionRoutes));
+app.use('/api/gmail', forwardAsyncErrors(gmailRoutes));
+app.use('/api/analytics', forwardAsyncErrors(analyticsRoutes));
+app.use('/api/alerts', forwardAsyncErrors(alertsRoutes));
 
-function buildCorsMiddleware({ clientUrl, nodeEnv } = {}) {
-  return (req, res, next) => {
-    const configuredRaw = clientUrl !== undefined ? clientUrl : process.env.CLIENT_URL;
-    const isProd = (nodeEnv !== undefined ? nodeEnv : process.env.NODE_ENV) === 'production';
-    const hasConfiguredOrigins = typeof configuredRaw === 'string' && configuredRaw.trim().length > 0;
-
-    if (!hasConfiguredOrigins && !isProd) {
-      return cors({ origin: '*' })(req, res, next);
-    }
-
-    const allowedOrigins = parseAllowedOrigins(configuredRaw);
-    const corsHandler = cors({
-      credentials: true,
-      origin(origin, callback) {
-        if (!origin) {
-          return callback(null, true);
-        }
-
-        const normalizedOrigin = origin.trim().replace(/\/+$/, '');
-        if (allowedOrigins.includes(normalizedOrigin)) {
-          return callback(null, true);
-        }
-
-        return callback(new AppError('Origin not allowed by CORS policy', 403, 'CORS_ORIGIN_DENIED'));
-      },
-    });
-
-    return corsHandler(req, res, next);
-  };
-}
-
-export function createApp(options = {}) {
-  const app = express();
-
-  app.disable('x-powered-by');
-  app.set('trust proxy', options.trustProxy ?? parseTrustProxy());
+app.use(notFoundHandler);
+app.use(errorHandler);
 
   app.use(helmet());
-  app.use(
-    buildCorsMiddleware({
-      clientUrl: options.clientUrl,
-      nodeEnv: options.nodeEnv,
-    })
-  );
-  app.use(express.json({ limit: options.jsonLimit || process.env.JSON_BODY_LIMIT || '1mb' }));
+  app.use(cors({
+    origin(origin, callback) {
+      // Non-browser requests and OAuth redirects may have no Origin header.
+      if (origin === undefined) return callback(null, false);
+      if (origins.includes(origin)) return callback(null, true);
+      callback(Object.assign(new Error('Origin not allowed'), { status: 403 }));
+    },
+  }));
+
+  app.use('/api', createRateLimiter('API_RATE_LIMIT_MAX', 100));
+  app.use('/api/gmail', createRateLimiter('GMAIL_RATE_LIMIT_MAX', 10));
+  app.use(express.json());
   app.use(attachUser);
-
-  const { apiLimiter, gmailLimiter, gmailSensitiveLimiter } = createRateLimiters(options.rateLimit);
-
-  app.use('/api/gmail/auth', gmailSensitiveLimiter);
-  app.use('/api/gmail/sync', gmailSensitiveLimiter);
-  app.use('/api/gmail/emails', gmailSensitiveLimiter);
-  app.use('/api/gmail/parse', gmailSensitiveLimiter);
-  app.use('/api/gmail/save', gmailSensitiveLimiter);
-  app.use('/api/gmail', gmailLimiter);
-  app.use('/api', apiLimiter);
 
   app.get('/', (_, res) => {
     res.send('SubSentry API running');
@@ -110,16 +92,9 @@ export function createApp(options = {}) {
   app.use('/api/gmail', gmailRoutes);
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/alerts', alertsRoutes);
-
-  if (typeof options.registerRoutes === 'function') {
-    options.registerRoutes(app);
-  }
-
-  app.use(notFoundHandler);
   app.use(errorHandler);
 
   return app;
 }
 
-const app = createApp();
-export default app;
+export default createApp();

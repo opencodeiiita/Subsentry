@@ -33,15 +33,11 @@ TOKEN_ENCRYPTION_KEY_PREVIOUS=
 # See docs/SECURITY_KEY_ROTATION.md
 TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
-# Allowed frontend origins (comma-separated for local/staging/production) and OAuth redirect base
-CLIENT_URL=http://localhost:3000,https://staging.subsentry.app
+# Frontend URL for OAuth redirects. Also the CORS allowlist: comma-separate several origins
+# (e.g. local + staging). If left empty, CORS is open in development and closed in production.
+CLIENT_URL=http://localhost:3000
 
-# Security & Rate Limiting
-JSON_BODY_LIMIT=1mb
-TRUST_PROXY=false
-RATE_LIMIT_WINDOW_MS=900000
-RATE_LIMIT_MAX=200
-GMAIL_RATE_LIMIT_MAX=40
-GMAIL_SENSITIVE_RATE_LIMIT_MAX=10
-# Set to true only if testing HTTP 429 behavior explicitly under NODE_ENV=test
-ENABLE_RATE_LIMIT_IN_TEST=false
+# Optional rate-limit overrides (requests per 15 minutes). Limits are skipped when NODE_ENV=test.
+RATE_LIMIT_API_MAX=300
+RATE_LIMIT_GMAIL_AUTH_MAX=10
+RATE_LIMIT_GMAIL_SCAN_MAX=20

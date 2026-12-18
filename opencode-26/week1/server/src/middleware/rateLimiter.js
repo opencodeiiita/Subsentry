@@ -1,95 +1,51 @@
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 
-const DEFAULT_WINDOW_MS = 15 * 60 * 1000;
-const DEFAULT_API_MAX = 200;
-const DEFAULT_GMAIL_MAX = 40;
-const DEFAULT_GMAIL_SENSITIVE_MAX = 10;
+const MINUTE = 60 * 1000;
 
-function parsePositiveInt(raw, fallback) {
-  if (raw === undefined || raw === null || raw === '') {
-    return fallback;
-  }
-  const parsed = Number.parseInt(String(raw), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
+// Limits are read on every request, so they can be tuned with env vars without a restart in tests.
+const limitFrom = (envName, fallback) => () => {
+  const value = Number.parseInt(process.env[envName], 10);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+};
 
-function buildRateLimitKey(req) {
-  const userId = req.user?.id || req.auth?.userId;
-  if (userId) {
-    return `user:${userId}`;
-  }
-  return `ip:${ipKeyGenerator(req.ip || '127.0.0.1')}`;
-}
+// Test suites hit the same routes many times; only enforce limits there when a test asks for it.
+const skipInTests = () =>
+  process.env.NODE_ENV === 'test' && process.env.RATE_LIMIT_IN_TESTS !== 'true';
 
-export function createLimiter({
-  windowMs,
-  max,
-  code,
-  message,
-  skipInTest = true,
-}) {
-  return rateLimit({
+const createLimiter = ({ windowMs, limit, message }) =>
+  rateLimit({
     windowMs,
-    max,
+    limit,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
-    keyGenerator: buildRateLimitKey,
-    skip: () =>
-      skipInTest &&
-      process.env.NODE_ENV === 'test' &&
-      process.env.ENABLE_RATE_LIMIT_IN_TEST !== 'true',
+    skip: skipInTests,
+    // Limit signed-in users per account and everyone else per IP.
+    keyGenerator: (req) => (req.user?.id ? `user:${req.user.id}` : `ip:${ipKeyGenerator(req.ip ?? '')}`),
     handler: (_req, res, _next, options) => {
-      const retryAfter = Math.ceil((options.windowMs || windowMs) / 1000);
-      return res.status(options.statusCode || 429).json({
+      res.status(options.statusCode).json({
         success: false,
-        error: message,
-        message,
-        code,
-        retryAfter,
+        error: { code: 'RATE_LIMITED', message },
       });
     },
   });
-}
 
-export function createRateLimiters(overrides = {}) {
-  const windowMs =
-    overrides.windowMs ?? parsePositiveInt(process.env.RATE_LIMIT_WINDOW_MS, DEFAULT_WINDOW_MS);
-  const skipInTest = overrides.skipInTest ?? true;
+/** Every /api route: generous, just stops runaway clients. */
+export const apiLimiter = createLimiter({
+  windowMs: 15 * MINUTE,
+  limit: limitFrom('RATE_LIMIT_API_MAX', 300),
+  message: 'Too many requests. Please try again in a few minutes.',
+});
 
-  const apiLimiter = createLimiter({
-    windowMs,
-    max: overrides.apiMax ?? parsePositiveInt(process.env.RATE_LIMIT_MAX, DEFAULT_API_MAX),
-    code: 'RATE_LIMIT_EXCEEDED',
-    message: 'Too many requests. Please slow down and try again shortly.',
-    skipInTest,
-  });
+/** Gmail connect flow (/auth, /callback): stops OAuth spam. */
+export const gmailAuthLimiter = createLimiter({
+  windowMs: 15 * MINUTE,
+  limit: limitFrom('RATE_LIMIT_GMAIL_AUTH_MAX', 10),
+  message: 'Too many Gmail connection attempts. Please wait before trying again.',
+});
 
-  const gmailLimiter = createLimiter({
-    windowMs,
-    max: overrides.gmailMax ?? parsePositiveInt(process.env.GMAIL_RATE_LIMIT_MAX, DEFAULT_GMAIL_MAX),
-    code: 'GMAIL_RATE_LIMIT_EXCEEDED',
-    message: 'Too many Gmail API requests. Please try again later.',
-    skipInTest,
-  });
-
-  const gmailSensitiveLimiter = createLimiter({
-    windowMs,
-    max:
-      overrides.gmailSensitiveMax ??
-      parsePositiveInt(process.env.GMAIL_SENSITIVE_RATE_LIMIT_MAX, DEFAULT_GMAIL_SENSITIVE_MAX),
-    code: 'GMAIL_ACTION_RATE_LIMIT_EXCEEDED',
-    message: 'Rate limit exceeded for Gmail sync/auth actions. Please wait before retrying.',
-    skipInTest,
-  });
-
-  return {
-    apiLimiter,
-    gmailLimiter,
-    gmailSensitiveLimiter,
-  };
-}
-
-const defaultLimiters = createRateLimiters();
-export const apiLimiter = defaultLimiters.apiLimiter;
-export const gmailLimiter = defaultLimiters.gmailLimiter;
-export const gmailSensitiveLimiter = defaultLimiters.gmailSensitiveLimiter;
+/** Gmail scans and saves (/emails, /parse, /save): each one calls Google and does heavy work. */
+export const gmailScanLimiter = createLimiter({
+  windowMs: 15 * MINUTE,
+  limit: limitFrom('RATE_LIMIT_GMAIL_SCAN_MAX', 20),
+  message: 'Too many Gmail scans. Please wait a few minutes before syncing again.',
+});

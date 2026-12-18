@@ -16,7 +16,7 @@
     "express": "^4.17.1",
     "express-rate-limit": "^8.7.6",
     "googleapis": "^144.0.0",
-    "helmet": "^9.0.0",
+    "helmet": "^8.3.1",
     "jose": "^6.3.1",
     "mongoose": "^6.0.0",
     "nodemon": "^3.1.11",

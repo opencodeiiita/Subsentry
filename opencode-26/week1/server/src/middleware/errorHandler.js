@@ -1,121 +1,86 @@
-export class AppError extends Error {
-  constructor(message, statusCode = 500, code = 'INTERNAL_SERVER_ERROR', details = undefined) {
-    super(message);
-    this.name = 'AppError';
-    this.statusCode = statusCode;
-    this.code = code;
-    this.details = details;
-    this.isOperational = statusCode >= 400 && statusCode < 500;
-  }
-}
+import mongoose from 'mongoose';
 
-export const asyncHandler = (fn) => (req, res, next) => {
-  Promise.resolve(fn(req, res, next)).catch(next);
+const isProduction = () => process.env.NODE_ENV === 'production';
+
+const send = (res, status, code, message, extra) =>
+  res.status(status).json({ success: false, error: { code, message, ...extra } });
+
+/** Unknown routes get JSON instead of Express's default HTML page. */
+export const notFoundHandler = (req, res) => {
+  send(res, 404, 'NOT_FOUND', `Route ${req.method} ${req.path} not found.`);
 };
 
-export const notFoundHandler = (req, _res, next) => {
-  next(new AppError(`Route not found: ${req.method} ${req.originalUrl}`, 404, 'NOT_FOUND'));
-};
-
-function normalizeError(err) {
-  if (err?.name === 'ValidationError') {
-    const details = Object.values(err.errors || {}).map((item) => ({
-      field: item.path || 'unknown',
-      message: item.message || 'Invalid value',
-    }));
-    return {
-      statusCode: 400,
-      code: 'VALIDATION_ERROR',
-      error: 'Validation failed',
-      ...(details.length > 0 ? { details } : {}),
-    };
-  }
-
-  if (err?.name === 'CastError') {
-    return {
-      statusCode: 400,
-      code: 'INVALID_ID',
-      error: `Invalid ${err.path || 'parameter'} format`,
-    };
-  }
-
-  if (err?.code === 11000) {
-    return {
-      statusCode: 409,
-      code: 'DUPLICATE_RESOURCE',
-      error: 'Duplicate resource value',
-    };
-  }
-
-  if (
-    err?.type === 'entity.parse.failed' ||
-    (err instanceof SyntaxError && (err?.status === 400 || err?.statusCode === 400) && 'body' in err)
-  ) {
-    return {
-      statusCode: 400,
-      code: 'INVALID_JSON',
-      error: 'Malformed JSON request body',
-    };
-  }
-
-  if (err?.type === 'entity.too.large' || err?.status === 413 || err?.statusCode === 413) {
-    return {
-      statusCode: 413,
-      code: 'PAYLOAD_TOO_LARGE',
-      error: 'Request payload exceeds allowed size limit',
-    };
-  }
-
-  const candidateStatus = Number(err?.statusCode ?? err?.status);
-  if (
-    err?.isOperational ||
-    (Number.isInteger(candidateStatus) && candidateStatus >= 400 && candidateStatus < 500)
-  ) {
-    return {
-      statusCode: candidateStatus || 400,
-      code: err?.code || 'REQUEST_ERROR',
-      error: err?.message || 'Request failed',
-      ...(err?.details ? { details: err.details } : {}),
-    };
-  }
-
-  return {
-    statusCode: 500,
-    code: 'INTERNAL_SERVER_ERROR',
-    error: 'Internal server error',
-    isUnexpected: true,
-  };
-}
-
-export const errorHandler = (err, req, res, next) => {
+/**
+ * Last middleware in the chain. Turns any thrown or forwarded error into
+ * `{ success: false, error: { code, message } }` and never leaks a stack trace in production.
+ */
+// Express recognises error handlers by their four arguments, so `_next` must stay.
+// eslint-disable-next-line no-unused-vars
+export const errorHandler = (err, req, res, _next) => {
   if (res.headersSent) {
-    return next(err);
+    return req.socket.destroy();
   }
 
-  const isProd = process.env.NODE_ENV === 'production';
-  const normalized = normalizeError(err);
-
-  if (normalized.isUnexpected) {
-    console.error('[ErrorHandler]', {
-      method: req.method,
-      path: req.originalUrl,
-      message: err?.message,
-      ...(isProd ? {} : { stack: err?.stack }),
-    });
+  if (err instanceof mongoose.Error.ValidationError) {
+    const fields = Object.values(err.errors).map((e) => ({ field: e.path, message: e.message }));
+    return send(res, 400, 'VALIDATION_ERROR', 'Some fields are invalid.', { fields });
   }
 
-  const payload = {
-    success: false,
-    error: normalized.error,
-    message: normalized.error,
-    code: normalized.code,
-  };
-
-  if (normalized.details) {
-    payload.details = normalized.details;
-  } else if (normalized.isUnexpected && !isProd && err?.message) {
-    payload.details = err.message;
+  if (err instanceof mongoose.Error.CastError) {
+    return send(res, 400, 'INVALID_ID', `Invalid value for ${err.path}.`);
   }
 
-  return res.status(normalized.statusCode).json(payload);
+  // Malformed JSON body (thrown by express.json()).
+  if (err.type === 'entity.parse.failed') {
+    return send(res, 400, 'INVALID_JSON', 'Request body is not valid JSON.');
+  }
+
+  if (err.type === 'entity.too.large') {
+    return send(res, 413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
+  }
+
+  if (err.message === 'Not allowed by CORS') {
+    return send(res, 403, 'CORS_FORBIDDEN', 'This origin is not allowed.');
+  }
+
+  const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+
+  if (status >= 500) {
+    console.error(`[${req.method} ${req.originalUrl}]`, err);
+  }
+
+  // Client errors keep their message; server errors hide internals in production.
+  const message =
+    status < 500 || !isProduction() ? err.message || 'Something went wrong.' : 'Something went wrong. Please try again later.';
+  const extra = isProduction() ? undefined : { stack: err.stack };
+
+  return send(res, status, status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR', message, extra);
+};
+
+/**
+ * Express 4 does not catch errors from async handlers: a rejected promise leaves the
+ * request hanging. Wrap every route handler of a router so both thrown errors and
+ * rejected promises reach `errorHandler`.
+ */
+export const forwardAsyncErrors = (router) => {
+  for (const layer of router.stack) {
+    if (layer.route) {
+      for (const routeLayer of layer.route.stack) {
+        const handler = routeLayer.handle;
+        routeLayer.handle = function forwardErrors(req, res, next) {
+          try {
+            const result = handler.call(this, req, res, next);
+            if (result && typeof result.catch === 'function') {
+              result.catch(next);
+            }
+          } catch (err) {
+            next(err);
+          }
+        };
+      }
+    } else if (layer.handle?.stack) {
+      forwardAsyncErrors(layer.handle);
+    }
+  }
+  return router;
 };
