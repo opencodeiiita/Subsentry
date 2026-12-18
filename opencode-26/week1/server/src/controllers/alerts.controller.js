@@ -8,7 +8,10 @@ import { SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
  */
 export const getRules = async (req, res) => {
     try {
-        const userId = req.user.id;
+        const userId = req.user?.id;
+        if (!userId) {
+            return res.status(401).json({ message: 'Unauthorized' });
+        }
         let rules = await AlertRule.findOne({ userId });
 
         if (!rules) {
@@ -34,7 +37,10 @@ export const getRules = async (req, res) => {
  */
 export const updateRules = async (req, res) => {
     try {
-        const userId = req.user.id;
+        const userId = req.user?.id;
+        if (!userId) {
+            return res.status(401).json({ message: 'Unauthorized' });
+        }
         const { daysBefore, channels, enabled } = req.body;
 
         // Validation
@@ -67,7 +73,10 @@ export const updateRules = async (req, res) => {
  */
 export const getUpcoming = async (req, res) => {
     try {
-        const userId = req.user.id;
+        const userId = req.user?.id;
+        if (!userId) {
+            return res.status(401).json({ message: 'Unauthorized' });
+        }
 
         // 1. Get Rules (or default)
         const rules = await AlertRule.findOne({ userId });
