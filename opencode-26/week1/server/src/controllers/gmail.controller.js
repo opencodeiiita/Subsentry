@@ -15,6 +15,15 @@ import { saveEmailSubscriptions, saveCandidates } from '../services/subscription
 // In-memory state store for CSRF protection (use Redis in production)
 const stateStore = new Map();
 
+function getClientRedirectBaseUrl() {
+    const raw = process.env.CLIENT_URL || '';
+    const firstOrigin = raw
+        .split(',')
+        .map((entry) => entry.trim().replace(/\/+$/, ''))
+        .find(Boolean);
+    return firstOrigin || 'http://localhost:3000';
+}
+
 /**
  * Initiate Gmail OAuth flow
  * GET /api/gmail/auth
@@ -74,6 +83,8 @@ export const handleCallback = async (req, res) => {
         const { code, state, error } = req.query;
 
         console.log('[Gmail OAuth] Callback received:', { code: !!code, state: !!state, error });
+
+        const clientBaseUrl = getClientRedirectBaseUrl();
 
         // Handle user denial
         if (error === 'access_denied') {
