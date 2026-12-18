@@ -1,3 +1,4 @@
+import 'express-async-errors';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
@@ -33,7 +34,11 @@ const corsOptions = {
   credentials: true,
 };
 
-const app = express();
+function clientOrigins() {
+  const configured = process.env.CLIENT_URL?.trim();
+  if (!configured) {
+    return process.env.NODE_ENV === 'production' ? [] : ['http://localhost:3000'];
+  }
 
 app.set('trust proxy', 1);
 app.use(helmet());
@@ -41,9 +46,16 @@ app.use(cors(corsOptions));
 app.use(express.json({ limit: '1mb' }));
 app.use(attachUser);
 
-app.get('/', (_, res) => {
-  res.send('SubSentry API running');
-});
+  if (!urls.length) throw new Error('CLIENT_URL must include at least one origin');
+  return urls.map((url) => {
+    const { protocol, origin, username, password, pathname, search, hash } = new URL(url);
+    if (!['http:', 'https:'].includes(protocol) || url.includes('*') ||
+        username || password || pathname !== '/' || search || hash) {
+      throw new Error('CLIENT_URL must contain HTTP or HTTPS origins');
+    }
+    return origin;
+  });
+}
 
 app.use('/api', apiLimiter);
 app.use(['/api/gmail/auth', '/api/gmail/callback'], gmailAuthLimiter);
@@ -57,4 +69,32 @@ app.use('/api/alerts', forwardAsyncErrors(alertsRoutes));
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-export default app;
+  app.use(helmet());
+  app.use(cors({
+    origin(origin, callback) {
+      // Non-browser requests and OAuth redirects may have no Origin header.
+      if (origin === undefined) return callback(null, false);
+      if (origins.includes(origin)) return callback(null, true);
+      callback(Object.assign(new Error('Origin not allowed'), { status: 403 }));
+    },
+  }));
+
+  app.use('/api', createRateLimiter('API_RATE_LIMIT_MAX', 100));
+  app.use('/api/gmail', createRateLimiter('GMAIL_RATE_LIMIT_MAX', 10));
+  app.use(express.json());
+  app.use(attachUser);
+
+  app.get('/', (_, res) => {
+    res.send('SubSentry API running');
+  });
+
+  app.use('/api/subscriptions', subscriptionRoutes);
+  app.use('/api/gmail', gmailRoutes);
+  app.use('/api/analytics', analyticsRoutes);
+  app.use('/api/alerts', alertsRoutes);
+  app.use(errorHandler);
+
+  return app;
+}
+
+export default createApp();
