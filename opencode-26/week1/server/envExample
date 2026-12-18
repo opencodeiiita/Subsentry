@@ -33,5 +33,11 @@ TOKEN_ENCRYPTION_KEY_PREVIOUS=
 # See docs/SECURITY_KEY_ROTATION.md
 TOKEN_ENCRYPTION_KEY_PREVIOUS=
 
-# Frontend URL for OAuth redirects
+# Comma-separated frontend origins. The first is used for Gmail OAuth redirects.
+# Without this in production, requests with an Origin header and Gmail sign-in are blocked.
 CLIENT_URL=http://localhost:3000
+
+# Per-IP request limits per 15 minutes. Gmail requests count toward both limits.
+# Test and development skip each limit unless its override is set.
+# API_RATE_LIMIT_MAX=100
+# GMAIL_RATE_LIMIT_MAX=10
