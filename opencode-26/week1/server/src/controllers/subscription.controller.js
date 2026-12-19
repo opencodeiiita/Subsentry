@@ -1,5 +1,5 @@
 import { Subscription } from '../models/Subscription.js';
-import { validateSubscriptionPayload } from '../validators/subscription.validator.js';
+import { validateSubscriptionInput } from '../validators/subscription.validator.js';
 import { calculateMonthlySpend, calculateYearlySpend } from '../services/subscriptionMetrics.js';
 
 export const createSubscription = async (req, res, next) => {
@@ -10,13 +10,13 @@ export const createSubscription = async (req, res, next) => {
       return res.status(401).json({ message: 'Unauthorized' });
     }
 
-    const { value, errors } = validateSubscriptionPayload(req.body);
-    if (errors.length > 0) {
+    const { valid, data, errors } = validateSubscriptionInput(req.body);
+    if (!valid) {
       return res.status(400).json({ message: errors[0].message, errors });
     }
 
     const subscription = new Subscription({
-      ...value,
+      ...data,
       userId,
     });
 
