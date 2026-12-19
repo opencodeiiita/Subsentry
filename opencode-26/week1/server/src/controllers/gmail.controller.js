@@ -1,3 +1,4 @@
+import { OAuthState } from '../models/OAuthState.js';
 import { GmailToken } from '../models/GmailToken.js';
 import {
     generateAuthUrl,
@@ -12,17 +13,7 @@ import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
 import { saveEmailSubscriptions, saveCandidates } from '../services/subscriptionSaver.js';
 
-// In-memory state store for CSRF protection (use Redis in production)
-const stateStore = new Map();
-
-function getClientRedirectBaseUrl() {
-    const raw = process.env.CLIENT_URL || '';
-    const firstOrigin = raw
-        .split(',')
-        .map((entry) => entry.trim().replace(/\/+$/, ''))
-        .find(Boolean);
-    return firstOrigin || 'http://localhost:3000';
-}
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 /**
  * Initiate Gmail OAuth flow
@@ -43,18 +34,7 @@ export const initiateAuth = async (req, res) => {
 
         // Generate state for CSRF protection
         const state = generateState();
-        stateStore.set(state, {
-            userId: req.user.id,
-            timestamp: Date.now(),
-        });
-
-        // Clean up old states (older than 10 minutes)
-        const tenMinutesAgo = Date.now() - 10 * 60 * 1000;
-        for (const [key, value] of stateStore.entries()) {
-            if (value.timestamp < tenMinutesAgo) {
-                stateStore.delete(key);
-            }
-        }
+        await OAuthState.create({ state, userId: req.user.id, expiresAt: new Date(Date.now() + OAUTH_STATE_TTL_MS) });
 
         const authUrl = generateAuthUrl(state);
 
@@ -84,34 +64,25 @@ export const handleCallback = async (req, res) => {
 
         console.log('[Gmail OAuth] Callback received:', { code: !!code, state: !!state, error });
 
-        const clientBaseUrl = getClientRedirectBaseUrl();
-
-        // Handle user denial
-        if (error === 'access_denied') {
-            return res.redirect(
-                `${req.app.locals.clientUrl}/settings?gmail=denied`
-            );
+        if (typeof state !== 'string' || !state) {
+            return res.redirect(`${req.app.locals.clientUrl}/settings?gmail=error&message=invalid_state`);
         }
 
-        if (!code || !state) {
-            console.log('[Gmail OAuth] Missing params:', { code: !!code, state: !!state });
-            return res.redirect(
-                `${req.app.locals.clientUrl}/settings?gmail=error&message=missing_params`
-            );
-        }
-
-        // Validate state for CSRF protection
-        const stateData = stateStore.get(state);
-        console.log('[Gmail OAuth] State validation:', { stateExists: !!stateData, storeSize: stateStore.size });
-
+        // TTL cleanup is asynchronous; enforce expiry when consuming the state.
+        const stateData = await OAuthState.findOneAndDelete({ state, expiresAt: { $gt: new Date() } });
         if (!stateData) {
-            return res.redirect(
-                `${req.app.locals.clientUrl}/settings?gmail=error&message=invalid_state`
-            );
+            return res.redirect(`${req.app.locals.clientUrl}/settings?gmail=error&message=invalid_state`);
+        }
+
+        if (error === 'access_denied') {
+            return res.redirect(`${req.app.locals.clientUrl}/settings?gmail=denied`);
+        }
+
+        if (typeof code !== 'string' || !code) {
+            return res.redirect(`${req.app.locals.clientUrl}/settings?gmail=error&message=missing_params`);
         }
 
         const { userId } = stateData;
-        stateStore.delete(state);
 
         console.log('[Gmail OAuth] Exchanging code for tokens...');
         // Exchange code for tokens
