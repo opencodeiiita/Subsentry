@@ -1,4 +1,5 @@
 import { GmailToken } from '../models/GmailToken.js';
+import { OAuthState, OAUTH_STATE_TTL_MS } from '../models/OAuthState.js';
 import {
     generateAuthUrl,
     exchangeCodeForTokens,
@@ -12,16 +13,37 @@ import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
 import { saveEmailSubscriptions, saveCandidates } from '../services/subscriptionSaver.js';
 
-// In-memory state store for CSRF protection (use Redis in production)
-const stateStore = new Map();
+const DEFAULT_CLIENT_URL = 'http://localhost:3000';
 
-function getClientRedirectBaseUrl() {
-    const raw = process.env.CLIENT_URL || '';
+function getClientRedirectBaseUrl(appClientUrl) {
+    const raw = appClientUrl || process.env.CLIENT_URL || '';
     const firstOrigin = raw
         .split(',')
         .map((entry) => entry.trim().replace(/\/+$/, ''))
         .find(Boolean);
-    return firstOrigin || 'http://localhost:3000';
+
+    if (!firstOrigin) {
+        return DEFAULT_CLIENT_URL;
+    }
+
+    try {
+        const parsed = new URL(firstOrigin);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return DEFAULT_CLIENT_URL;
+        }
+        return parsed.origin;
+    } catch {
+        return DEFAULT_CLIENT_URL;
+    }
+}
+
+function buildClientSettingsRedirect(appClientUrl, params) {
+    const baseOrigin = getClientRedirectBaseUrl(appClientUrl);
+    const redirectUrl = new URL('/settings', baseOrigin);
+    for (const [key, value] of Object.entries(params)) {
+        redirectUrl.searchParams.set(key, String(value));
+    }
+    return redirectUrl.toString();
 }
 
 /**
@@ -41,20 +63,15 @@ export const initiateAuth = async (req, res) => {
             return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
         }
 
-        // Generate state for CSRF protection
+        // Generate and persist state for CSRF protection across restarts/instances
         const state = generateState();
-        stateStore.set(state, {
-            userId: req.user.id,
-            timestamp: Date.now(),
-        });
+        const expiresAt = new Date(Date.now() + OAUTH_STATE_TTL_MS);
 
-        // Clean up old states (older than 10 minutes)
-        const tenMinutesAgo = Date.now() - 10 * 60 * 1000;
-        for (const [key, value] of stateStore.entries()) {
-            if (value.timestamp < tenMinutesAgo) {
-                stateStore.delete(key);
-            }
-        }
+        await OAuthState.create({
+            state,
+            userId: req.user.id,
+            expiresAt,
+        });
 
         const authUrl = generateAuthUrl(state);
 
@@ -79,43 +96,45 @@ export const handleCallback = async (req, res) => {
         return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
     }
 
+    const appClientUrl = req.app.locals.clientUrl;
+
     try {
         const { code, state, error } = req.query;
 
         console.log('[Gmail OAuth] Callback received:', { code: !!code, state: !!state, error });
 
-        const clientBaseUrl = getClientRedirectBaseUrl();
-
         // Handle user denial
         if (error === 'access_denied') {
             return res.redirect(
-                `${req.app.locals.clientUrl}/settings?gmail=denied`
+                buildClientSettingsRedirect(appClientUrl, { gmail: 'denied' })
             );
         }
 
-        if (!code || !state) {
-            console.log('[Gmail OAuth] Missing params:', { code: !!code, state: !!state });
+        if (typeof code !== 'string' || !code.trim() || typeof state !== 'string' || !state.trim()) {
+            console.log('[Gmail OAuth] Missing or invalid params:', { code: !!code, state: !!state });
             return res.redirect(
-                `${req.app.locals.clientUrl}/settings?gmail=error&message=missing_params`
+                buildClientSettingsRedirect(appClientUrl, { gmail: 'error', message: 'missing_params' })
             );
         }
 
-        // Validate state for CSRF protection
-        const stateData = stateStore.get(state);
-        console.log('[Gmail OAuth] State validation:', { stateExists: !!stateData, storeSize: stateStore.size });
+        // Atomically consume state for CSRF protection (single-use, unexpired)
+        const stateData = await OAuthState.findOneAndDelete({
+            state: state.trim(),
+            expiresAt: { $gt: new Date() },
+        });
+        console.log('[Gmail OAuth] State validation:', { stateExists: !!stateData });
 
         if (!stateData) {
             return res.redirect(
-                `${req.app.locals.clientUrl}/settings?gmail=error&message=invalid_state`
+                buildClientSettingsRedirect(appClientUrl, { gmail: 'error', message: 'invalid_state' })
             );
         }
 
         const { userId } = stateData;
-        stateStore.delete(state);
 
         console.log('[Gmail OAuth] Exchanging code for tokens...');
         // Exchange code for tokens
-        const tokens = await exchangeCodeForTokens(code);
+        const tokens = await exchangeCodeForTokens(code.trim());
         console.log('[Gmail OAuth] Tokens received:', {
             hasAccessToken: !!tokens.access_token,
             hasRefreshToken: !!tokens.refresh_token
@@ -123,7 +142,7 @@ export const handleCallback = async (req, res) => {
 
         if (!tokens.access_token || !tokens.refresh_token) {
             return res.redirect(
-                `${req.app.locals.clientUrl}/settings?gmail=error&message=token_exchange_failed`
+                buildClientSettingsRedirect(appClientUrl, { gmail: 'error', message: 'token_exchange_failed' })
             );
         }
 
@@ -156,13 +175,13 @@ export const handleCallback = async (req, res) => {
 
         console.log('[Gmail OAuth] Success! Redirecting...');
         res.redirect(
-            `${req.app.locals.clientUrl}/settings?gmail=success`
+            buildClientSettingsRedirect(appClientUrl, { gmail: 'success' })
         );
     } catch (error) {
         console.error('[Gmail OAuth] ERROR:', error.message);
         console.error('[Gmail OAuth] Stack:', error.stack);
         res.redirect(
-            `${req.app.locals.clientUrl}/settings?gmail=error&message=callback_failed`
+            buildClientSettingsRedirect(appClientUrl, { gmail: 'error', message: 'callback_failed' })
         );
     }
 };
