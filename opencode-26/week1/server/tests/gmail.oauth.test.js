@@ -1,6 +1,5 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
 import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import mongoose from 'mongoose';
 import request from 'supertest';
@@ -53,6 +52,26 @@ describe('Gmail OAuth state integration', () => {
     return new URL(response.body.authUrl).searchParams.get('state');
   };
 
+  it.each([
+    ['short', '0'.repeat(63)],
+    ['long', '0'.repeat(65)],
+    ['non-hex', 'z'.repeat(64)],
+    ['uppercase', 'A'.repeat(64)],
+  ])('rejects %s state on a direct model write', async (_, state) => {
+    await expect(
+      OAuthState.create({ state, userId: 'user-1', expiresAt: new Date() }),
+    ).rejects.toMatchObject({ name: 'ValidationError', errors: { state: expect.anything() } });
+    expect(await OAuthState.countDocuments()).toBe(0);
+  });
+
+  it('enforces uniqueness on a second write for another user', async () => {
+    const state = await initiate(makeApp());
+    await expect(
+      OAuthState.create({ state, userId: 'user-2', expiresAt: new Date(Date.now() + 600000) }),
+    ).rejects.toMatchObject({ code: 11000 });
+    expect((await OAuthState.findOne({ state })).userId).toBe('user-1');
+  });
+
   it('stores a ten-minute state with unique and TTL indexes', async () => {
     const before = Date.now();
     const state = await initiate(makeApp());
@@ -68,6 +87,21 @@ describe('Gmail OAuth state integration', () => {
         expect.objectContaining({ key: { expiresAt: 1 }, expireAfterSeconds: 0 }),
       ]),
     );
+  });
+
+  it('rejects a second code for a completed sign-in and preserves other pending states', async () => {
+    const app = makeApp();
+    const state = await initiate(app);
+    const pending = await initiate(app);
+    const callback = (code) => request(app).get('/api/gmail/callback').query({ state, code });
+    expect((await callback('first')).headers.location).toBe(
+      'https://client.example/settings?gmail=success',
+    );
+    expect((await callback('second')).headers.location).toBe(
+      'https://client.example/settings?gmail=error&message=invalid_state',
+    );
+    expect(exchangeCodeForTokens).toHaveBeenCalledTimes(1);
+    expect(await OAuthState.exists({ state: pending })).toBeTruthy();
   });
 
   it('consumes one state only once under concurrent callbacks', async () => {
@@ -145,28 +179,56 @@ describe('Gmail OAuth state integration', () => {
     expect(exchangeCodeForTokens).not.toHaveBeenCalled();
   });
 
-  it('completes sign-in after the issuing process exits and rejects replay', async () => {
-    const fixture = fileURLToPath(new URL('./oauth-process.fixture.js', import.meta.url));
-    const { stdout: state } = await promisify(execFile)(process.execPath, [fixture], {
-      env: {
-        ...process.env,
-        TEST_MONGO_URI: mongo.getUri(),
-        GOOGLE_CLIENT_ID: 'test-client',
-        GOOGLE_CLIENT_SECRET: 'test-secret',
-      },
-    });
-    expect(state).toMatch(/^[a-f0-9]{64}$/);
-    const app = makeApp();
-    const callback = () => request(app).get('/api/gmail/callback').query({ state, code: 'code' });
-    expect((await callback()).headers.location).toBe(
-      'https://client.example/settings?gmail=success',
-    );
-    expect(await GmailToken.findOne({ userId: 'restart-user' })).toBeTruthy();
-    expect((await callback()).headers.location).toBe(
-      'https://client.example/settings?gmail=error&message=invalid_state',
-    );
-    expect(exchangeCodeForTokens).toHaveBeenCalledTimes(1);
-  }, 30000);
+  it.each(['online', 'stopped'])(
+    'completes sign-in on a second server with the issuer %s and rejects replay',
+    async (mode) => {
+      const issuer = fork(new URL('./oauth-process.fixture.js', import.meta.url), [], {
+        env: {
+          ...process.env,
+          TEST_MONGO_URI: mongo.getUri(),
+          GOOGLE_CLIENT_ID: 'test-client',
+          GOOGLE_CLIENT_SECRET: 'test-secret',
+        },
+        execArgv: [],
+      });
+      const exited = once(issuer, 'exit');
+      const stop = async () => {
+        if (issuer.connected) issuer.disconnect();
+        const [code] = await exited;
+        expect(code).toBe(0);
+      };
+      try {
+        const [url] = await Promise.race([
+          once(issuer, 'message'),
+          exited.then(() => {
+            throw new Error('Issuer exited before listening');
+          }),
+        ]);
+        const state = await initiate(url);
+        expect(state).toMatch(/^[a-f0-9]{64}$/);
+        if (mode === 'stopped') await stop();
+
+        const receiver = makeApp();
+        const response = await request(receiver)
+          .get('/api/gmail/callback')
+          .query({ state, code: 'code' });
+        expect(response.headers.location).toBe('https://client.example/settings?gmail=success');
+        expect(await GmailToken.findOne({ userId: 'issuer-user' })).toBeTruthy();
+
+        // A denial exercises the issuer's state lookup without contacting Google.
+        const replay = await request(mode === 'online' ? url : receiver)
+          .get('/api/gmail/callback')
+          .query({ state, error: 'access_denied' });
+        expect(replay.headers.location).toBe(
+          'https://client.example/settings?gmail=error&message=invalid_state',
+        );
+        expect(exchangeCodeForTokens).toHaveBeenCalledTimes(1);
+      } finally {
+        if (issuer.connected) await stop();
+      }
+    },
+    30000,
+  );
 
   it('consumes valid state even when the authorization code is missing', async () => {
     const app = makeApp();
@@ -244,14 +306,12 @@ describe('Gmail OAuth state integration', () => {
       const app = createApp();
       const state = await initiate(app);
       const callback = () =>
-        request(app)
-          .get('/api/gmail/callback')
-          .query({
-            state,
-            code: 'code',
-            redirect_uri: 'https://other.example',
-            next: '//other.example',
-          });
+        request(app).get('/api/gmail/callback').query({
+          state,
+          code: 'code',
+          redirect_uri: 'https://other.example',
+          next: '//other.example',
+        });
       expect((await callback()).headers.location).toBe(
         'https://client.example/settings?gmail=success',
       );

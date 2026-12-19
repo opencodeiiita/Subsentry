@@ -1,4 +1,4 @@
-import { OAuthState } from '../models/OAuthState.js';
+import { OAuthState, stateFormat } from '../models/OAuthState.js';
 import { GmailToken } from '../models/GmailToken.js';
 import {
     generateAuthUrl,
@@ -78,7 +78,7 @@ export const handleCallback = async (req, res) => {
     try {
         const { code, state, error } = req.query;
 
-        if (typeof state !== 'string' || !/^[a-f0-9]{64}$/.test(state)) {
+        if (typeof state !== 'string' || !stateFormat.test(state)) {
             return res.redirect(`${origin}/settings?gmail=error&message=invalid_state`);
         }
 
