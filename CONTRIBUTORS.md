@@ -135,6 +135,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/parvarh26.png?size=80" width="48" alt="parvarh26 avatar"> | **Parv Arhatia** | CSE undergrad who loves building real-world solutions, exploring technology, solving problems, and turning ideas into products. | [@parvarh26](https://github.com/parvarh26) |
 | <img src="https://github.com/bamanjaynil.png?size=80" width="48" alt="bamanjaynil avatar"> | **Jaynil Baman** | 2nd-year B.Tech CSE student at MNNIT Allahabad exploring C++, backend systems, and open-source software. | [@bamanjaynil](https://github.com/bamanjaynil) |
 | <img src="https://github.com/YashAG17.png?size=80" width="48" alt="YashAG17 avatar"> | **Yash Agarwal** | 3rd-year student at LNMIIT interested in backend, app dev and AI/ML. | [@YashAG17](https://github.com/YashAG17) |
+| <img src="https://github.com/partyybhaa.png?size=80" width="48" alt="partyybhaa avatar"> | **Pratibha Khatri** | Second-year ECE student at IIIT Kota, interested in software development, competitive programming and open source. | [@partyybhaa](https://github.com/partyybhaa) |
 
 ---
 
