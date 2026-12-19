@@ -11,9 +11,7 @@ import {
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
 import { saveEmailSubscriptions, saveCandidates } from '../services/subscriptionSaver.js';
-
-// In-memory state store for CSRF protection (use Redis in production)
-const stateStore = new Map();
+import { OAuthState, OAUTH_STATE_TTL_MS } from '../models/OAuthState.js';
 
 function getClientRedirectBaseUrl() {
     const raw = process.env.CLIENT_URL || '';
@@ -41,20 +39,15 @@ export const initiateAuth = async (req, res) => {
             return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
         }
 
-        // Generate state for CSRF protection
+        // Generate state for CSRF protection and persist it durably so the
+        // callback survives restarts and works across instances. The TTL
+        // index removes it automatically after OAUTH_STATE_TTL_MS.
         const state = generateState();
-        stateStore.set(state, {
+        await OAuthState.create({
+            state,
             userId: req.user.id,
-            timestamp: Date.now(),
+            expiresAt: new Date(Date.now() + OAUTH_STATE_TTL_MS),
         });
-
-        // Clean up old states (older than 10 minutes)
-        const tenMinutesAgo = Date.now() - 10 * 60 * 1000;
-        for (const [key, value] of stateStore.entries()) {
-            if (value.timestamp < tenMinutesAgo) {
-                stateStore.delete(key);
-            }
-        }
 
         const authUrl = generateAuthUrl(state);
 
@@ -100,18 +93,20 @@ export const handleCallback = async (req, res) => {
             );
         }
 
-        // Validate state for CSRF protection
-        const stateData = stateStore.get(state);
-        console.log('[Gmail OAuth] State validation:', { stateExists: !!stateData, storeSize: stateStore.size });
+        // Validate state for CSRF protection. findOneAndDelete makes the
+        // state strictly single-use: a replayed or expired token finds nothing.
+        const stateDoc = await OAuthState.findOneAndDelete({
+            state,
+            expiresAt: { $gt: new Date() },
+        });
 
-        if (!stateData) {
+        if (!stateDoc) {
             return res.redirect(
                 `${req.app.locals.clientUrl}/settings?gmail=error&message=invalid_state`
             );
         }
 
-        const { userId } = stateData;
-        stateStore.delete(state);
+        const { userId } = stateDoc;
 
         console.log('[Gmail OAuth] Exchanging code for tokens...');
         // Exchange code for tokens
