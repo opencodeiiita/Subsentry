@@ -1,22 +1,20 @@
 import { Schema, model } from 'mongoose';
 
-export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
-
 const oauthStateSchema = new Schema({
     state: {
         type: String,
         required: true,
-        unique: true,
+        unique: true
     },
-    userId: {
-        type: String,
-        required: true,
+    userId:{
+	type: String,
+	required: true
     },
     expiresAt: {
         type: Date,
         required: true,
-        default: () => new Date(Date.now() + OAUTH_STATE_TTL_MS),
-    },
+	default: () => new Date(Date.now() + 10 * 60 * 1000)
+    }
 });
 
 oauthStateSchema.index(
