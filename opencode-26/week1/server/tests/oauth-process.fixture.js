@@ -1,13 +1,22 @@
 import mongoose from 'mongoose';
-import { initiateAuth, handleCallback } from '../src/controllers/gmail.controller.js';
+import { initiateAuth } from '../src/controllers/gmail.controller.js';
 
-const [mode, state] = process.argv.slice(2);
+// Only the database survives this process. Google is not contacted to build the URL.
 await mongoose.connect(process.env.TEST_MONGO_URI);
-const req = { user: { id: 'restart-user' }, app: { locals: { clientUrl: 'https://client.example' } }, query: { state, error: 'access_denied' } };
-let result;
-const res = { status(code) { this.statusCode = code; return this; }, json(body) { result = { status: this.statusCode || 200, body }; }, redirect(location) { result = { status: 302, location }; } };
-console.log = () => { };
-console.error = () => { };
-if (mode === 'init') await initiateAuth(req, res); else await handleCallback(req, res);
-await mongoose.disconnect();
-process.stdout.write(JSON.stringify(result));
+try {
+  const req = {
+    user: { id: 'restart-user' },
+    app: { locals: { clientUrl: 'https://client.example' } },
+  };
+  const res = {
+    status(code) {
+      throw new Error('OAuth initiation failed with status ' + code);
+    },
+    json({ authUrl }) {
+      process.stdout.write(new URL(authUrl).searchParams.get('state'));
+    },
+  };
+  await initiateAuth(req, res);
+} finally {
+  await mongoose.disconnect();
+}

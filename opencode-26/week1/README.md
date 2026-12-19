@@ -57,11 +57,9 @@ npm test            # Single run (used in CI)
 npm run test:watch  # Watch mode for local development
 ```
 
-The Gmail OAuth state integration tests require a MongoDB server. Set `TEST_MONGO_URI` to a dedicated test instance before running `npm test`; the suite creates and drops a randomly named database. Without it, these integration tests are skipped. CI supplies a MongoDB service.
+The Gmail OAuth tests start a temporary MongoDB server and stop it after the suite. The first run downloads the MongoDB binary. To use an existing local binary, set `MONGOMS_SYSTEM_BINARY` to its path. No running database or Google account is required.
 
-```bash
-TEST_MONGO_URI=mongodb://127.0.0.1:27017 npm test
-```
+Run just these tests with `npm test -- tests/gmail.oauth.test.js`.
 
 ### Frontend Checks (`client/`)
 
