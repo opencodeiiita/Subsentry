@@ -48,15 +48,10 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         throw new Error(reason || 'Stored Gmail token is invalid. Please reconnect Gmail.');
     };
 
-    // Lazily move tokens written with TOKEN_ENCRYPTION_KEY_PREVIOUS or the legacy
-    // (unversioned) format onto the current key, so a rotation needs no migration script.
+    // Save both tokens together after refreshing or reading the access token.
     try {
         const refresh = reencryptIfNeeded(gmailToken.refreshToken);
-        if (refresh.rotated) {
-            gmailToken.refreshToken = refresh.encryptedToken;
-            await gmailToken.save();
-            console.log('[Gmail] Re-encrypted refresh token with the current key');
-        }
+        if (refresh.rotated) gmailToken.refreshToken = refresh.encryptedToken;
     } catch (error) {
         if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
             return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
@@ -103,10 +98,8 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
     try {
         const result = reencryptIfNeeded(gmailToken.accessToken);
         accessToken = result.plaintext;
-        if (result.rotated) {
-            gmailToken.accessToken = result.encryptedToken;
-            await gmailToken.save();
-        }
+        if (result.rotated) gmailToken.accessToken = result.encryptedToken;
+        if (gmailToken.isModified()) await gmailToken.save();
     } catch (error) {
         if (
             error?.message?.includes('Invalid encrypted token') ||
