@@ -72,7 +72,7 @@ export const initiateAuth = async (req, res) => {
             });
         }
 
-        if (!req.app.locals.clientUrl) {
+        if (!req.app?.locals?.clientUrl) {
             return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
         }
 

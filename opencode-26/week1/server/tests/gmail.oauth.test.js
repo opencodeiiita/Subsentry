@@ -371,5 +371,45 @@ describe('Durable Gmail OAuth State Store (#485)', () => {
     expect(fallbackRes.headers.location).toBe(
       'http://localhost:3000/settings?gmail=error&message=invalid_state'
     );
+
+    // Credentialed CLIENT_URL values are rejected safely
+    vi.stubEnv('CLIENT_URL', 'https://attacker:secret@evil.example');
+    app.locals.clientUrl = 'https://attacker:secret@evil.example';
+    const credentialedRes = await request(app)
+      .get('/api/gmail/callback')
+      .query({ code: 'auth-code', state: 'nonexistent-state' });
+
+    expect(credentialedRes.status).toBe(302);
+    expect(credentialedRes.headers.location).toBe(
+      'http://localhost:3000/settings?gmail=error&message=invalid_state'
+    );
+  });
+
+  it('requires authentication on initiateAuth and guards missing clientUrl or callback params', async () => {
+    const { app } = await bootAppInstance();
+
+    const unauthRes = await request(app).get('/api/gmail/auth');
+    expect(unauthRes.status).toBe(401);
+    expect(persistentStateCollection.size).toBe(0);
+
+    const deniedRes = await request(app)
+      .get('/api/gmail/callback')
+      .query({ error: 'access_denied', redirect: 'https://evil.example' });
+    expect(deniedRes.status).toBe(302);
+    expect(deniedRes.headers.location).toBe('http://localhost:3000/settings?gmail=denied');
+
+    const missingCodeRes = await request(app)
+      .get('/api/gmail/callback')
+      .query({ state: 'some-nonempty-state' });
+    expect(missingCodeRes.status).toBe(302);
+    expect(missingCodeRes.headers.location).toBe(
+      'http://localhost:3000/settings?gmail=error&message=missing_params'
+    );
+
+    app.locals.clientUrl = '';
+    const unavailableRes = await request(app)
+      .get('/api/gmail/callback')
+      .query({ code: 'abc', state: 'def' });
+    expect(unavailableRes.status).toBe(503);
   });
 });

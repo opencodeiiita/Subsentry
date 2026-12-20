@@ -9,11 +9,13 @@ const oauthStateSchema = new Schema(
             required: true,
             unique: true,
             index: true,
+            trim: true,
         },
         userId: {
             type: String,
             required: true,
             index: true,
+            trim: true,
         },
         expiresAt: {
             type: Date,
