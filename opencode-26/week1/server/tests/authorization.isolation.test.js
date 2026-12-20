@@ -1,69 +1,69 @@
-import crypto from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { exportSPKI, generateKeyPair, SignJWT } from 'jose';
 import mongoose from 'mongoose';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
 import app from '../src/app.js';
-import { AlertRule } from '../src/models/AlertRule.js';
-import { GmailToken } from '../src/models/GmailToken.js';
 import { Subscription } from '../src/models/Subscription.js';
 import { SubscriptionCandidate } from '../src/models/SubscriptionCandidate.js';
-import { clearDb, startDb, stopDb } from './helpers/testDb.js';
+import { AlertRule } from '../src/models/AlertRule.js';
+import { GmailToken } from '../src/models/GmailToken.js';
+import { startDb, stopDb } from './helpers/testDb.js';
+import { decryptToken, encryptToken, refreshAccessToken, searchEmails } from '../src/config/gmail.config.js';
 
-// Only the two calls that would leave the machine are replaced.
 vi.mock('../src/config/gmail.config.js', async (importOriginal) => ({
   ...(await importOriginal()),
-  exchangeCodeForTokens: async () => ({ access_token: 'at', refresh_token: 'rt' }),
-  getUserEmail: async () => 'alice@gmail.test',
+  exchangeCodeForTokens: async () => ({ access_token: 'access-a', refresh_token: 'refresh-a' }),
+  getUserEmail: async () => 'a@example.test',
+  refreshAccessToken: vi.fn(),
+  searchEmails: vi.fn(async () => ({ messages: [] })),
 }));
 
-// Tokens go through the real attachUser middleware: real RS256 signatures, no auth mocks.
-const keys = () =>
-  crypto.generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-  });
-const clerk = keys();
-const attacker = keys();
+const A = 'user_alice';
+const B = 'user_bob';
+const tokens = {};
 
-const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-function sign(sub, { key = clerk.privateKey, expiresIn = 300 } = {}) {
+beforeAll(async () => {
+  const { publicKey, privateKey } = await generateKeyPair('RS256');
+  const other = await generateKeyPair('RS256');
+  vi.stubEnv('CLERK_JWT_KEY', await exportSPKI(publicKey));
+  vi.stubEnv('CLERK_SECRET_KEY', undefined);
+  vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'http://localhost:3000');
+  vi.stubEnv('CLERK_CLOCK_SKEW_MS', '5000');
+  vi.stubEnv('TOKEN_ENCRYPTION_KEY', 'ab'.repeat(32));
+  vi.stubEnv('TOKEN_ENCRYPTION_KEY_PREVIOUS', undefined);
+  await startDb();
+
   const now = Math.floor(Date.now() / 1000);
-  const input = `${b64({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })}.${b64({ sub, iat: now - 600, nbf: now - 600, exp: now + expiresIn })}`;
-  return `${input}.${crypto.sign('RSA-SHA256', Buffer.from(input), key).toString('base64url')}`;
+  const sign = (user, key, expiry) => new SignJWT({ azp: 'http://localhost:3000' })
+    .setProtectedHeader({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
+    .setIssuer('https://clerk.example.com')
+    .setSubject(user)
+    .setIssuedAt(now - 120)
+    .setExpirationTime(expiry)
+    .sign(key);
+
+  tokens[A] = await sign(A, privateKey, now + 600);
+  tokens[B] = await sign(B, privateKey, now + 600);
+  tokens.invalid = await sign(A, other.privateKey, now + 600);
+  tokens.expired = await sign(A, privateKey, now - 60);
+}, 120_000);
+
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await stopDb();
+});
+
+function asUser(method, path, user = A) {
+  return request(app)[method](path).set('Authorization', 'Bearer ' + tokens[user]);
 }
 
-const ALICE = 'user_alice';
-const BOB = 'user_bob';
-const as = (user) => ({ Authorization: `Bearer ${sign(user)}` });
-const inDays = (n) => new Date(Date.now() + n * 24 * 60 * 60 * 1000);
-
-const makeSub = (userId, extra = {}) =>
-  Subscription.create({
-    userId,
-    name: `${userId} plan`,
-    amount: 100,
-    billingCycle: 'monthly',
-    category: 'other',
-    renewalDate: inDays(2),
-    ...extra,
-  });
-
-const makeGmail = (userId) =>
-  GmailToken.create({
-    userId,
-    email: `${userId}@gmail.test`,
-    accessToken: 'x',
-    refreshToken: 'y',
-    expiresAt: inDays(1),
-  });
-
-const ENDPOINTS = [
+// The Google callback uses OAuth state instead of a bearer token.
+const item = '/api/subscriptions/' + new mongoose.Types.ObjectId();
+const protectedRoutes = [
   ['get', '/api/subscriptions'],
   ['post', '/api/subscriptions'],
-  ['put', '/api/subscriptions/000000000000000000000000'],
-  ['delete', '/api/subscriptions/000000000000000000000000'],
+  ['put', item],
+  ['delete', item],
   ['get', '/api/analytics/overview'],
   ['get', '/api/alerts/rules'],
   ['post', '/api/alerts/rules'],
@@ -76,181 +76,235 @@ const ENDPOINTS = [
   ['post', '/api/gmail/save'],
 ];
 
-beforeAll(async () => {
-  process.env.CLERK_JWT_KEY = clerk.publicKey;
-  delete process.env.CLERK_SECRET_KEY;
-  delete process.env.CLERK_AUTHORIZED_PARTIES;
-  process.env.TOKEN_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
-  process.env.GOOGLE_CLIENT_ID = 'test-client';
-  process.env.GOOGLE_CLIENT_SECRET = 'test-secret';
-  process.env.GOOGLE_REDIRECT_URI = 'http://localhost:5000/api/gmail/callback';
-  await startDb();
-}, 180_000); // the first run downloads the MongoDB binary
-
-beforeEach(clearDb);
-afterAll(stopDb);
-
-describe.each(ENDPOINTS)('%s %s without valid credentials', (method, path) => {
-  const cases = [
-    ['no token', {}],
-    ['a malformed header', { Authorization: 'Basic abc' }],
-    ['garbage as a token', { Authorization: 'Bearer not-a-jwt' }],
-    ['a forged signature', { Authorization: `Bearer ${sign(ALICE, { key: attacker.privateKey })}` }],
-    ['an expired token', { Authorization: `Bearer ${sign(ALICE, { expiresIn: -120 })}` }],
-    ['a spoofed x-user-id', { 'x-user-id': ALICE }],
-  ];
-
-  it.each(cases)('returns 401 for %s', async (_label, headers) => {
-    const res = await request(app)[method](path).set(headers);
-    expect(res.status).toBe(401);
+describe.each(protectedRoutes)('%s %s', (method, path) => {
+  it.each([
+    ['missing', 'UNAUTHORIZED'],
+    ['malformed', 'INVALID_AUTH_HEADER'],
+    ['invalid', 'INVALID_TOKEN'],
+    ['expired', 'TOKEN_EXPIRED'],
+  ])('rejects %s credentials', async (kind, code) => {
+    const req = request(app)[method](path).set('x-user-id', B);
+    if (kind === 'malformed') req.set('Authorization', 'Basic example');
+    if (tokens[kind]) req.set('Authorization', 'Bearer ' + tokens[kind]);
+    const { body } = await req.expect(401);
+    // Gmail handlers return their own generic authentication message.
+    if (!path.startsWith('/api/gmail/')) expect(body.error.code).toBe(code);
   });
 });
 
-describe('subscriptions', () => {
-  it('lists and totals only the caller\'s records', async () => {
-    await makeSub(ALICE, { amount: 10 });
-    await makeSub(BOB, { amount: 999 });
-
-    const res = await request(app).get('/api/subscriptions').set(as(ALICE));
-
-    expect(res.status).toBe(200);
-    expect(res.body.data.map((s) => s.userId)).toEqual([ALICE]);
-    expect(res.body.meta.monthlySpend).toBe(10);
-  });
-
-  it('cannot update another user\'s record', async () => {
-    const bobs = await makeSub(BOB);
-
-    const res = await request(app)
-      .put(`/api/subscriptions/${bobs.id}`)
-      .set(as(ALICE))
-      .send({ name: 'taken', amount: 1 });
-
-    expect(res.status).toBe(404);
-    const after = await Subscription.findById(bobs.id).lean();
-    expect(after).toMatchObject({ name: `${BOB} plan`, amount: 100, userId: BOB });
-  });
-
-  it('cannot delete another user\'s record', async () => {
-    const bobs = await makeSub(BOB);
-
-    const res = await request(app).delete(`/api/subscriptions/${bobs.id}`).set(as(ALICE));
-
-    expect(res.status).toBe(404);
-    expect(await Subscription.exists({ _id: bobs.id })).toBeTruthy();
-  });
-
-  it.each(['put', 'delete'])('%s answers the same for a foreign id and a missing id', async (method) => {
-    const bobs = await makeSub(BOB);
-    const missingId = new mongoose.Types.ObjectId().toString();
-
-    const foreign = await request(app)[method](`/api/subscriptions/${bobs.id}`).set(as(ALICE)).send({});
-    const missing = await request(app)[method](`/api/subscriptions/${missingId}`).set(as(ALICE)).send({});
-
-    expect([foreign.status, foreign.body]).toEqual([missing.status, missing.body]);
-  });
-
-  it.each(['put', 'delete'])('%s rejects a malformed id without a 500', async (method) => {
-    const res = await request(app)[method]('/api/subscriptions/not-an-id').set(as(ALICE)).send({});
-    expect([400, 404]).toContain(res.status);
-  });
-
-  it('answers 400, not 500, to an invalid new subscription', async () => {
-    const res = await request(app).post('/api/subscriptions').set(as(ALICE)).send({ name: 'Netflix' });
-
-    expect(res.status).toBe(400);
-    expect(res.body.errors.map((e) => e.field)).toContain('amount');
-    expect(await Subscription.countDocuments()).toBe(0);
-  });
-
-  it('ignores a userId sent in the body on create and update', async () => {
-    const created = await request(app)
-      .post('/api/subscriptions')
-      .set(as(ALICE))
-      .send({ name: 'Netflix', amount: 5, billingCycle: 'monthly', renewalDate: inDays(5), userId: BOB });
-    expect(created.status).toBe(201);
-    expect(created.body.subscription.userId).toBe(ALICE);
-
-    const id = created.body.subscription._id;
-    await request(app).put(`/api/subscriptions/${id}`).set(as(ALICE)).send({ userId: BOB });
-    expect((await Subscription.findById(id)).userId).toBe(ALICE);
-  });
-});
-
-describe('analytics and alerts', () => {
+describe('signed-in accounts', () => {
   beforeEach(async () => {
-    await makeSub(ALICE, { amount: 10 });
-    await makeSub(BOB, { amount: 999, isTrial: true, category: 'music' });
+    await Promise.all([Subscription, SubscriptionCandidate, AlertRule, GmailToken]
+      .map(model => model.deleteMany({})));
   });
 
-  it('computes the overview from the caller\'s records only', async () => {
-    const res = await request(app).get('/api/analytics/overview').set(as(ALICE));
+  describe('subscriptions', () => {
+    const path = '/api/subscriptions';
+    const plan = { name: 'Music', amount: 12, billingCycle: 'monthly', renewalDate: '2030-03-01' };
+    const rows = () => Subscription.find().sort({ _id: 1 }).lean();
 
-    expect(res.status).toBe(200);
-    expect(res.body.overview).toMatchObject({ monthlySpend: 10, activeCount: 1, trialCount: 0 });
-    expect(res.body.categories.map((c) => c.category)).toEqual(['other']);
-    expect(res.body.trendSeries.at(-1).amount).toBe(10);
-  });
+    it('uses the signed-in owner for new subscriptions and list totals', async () => {
+      await Subscription.create({ ...plan, userId: B, amount: 90 });
+      const created = await asUser('post', path).send({ ...plan, userId: B }).expect(201);
+      const id = created.body.subscription._id;
+      expect(await Subscription.findById(id).lean()).toMatchObject({ userId: A, amount: 12 });
 
-  it('lists only the caller\'s upcoming renewals', async () => {
-    const res = await request(app).get('/api/alerts/upcoming').set(as(ALICE));
+      const { body } = await asUser('get', path).query({ userId: B }).expect(200);
+      expect(body.data).toEqual([expect.objectContaining({ _id: id, userId: A })]);
+      expect(body.meta).toMatchObject({ monthlySpend: 12, yearlySpend: 144 });
+    });
 
-    expect(res.status).toBe(200);
-    expect(res.body.subscriptions.map((s) => s.userId)).toEqual([ALICE]);
-  });
+    it('rejects an invalid creation without writing a record', async () => {
+      await asUser('post', path).send({ ...plan, amount: -1 }).expect(400);
+      expect(await Subscription.countDocuments()).toBe(0);
+    });
 
-  it('keeps alert rules separate, even with a userId in the body', async () => {
-    await AlertRule.create({ userId: BOB, daysBefore: 9 });
+    it('lets the owner update and delete one plan without transferring it or affecting another', async () => {
+      const other = await Subscription.create({ ...plan, userId: B });
+      const mine = await Subscription.create({ ...plan, userId: A });
+      const url = `${path}/${mine.id}`;
+      await asUser('put', url).send({ amount: 18, userId: B }).expect(200);
+      expect(await Subscription.findById(mine.id).lean()).toMatchObject({ amount: 18, userId: A });
+      await asUser('delete', url).expect(200);
+      expect(await rows()).toEqual([other.toObject()]);
+    });
 
-    const mine = await request(app).get('/api/alerts/rules').set(as(ALICE));
-    expect(mine.body.isDefault).toBe(true);
+    it('returns 404 for a direct read of a foreign plan (only list reads are supported)', async () => {
+      const other = await Subscription.create({ ...plan, userId: B });
+      await asUser('get', `${path}/${other.id}`).expect(404);
+    });
 
-    await request(app).post('/api/alerts/rules').set(as(ALICE)).send({ daysBefore: 20, userId: BOB });
+    for (const method of ['put', 'delete']) {
+      function change(id) {
+        const req = asUser(method, `${path}/${id}`);
+        return method === 'put' ? req.send({ amount: 33 }) : req;
+      }
 
-    expect((await AlertRule.findOne({ userId: BOB })).daysBefore).toBe(9);
-    expect((await AlertRule.findOne({ userId: ALICE })).daysBefore).toBe(20);
-  });
-});
+      it(`${method} gives the same response for foreign and missing IDs and leaves both users' plans intact`, async () => {
+        await Subscription.create({ ...plan, userId: A });
+        const other = await Subscription.create({ ...plan, userId: B });
+        const before = await rows();
+        const foreign = await change(other.id).expect(404);
+        const missing = await change(new mongoose.Types.ObjectId()).expect(404);
+        expect(foreign.body).toEqual(missing.body);
+        expect(await rows()).toEqual(before);
+      });
 
-describe('gmail', () => {
-  it('does not show or use another user\'s connection', async () => {
-    await makeGmail(BOB);
-
-    const status = await request(app).get('/api/gmail/status').set(as(ALICE));
-    expect(status.body).toEqual({ success: true, connected: false });
-
-    for (const [method, path] of [['get', '/api/gmail/emails'], ['post', '/api/gmail/parse'], ['post', '/api/gmail/save']]) {
-      const res = await request(app)[method](path).set(as(ALICE)).send({});
-      expect(res.status, path).toBe(400);
-      expect(JSON.stringify(res.body)).not.toContain(BOB);
+      it(`${method} rejects a malformed ID without changing any plan`, async () => {
+        await Subscription.create({ ...plan, userId: A });
+        const before = await rows();
+        await change('not-an-id').expect(400);
+        expect(await rows()).toEqual(before);
+      });
     }
   });
 
-  it('disconnects only the caller', async () => {
-    await makeGmail(BOB);
 
-    const res = await request(app).post('/api/gmail/disconnect').set(as(ALICE)).send({ userId: BOB });
+  describe('analytics and alerts', () => {
+    async function seedRenewals() {
+      const renewalDate = new Date();
+      renewalDate.setDate(renewalDate.getDate() + 2);
+      // Both records predate the entire six-month trend, even on the last day of a month.
+      const common = { billingCycle: 'monthly', renewalDate, createdAt: new Date('2020-01-01') };
+      return Subscription.create([
+        { ...common, userId: B, name: 'Courses', category: 'education', amount: 95, isTrial: true },
+        { ...common, userId: A, name: 'Radio', category: 'music', amount: 12 },
+      ]);
+    }
 
-    expect(res.status).toBe(404);
-    expect(await GmailToken.exists({ userId: BOB })).toBeTruthy();
+    it('scopes totals, category percentages and every month of the trend to the caller', async () => {
+      await seedRenewals();
+      const { body } = await asUser('get', '/api/analytics/overview').expect(200);
+      expect(body.overview).toEqual({ monthlySpend: 12, yearlySpend: 144, activeCount: 1, trialCount: 0 });
+      expect(body.categories).toEqual([
+        expect.objectContaining({ category: 'music', spend: 12, percentage: 100 }),
+      ]);
+      expect(body.trendSeries.map(month => month.amount)).toEqual([12, 12, 12, 12, 12, 12]);
+    });
+
+    it('uses defaults until the caller saves rules and leaves the other account unchanged', async () => {
+      const other = await AlertRule.create({ userId: B, daysBefore: 14, enabled: false });
+      const path = '/api/alerts/rules';
+      const defaults = await asUser('get', path).expect(200);
+      expect(defaults.body).toMatchObject({ isDefault: true, daysBefore: 3, enabled: true });
+
+      const settings = { daysBefore: 5, channels: ['in-app'], enabled: true };
+      await asUser('post', path).send({ ...settings, userId: B }).expect(200);
+      const saved = await asUser('get', path).expect(200);
+      expect(saved.body).toMatchObject({ ...settings, userId: A });
+      expect(await AlertRule.findById(other._id).lean()).toEqual(other.toObject());
+    });
+
+    it('uses the correct alert window and returns only their renewal when both are due', async () => {
+      const [, own] = await seedRenewals();
+      await AlertRule.create([{ userId: B, daysBefore: 1 }, { userId: A, daysBefore: 5 }]);
+      const { body } = await asUser('get', '/api/alerts/upcoming').expect(200);
+      expect(body).toMatchObject({ windowDays: 5, count: 1 });
+      expect(body.subscriptions.map(sub => sub._id)).toEqual([own.id]);
+    });
   });
 
-  it('links the Google account to the user who started OAuth, not to whoever opens the callback', async () => {
-    const start = await request(app).get('/api/gmail/auth').set(as(ALICE));
-    const state = new URL(start.body.authUrl).searchParams.get('state');
 
-    await request(app).get('/api/gmail/callback').query({ code: 'c', state }).set(as(BOB));
+  describe('Gmail isolation', () => {
+    beforeEach(async () => {
+      await GmailToken.create({
+        userId: B,
+        email: 'b@example.test',
+        accessToken: encryptToken('access-b'),
+        refreshToken: encryptToken('refresh-b'),
+        expiresAt: new Date(Date.now() + 3_600_000),
+      });
+    });
 
-    expect(await GmailToken.exists({ userId: ALICE })).toBeTruthy();
-    expect(await GmailToken.exists({ userId: BOB })).toBeFalsy();
-  });
+    it('connects only the user who started the flow and leaves the other mailbox intact', async () => {
+      const before = await GmailToken.findOne({ userId: B }).lean();
+      const status = () => asUser('get', '/api/gmail/status').query({ userId: B }).expect(200);
+      expect((await status()).body.connected).toBe(false);
+      await asUser('post', '/api/gmail/disconnect').send({ userId: B }).expect(404);
 
-  it('saves candidates under the caller, even if the payload names someone else', async () => {
-    const email = { parsed: true, vendorName: 'Netflix', confidenceScore: 90, messageId: 'm1', userId: BOB };
+      const { body } = await asUser('get', '/api/gmail/auth').query({ userId: B }).expect(200);
+      const state = new URL(body.authUrl).searchParams.get('state');
+      expect(state).toBeTruthy();
+      await request(app).get('/api/gmail/callback')
+        .query({ code: 'test-code', state })
+        .expect(302).expect('Location', /gmail=success/);
+      expect((await status()).body).toEqual({
+        success: true, connected: true, email: 'a@example.test', connectedAt: expect.any(String),
+      });
 
-    const res = await request(app).post('/api/gmail/save').set(as(ALICE)).send({ parsedEmails: [email], userId: BOB });
+      await asUser('post', '/api/gmail/disconnect').send({ userId: B }).expect(200);
+      expect(await GmailToken.find().lean()).toEqual([before]);
+    });
 
-    expect(res.body.saved).toBe(1);
-    expect((await SubscriptionCandidate.find().lean()).map((c) => c.userId)).toEqual([ALICE]);
+    function connectAlice() {
+      return GmailToken.create({
+        userId: A,
+        email: 'a@example.test',
+        accessToken: encryptToken('access-a'),
+        refreshToken: encryptToken('refresh-a'),
+        expiresAt: new Date(Date.now() + 3_600_000),
+      });
+    }
+
+    it.each([
+      ['get', 'emails'],
+      ['post', 'parse'],
+      ['post', 'save'],
+    ])('uses the signed-in mailbox for %s /gmail/%s', async (method, route) => {
+      function scan() {
+        const req = asUser(method, '/api/gmail/' + route).query({ userId: B });
+        return method === 'post' ? req.send({ userId: B }) : req;
+      }
+
+      await scan().expect(400);
+      expect(searchEmails).not.toHaveBeenCalled();
+      await connectAlice();
+      await scan().expect(200);
+      expect(searchEmails).toHaveBeenCalledTimes(1);
+      expect(searchEmails.mock.calls[0][0]).toBe('access-a');
+    });
+
+    it('refreshes an expired connection without changing the other mailbox', async () => {
+      const before = await GmailToken.findOne({ userId: B }).lean();
+      const mine = await connectAlice();
+      mine.expiresAt = new Date(0);
+      await mine.save();
+      refreshAccessToken.mockResolvedValueOnce({ access_token: 'renewed-a' });
+
+      await asUser('get', '/api/gmail/emails').expect(200);
+      expect(refreshAccessToken).toHaveBeenCalledWith(mine.refreshToken);
+      expect(searchEmails.mock.calls[0][0]).toBe('renewed-a');
+      expect(decryptToken((await GmailToken.findById(mine.id)).accessToken)).toBe('renewed-a');
+      expect(await GmailToken.findOne({ userId: B }).lean()).toEqual(before);
+    });
+
+    it('rotates only the signed-in mailbox when the encryption key changes', async () => {
+      const before = await GmailToken.findOne({ userId: B }).lean();
+      await connectAlice();
+      vi.stubEnv('TOKEN_ENCRYPTION_KEY_PREVIOUS', 'ab'.repeat(32));
+      vi.stubEnv('TOKEN_ENCRYPTION_KEY', 'cd'.repeat(32));
+      try {
+        await asUser('get', '/api/gmail/emails').expect(200);
+        vi.stubEnv('TOKEN_ENCRYPTION_KEY_PREVIOUS', undefined);
+        const mine = await GmailToken.findOne({ userId: A });
+        expect(decryptToken(mine.accessToken)).toBe('access-a');
+        expect(decryptToken(mine.refreshToken)).toBe('refresh-a');
+        expect(await GmailToken.findOne({ userId: B }).lean()).toEqual(before);
+      } finally {
+        vi.stubEnv('TOKEN_ENCRYPTION_KEY', 'ab'.repeat(32));
+        vi.stubEnv('TOKEN_ENCRYPTION_KEY_PREVIOUS', undefined);
+      }
+    });
+
+    it('deduplicates the same message ID separately for each mailbox', async () => {
+      const parsedEmails = [{ parsed: true, messageId: 'shared', vendorName: 'Music', confidenceScore: 90 }];
+      const save = (user) => asUser('post', '/api/gmail/save', user)
+        .send({ userId: B, parsedEmails }).expect(200);
+      expect((await save(B)).body.saved).toBe(1);
+      expect((await save(A)).body.saved).toBe(1);
+      expect((await save(A)).body.skipped).toBe(1);
+      const owners = await SubscriptionCandidate.distinct('userId', { messageId: 'shared' });
+      expect(owners.sort()).toEqual([A, B].sort());
+    });
   });
 });

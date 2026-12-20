@@ -10,8 +10,8 @@ export const createSubscription = async (req, res, next) => {
       return res.status(401).json({ message: 'Unauthorized' });
     }
 
-    const { valid, data, errors } = validateSubscriptionInput(req.body);
-    if (!valid) {
+    const { data, errors } = validateSubscriptionInput(req.body);
+    if (errors.length > 0) {
       return res.status(400).json({ message: errors[0].message, errors });
     }
 

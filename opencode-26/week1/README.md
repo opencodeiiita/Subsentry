@@ -57,6 +57,8 @@ npm test            # Single run (used in CI)
 npm run test:watch  # Watch mode for local development
 ```
 
+The Gmail OAuth tests (`tests/gmail.oauth.test.js`) start a throwaway in-memory MongoDB with `mongodb-memory-server`, so they need no local database either. Its MongoDB binary downloads once during `npm install`.
+
 ### Frontend Checks (`client/`)
 
 ```bash
