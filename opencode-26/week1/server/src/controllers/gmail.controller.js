@@ -60,7 +60,7 @@ export const initiateAuth = async (req, res) => {
             });
         }
 
-        if (!req.app.locals.clientUrl) {
+        if (!clientOrigin(req)) {
             return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
         }
 
@@ -93,7 +93,7 @@ export const initiateAuth = async (req, res) => {
  * GET /api/gmail/callback
  */
 export const handleCallback = async (req, res) => {
-    if (!req.app.locals.clientUrl) {
+    if (!clientOrigin(req)) {
         return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
     }
 
@@ -168,7 +168,6 @@ export const handleCallback = async (req, res) => {
         // Get user email
         console.log('[Gmail OAuth] Getting user email...');
         const email = await getUserEmail(tokens.access_token);
-        console.log('[Gmail OAuth] Email:', email);
 
         // Calculate expiry time
         const expiresAt = new Date(Date.now() + (tokens.expiry_date || 3600 * 1000));
