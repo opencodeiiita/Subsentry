@@ -328,9 +328,9 @@ export const parseEmailsEndpoint = async (req, res) => {
         }
 
         // Option 1: Parse provided emails from request body
-        if (req.body.emails && Array.isArray(req.body.emails)) {
+        if (req.body?.emails && Array.isArray(req.body.emails)) {
             const parsed = parseEmailsService(req.body.emails);
-            const grouped = req.body.groupByService ? parseAndGroupByService(req.body.emails) : null;
+            const grouped = req.body?.groupByService ? parseAndGroupByService(req.body.emails) : null;
 
             return res.json({
                 success: true,
@@ -401,7 +401,7 @@ export const saveSubscriptions = async (req, res) => {
         }
 
         // Option 1: Use provided parsed emails from request body
-        let parsedEmails = req.body.parsedEmails;
+        let parsedEmails = req.body?.parsedEmails;
 
         // Option 2: Fetch and parse if not provided
         if (!parsedEmails || !Array.isArray(parsedEmails) || parsedEmails.length === 0) {

@@ -8,7 +8,10 @@ import { SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
  */
 export const getRules = async (req, res) => {
     try {
-        const userId = req.user.id;
+        const userId = req.user?.id;
+        if (!userId) {
+            return res.status(401).json({ message: 'Unauthorized' });
+        }
         let rules = await AlertRule.findOne({ userId });
 
         if (!rules) {
@@ -34,24 +37,44 @@ export const getRules = async (req, res) => {
  */
 export const updateRules = async (req, res) => {
     try {
-        const userId = req.user.id;
-        const { daysBefore, channels, enabled } = req.body;
+        const userId = req.user?.id;
+        if (!userId) {
+            return res.status(401).json({ message: 'Unauthorized' });
+        }
+        const { daysBefore, channels, enabled } = req.body ?? {};
 
-        // Validation
-        if (daysBefore && (daysBefore < 1 || daysBefore > 30)) {
+        if (
+            daysBefore !== undefined &&
+            (typeof daysBefore !== 'number' || !Number.isFinite(daysBefore) || daysBefore < 1 || daysBefore > 30)
+        ) {
             return res.status(400).json({ message: 'daysBefore must be between 1 and 30' });
+        }
+
+        if (channels !== undefined) {
+            const validChannels = ['email', 'in-app'];
+            if (
+                !Array.isArray(channels) ||
+                channels.length === 0 ||
+                channels.some((c) => !validChannels.includes(c))
+            ) {
+                return res.status(400).json({ message: 'channels must be a non-empty list of email or in-app' });
+            }
+        }
+
+        if (enabled !== undefined && typeof enabled !== 'boolean') {
+            return res.status(400).json({ message: 'enabled must be a boolean' });
         }
 
         const rules = await AlertRule.findOneAndUpdate(
             { userId },
             {
                 $set: {
-                    daysBefore: daysBefore || 3,
+                    daysBefore: daysBefore !== undefined ? daysBefore : 3,
                     channels: channels || ['email'],
                     enabled: enabled !== undefined ? enabled : true
                 }
             },
-            { upsert: true, new: true }
+            { upsert: true, new: true, runValidators: true }
         );
 
         res.json(rules);
@@ -67,7 +90,10 @@ export const updateRules = async (req, res) => {
  */
 export const getUpcoming = async (req, res) => {
     try {
-        const userId = req.user.id;
+        const userId = req.user?.id;
+        if (!userId) {
+            return res.status(401).json({ message: 'Unauthorized' });
+        }
 
         // 1. Get Rules (or default)
         const rules = await AlertRule.findOne({ userId });

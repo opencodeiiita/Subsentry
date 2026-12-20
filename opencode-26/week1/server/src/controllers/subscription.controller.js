@@ -1,5 +1,6 @@
+import mongoose from 'mongoose';
 import { Subscription } from '../models/Subscription.js';
-import { validateSubscriptionPayload } from '../validators/subscription.validator.js';
+import { validateSubscriptionInput } from '../validators/subscription.validator.js';
 import { calculateMonthlySpend, calculateYearlySpend } from '../services/subscriptionMetrics.js';
 
 export const createSubscription = async (req, res, next) => {
@@ -10,13 +11,13 @@ export const createSubscription = async (req, res, next) => {
       return res.status(401).json({ message: 'Unauthorized' });
     }
 
-    const { value, errors } = validateSubscriptionPayload(req.body);
-    if (errors.length > 0) {
+    const { valid, data, errors } = validateSubscriptionInput(req.body);
+    if (!valid) {
       return res.status(400).json({ message: errors[0].message, errors });
     }
 
     const subscription = new Subscription({
-      ...value,
+      ...data,
       userId,
     });
 
@@ -67,6 +68,13 @@ export const updateSubscription = async (req, res, next) => {
       return res.status(401).json({ message: 'Unauthorized' });
     }
 
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid subscription ID.' },
+      });
+    }
+
     const subscription = await Subscription.findOne({ _id: id, userId });
     if (!subscription) {
       return res.status(404).json({ message: 'Subscription not found' });
@@ -87,7 +95,7 @@ export const updateSubscription = async (req, res, next) => {
     ];
 
     allowedUpdates.forEach((field) => {
-      if (req.body[field] !== undefined) {
+      if (req.body?.[field] !== undefined) {
         subscription[field] = req.body[field];
       }
     });
@@ -110,6 +118,13 @@ export const deleteSubscription = async (req, res, next) => {
 
     if (!userId) {
       return res.status(401).json({ message: 'Unauthorized' });
+    }
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid subscription ID.' },
+      });
     }
 
     const subscription = await Subscription.findOneAndDelete({ _id: id, userId });
