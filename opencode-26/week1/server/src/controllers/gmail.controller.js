@@ -1,5 +1,6 @@
+import { OAuthState } from '../models/OAuthState.js';
 import { GmailToken } from '../models/GmailToken.js';
-import { OAuthState, OAUTH_STATE_PATTERN, OAUTH_STATE_TTL_MS } from '../models/OAuthState.js';
+import { OAuthState, OAUTH_STATE_TTL_MS } from '../models/OAuthState.js';
 import {
     generateAuthUrl,
     exchangeCodeForTokens,
@@ -13,28 +14,37 @@ import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
 import { saveEmailSubscriptions, saveCandidates } from '../services/subscriptionSaver.js';
 
-/**
- * The client's origin from CLIENT_URL, or null when it isn't a usable http(s) URL
- * (e.g. "localhost:3000" without the scheme), so a bad config fails before Google.
- */
-function clientOrigin(req) {
-    try {
-        const { protocol, origin } = new URL(req.app.locals.clientUrl);
-        return protocol === 'http:' || protocol === 'https:' ? origin : null;
-    } catch {
-        return null;
-    }
-}
+const DEFAULT_CLIENT_URL = 'http://localhost:3000';
 
 /**
- * Where the OAuth callback sends the browser: the client's settings page.
- * Built only from the configured client origin and fixed values, never from the
- * request, so the callback can't be turned into an open redirect.
+ * Resolves a validated HTTP/HTTPS origin for client redirects, preventing
+ * open-redirect or path injection via incoming query parameters.
  */
-function settingsRedirect(req, params) {
-    const url = new URL('/settings', clientOrigin(req));
-    url.search = new URLSearchParams(params).toString();
-    return url.toString();
+function resolveSafeClientOrigin(req) {
+    const rawCandidate =
+        req?.app?.locals?.clientUrl ||
+        (process.env.CLIENT_URL || '')
+            .split(',')
+            .map((entry) => entry.trim().replace(/\/+$/, ''))
+            .find(Boolean) ||
+        DEFAULT_CLIENT_URL;
+
+    try {
+        const parsed = new URL(rawCandidate);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return parsed.origin;
+        }
+    } catch {
+        // Fall through to safe local default
+    }
+
+    return DEFAULT_CLIENT_URL;
+}
+
+function buildSettingsRedirectUrl(req, params) {
+    const redirectUrl = new URL('/settings', resolveSafeClientOrigin(req));
+    redirectUrl.search = new URLSearchParams(params).toString();
+    return redirectUrl.toString();
 }
 
 /**
@@ -54,12 +64,14 @@ export const initiateAuth = async (req, res) => {
             return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
         }
 
-        // Generate state for CSRF protection; MongoDB deletes it if the flow is abandoned
+        // Persist single-use CSRF state token in MongoDB with a 10-minute TTL
         const state = generateState();
+        const expiresAt = new Date(Date.now() + OAUTH_STATE_TTL_MS);
+
         await OAuthState.create({
             state,
             userId: req.user.id,
-            expiresAt: new Date(Date.now() + OAUTH_STATE_TTL_MS),
+            expiresAt,
         });
 
         const authUrl = generateAuthUrl(state);
@@ -90,32 +102,51 @@ export const handleCallback = async (req, res) => {
 
         console.log('[Gmail OAuth] Callback received:', { code: !!code, state: !!state, error });
 
-        // Validate state for CSRF protection. Every callback with a well-formed state
-        // uses it up, whatever happens next, so a state works at most once. Anything
-        // else (missing, an array, a query object like state[$ne]=x) never reaches MongoDB.
-        const stateIsWellFormed = typeof state === 'string' && OAUTH_STATE_PATTERN.test(state);
-        const pendingFlow = stateIsWellFormed
-            ? await OAuthState.findOneAndDelete({ state, expiresAt: { $gt: new Date() } })
-            : null;
-        console.log('[Gmail OAuth] State validation:', { stateFound: !!pendingFlow });
-
-        // Unknown, expired or already used. Checked before anything else in the
-        // callback is trusted, a denial included.
-        if (!pendingFlow) {
-            return res.redirect(settingsRedirect(req, { gmail: 'error', message: 'invalid_state' }));
-        }
-
         // Handle user denial
         if (error === 'access_denied') {
-            return res.redirect(settingsRedirect(req, { gmail: 'denied' }));
+            return res.redirect(
+                buildSettingsRedirectUrl(req, { gmail: 'denied' })
+            );
+        }
+
+        // Reject missing, blank, or non-string (e.g. NoSQL operator) state tokens
+        if (typeof state !== 'string' || !state.trim()) {
+            console.log('[Gmail OAuth] Missing or invalid state param');
+            return res.redirect(
+                buildSettingsRedirectUrl(req, {
+                    gmail: 'error',
+                    message: 'invalid_state',
+                })
+            );
         }
 
         if (typeof code !== 'string' || !code.trim()) {
-            console.log('[Gmail OAuth] Missing params:', { code: !!code });
-            return res.redirect(settingsRedirect(req, { gmail: 'error', message: 'missing_params' }));
+            console.log('[Gmail OAuth] Missing authorization code');
+            return res.redirect(
+                buildSettingsRedirectUrl(req, {
+                    gmail: 'error',
+                    message: 'missing_params',
+                })
+            );
         }
 
-        const { userId } = pendingFlow;
+        // Atomically consume single-use state token only when unexpired
+        const stateDoc = await OAuthState.findOneAndDelete({
+            state: state.trim(),
+            expiresAt: { $gt: new Date() },
+        });
+        console.log('[Gmail OAuth] State validation:', { stateValid: !!stateDoc });
+
+        if (!stateDoc) {
+            return res.redirect(
+                buildSettingsRedirectUrl(req, {
+                    gmail: 'error',
+                    message: 'invalid_state',
+                })
+            );
+        }
+
+        const { userId } = stateDoc;
 
         console.log('[Gmail OAuth] Exchanging code for tokens...');
         // Exchange code for tokens
@@ -126,7 +157,12 @@ export const handleCallback = async (req, res) => {
         });
 
         if (!tokens.access_token || !tokens.refresh_token) {
-            return res.redirect(settingsRedirect(req, { gmail: 'error', message: 'token_exchange_failed' }));
+            return res.redirect(
+                buildSettingsRedirectUrl(req, {
+                    gmail: 'error',
+                    message: 'token_exchange_failed',
+                })
+            );
         }
 
         // Get user email
@@ -156,11 +192,18 @@ export const handleCallback = async (req, res) => {
         );
 
         console.log('[Gmail OAuth] Success! Redirecting...');
-        res.redirect(settingsRedirect(req, { gmail: 'success' }));
+        res.redirect(
+            buildSettingsRedirectUrl(req, { gmail: 'success' })
+        );
     } catch (error) {
         console.error('[Gmail OAuth] ERROR:', error.message);
         console.error('[Gmail OAuth] Stack:', error.stack);
-        res.redirect(settingsRedirect(req, { gmail: 'error', message: 'callback_failed' }));
+        res.redirect(
+            buildSettingsRedirectUrl(req, {
+                gmail: 'error',
+                message: 'callback_failed',
+            })
+        );
     }
 };
 

@@ -1,37 +1,36 @@
-import { Schema, model } from 'mongoose';
+import mongoose from 'mongoose';
 
-// How long a user has to finish Google's consent screen.
+const { Schema, model } = mongoose;
+
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
-
-// The only shape generateState() produces: 32 random bytes as hex.
-export const OAUTH_STATE_PATTERN = /^[a-f0-9]{64}$/;
 
 /**
  * OAuthState Model
- * One document per Gmail OAuth flow in progress. Keeping the CSRF state in MongoDB
- * instead of process memory lets the callback succeed after a restart or on another
- * server instance. The callback deletes the document as it reads it, so each state
- * works once.
+ * Persists single-use OAuth CSRF state tokens in MongoDB with automatic
+ * 10-minute expiration via a TTL index on `expiresAt`.
  */
-const oauthStateSchema = new Schema({
-    state: {
-        type: String,
-        required: true,
-        unique: true,
-        match: OAUTH_STATE_PATTERN,
+const oauthStateSchema = new Schema(
+    {
+        state: {
+            type: String,
+            required: true,
+            unique: true,
+        },
+        userId: {
+            type: String,
+            required: true,
+            index: true,
+        },
+        expiresAt: {
+            type: Date,
+            required: true,
+            default: () => new Date(Date.now() + OAUTH_STATE_TTL_MS),
+        },
     },
-    userId: {
-        type: String,
-        required: true,
-    },
-    expiresAt: {
-        type: Date,
-        required: true,
-    },
-});
+    { timestamps: true }
+);
 
-// MongoDB removes each document once its expiresAt has passed. Its TTL monitor only
-// runs about once a minute, so lookups still check expiresAt themselves.
+// MongoDB automatically removes documents once `expiresAt` passes.
 oauthStateSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
-export const OAuthState = model('OAuthState', oauthStateSchema);
+export const OAuthState = mongoose.models.OAuthState || model('OAuthState', oauthStateSchema);
