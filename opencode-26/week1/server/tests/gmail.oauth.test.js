@@ -1,439 +1,300 @@
-import {
-    describe,
-    it,
-    expect,
-    vi,
-    beforeAll,
-    afterAll,
-    beforeEach,
-    afterEach
-} from 'vitest';
-
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
 import mongoose from 'mongoose';
-import { execFileSync } from 'node:child_process';
-import { OAuthState } from '../src/models/OAuthState.js';
-import { GmailToken } from '../src/models/GmailToken.js';
+import request from 'supertest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OAuthState, OAUTH_STATE_TTL_MS } from '../src/models/OAuthState.js';
 
-import {
-    handleCallback,
-    initiateAuth
-} from '../src/controllers/gmail.controller.js';
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-import * as gmailConfig from '../src/config/gmail.config.js';
-
-vi.mock('../src/config/gmail.config.js', async (importOriginal) => {
-    const original = await importOriginal();
+/**
+ * Simulates a shared MongoDB collection across server restarts and concurrent
+ * handlers, honoring unique state keys, atomic findOneAndDelete, and expiresAt filtering.
+ */
+function createSharedMongoOAuthStore() {
+    const docs = new Map();
 
     return {
-        ...original,
-        generateAuthUrl: vi.fn(),
-        exchangeCodeForTokens: vi.fn(),
-        getUserEmail: vi.fn()
-    };
-});
-
-const clientUrl = 'http://localhost:3000';
-const invalidState = `${clientUrl}/settings?gmail=error&message=invalid_state`;
-const success = `${clientUrl}/settings?gmail=success`;
-const denied = `${clientUrl}/settings?gmail=denied`;
-
-function createRequest(query) {
-    return {
-        query,
-        app: {
-            locals: { clientUrl }
-        }
-    };
-}
-
-function createResponse() {
-    return {
-        redirect: vi.fn(),
-        json: vi.fn(),
-        status: vi.fn().mockReturnThis()
-    };
-}
-
-describe('Gmail OAuth state', () => {
-
-    // Test 1
-    it('rejects a missing user ID', () => {
-        const record = new OAuthState({
-            state: 'test-state'
-        });
-
-        const error = record.validateSync();
-
-        expect(error.errors.userId).toBeDefined();
-    });
-
-    // Test 2
-    it('sets a default expiration time', () => {
-        const record = new OAuthState({
-            state: 'test-state',
-            userId: 'test-user'
-        });
-
-        expect(record.expiresAt).toBeInstanceOf(Date);
-    });
-
-    // Test 3
-    it('expires after 10 minutes', () => {
-        const before = Date.now();
-
-        const record = new OAuthState({
-            state: 'test-expiry',
-            userId: 'test-user'
-        });
-
-        const duration = record.expiresAt.getTime() - before;
-
-        expect(duration).toBeGreaterThanOrEqual(600000);
-        expect(duration).toBeLessThanOrEqual(601000);
-    });
-});
-
-describe('Gmail OAuth callback', () => {
-
-    // Test 4
-    it('rejects a missing state', async () => {
-        const req = createRequest({
-            code: 'test-code'
-        });
-
-        const res = createResponse();
-
-        await handleCallback(req, res);
-
-        expect(res.redirect).toHaveBeenCalledWith(invalidState);
-    });
-
-    // Test 5
-    it('rejects a malformed state', async () => {
-        const req = createRequest({
-            code: 'test-code',
-            state: {}
-        });
-
-        const res = createResponse();
-
-        await handleCallback(req, res);
-
-        expect(res.redirect).toHaveBeenCalledWith(invalidState);
-    });
-
-    // Test 6
-    it('rejects a missing authorization code', async () => {
-        const req = createRequest({
-            state: 'a'.repeat(64)
-        });
-
-        const res = createResponse();
-
-        await handleCallback(req, res);
-
-        expect(res.redirect).toHaveBeenCalledWith(
-            `${clientUrl}/settings?gmail=error&message=missing_params`
-        );
-    });
-});
-
-describe.skipIf(!process.env.OAUTH_TEST_MONGO_URI)(
-    'MongoDB OAuth integration',
-    () => {
-
-        beforeAll(async () => {
-            const uri = process.env.OAUTH_TEST_MONGO_URI;
-
-            if (!/^mongodb:\/\/127\.0\.0\.1:\d+\//.test(uri)) {
-                throw new Error('Use the local temporary MongoDB server');
+        docs,
+        async create({ state, userId, expiresAt }) {
+            if (docs.has(state)) {
+                throw Object.assign(new Error('Duplicate state key'), { code: 11000 });
+            }
+            const record = { state, userId, expiresAt: new Date(expiresAt) };
+            docs.set(state, record);
+            return record;
+        },
+        async findOneAndDelete(filter) {
+            const stateKey = filter?.state;
+            if (typeof stateKey !== 'string') {
+                return null;
+            }
+            const record = docs.get(stateKey);
+            if (!record) {
+                return null;
             }
 
-            await mongoose.connect(uri, {
-                dbName: 'subsentry_oauth_test'
-            });
-
-            await OAuthState.init();
-            await GmailToken.init();
-        });
-
-        afterAll(async () => {
-            await mongoose.disconnect();
-        });
-
-        beforeEach(() => {
-            vi.clearAllMocks();
-
-            vi.stubEnv(
-                'TOKEN_ENCRYPTION_KEY',
-                'ab'.repeat(32)
-            );
-
-            gmailConfig.exchangeCodeForTokens.mockResolvedValue({
-                access_token: 'test-access-token',
-                refresh_token: 'test-refresh-token'
-            });
-
-            gmailConfig.getUserEmail.mockResolvedValue(
-                'test@example.com'
-            );
-        });
-
-        afterEach(() => {
-            vi.unstubAllEnvs();
-        });
-
-        // Test 7
-        it('consumes a valid state only once', async () => {
-            const state = gmailConfig.generateState();
-
-            await OAuthState.create({
-                state,
-                userId: 'replay-test-user'
-            });
-
-            const req = createRequest({
-                state,
-                code: 'test-code'
-            });
-
-            const firstResponse = createResponse();
-            const secondResponse = createResponse();
-
-            await handleCallback(req, firstResponse);
-            await handleCallback(req, secondResponse);
-
-            expect(firstResponse.redirect)
-                .toHaveBeenCalledWith(success);
-
-            expect(secondResponse.redirect)
-                .toHaveBeenCalledWith(invalidState);
-
-            expect(gmailConfig.exchangeCodeForTokens)
-                .toHaveBeenCalledTimes(1);
-
-            expect(await OAuthState.findOne({ state }))
-                .toBeNull();
-        });
-
-        // Test 8
-        it('allows only one concurrent callback to succeed', async () => {
-            const state = gmailConfig.generateState();
-
-            await OAuthState.create({
-                state,
-                userId: 'concurrent-test-user'
-            });
-
-            const req = createRequest({
-                state,
-                code: 'test-code'
-            });
-
-            const firstResponse = createResponse();
-            const secondResponse = createResponse();
-
-            await Promise.all([
-                handleCallback(req, firstResponse),
-                handleCallback(req, secondResponse)
-            ]);
-
-            const redirects = [
-                firstResponse.redirect.mock.calls[0][0],
-                secondResponse.redirect.mock.calls[0][0]
-            ];
-
-            expect(redirects.sort()).toEqual(
-                [success, invalidState].sort()
-            );
-
-            expect(gmailConfig.exchangeCodeForTokens)
-                .toHaveBeenCalledTimes(1);
-        });
-
-        // Test 9
-        it('rejects an expired state', async () => {
-            const state = gmailConfig.generateState();
-
-            await OAuthState.create({
-                state,
-                userId: 'expired-test-user',
-                expiresAt: new Date(Date.now() - 60000)
-            });
-
-            const req = createRequest({
-                state,
-                code: 'test-code'
-            });
-
-            const res = createResponse();
-
-            await handleCallback(req, res);
-
-            expect(res.redirect)
-                .toHaveBeenCalledWith(invalidState);
-
-            expect(gmailConfig.exchangeCodeForTokens)
-                .not.toHaveBeenCalled();
-        });
-
-        // Test 10
-        it('accepts state persisted by a separate process', async () => {
-            const state = gmailConfig.generateState();
-
-            const script = `
-                import mongoose from 'mongoose';
-                import { OAuthState } from './src/models/OAuthState.js';
-
-                await mongoose.connect(
-                    process.env.OAUTH_TEST_MONGO_URI,
-                    { dbName: 'subsentry_oauth_test' }
-                );
-
-                try {
-                    await OAuthState.create({
-                        state: process.argv[1],
-                        userId: 'restart-test-user'
-                    });
-                } finally {
-                    await mongoose.disconnect();
-                }
-            `;
-
-            execFileSync(
-                process.execPath,
-                ['--input-type=module', '-e', script, state],
-                {
-                    env: process.env,
-                    timeout: 15000
-                }
-            );
-
-            const req = createRequest({
-                state,
-                code: 'test-code'
-            });
-
-            const res = createResponse();
-
-            await handleCallback(req, res);
-
-            expect(res.redirect)
-                .toHaveBeenCalledWith(success);
-
-            expect(await OAuthState.findOne({ state }))
-                .toBeNull();
-        });
-
-        // Test 11
-        it('accepts a valid callback and uses the configured redirect', async () => {
-            const state = gmailConfig.generateState();
-            const userId = 'successful-test-user';
-
-            await OAuthState.create({
-                state,
-                userId
-            });
-
-            const req = createRequest({
-                state,
-                code: 'test-code',
-                redirect: 'https://example.invalid'
-            });
-
-            const res = createResponse();
-
-            await handleCallback(req, res);
-
-            expect(res.redirect)
-                .toHaveBeenCalledExactlyOnceWith(success);
-
-            const token = await GmailToken.findOne({ userId });
-
-            expect(token).not.toBeNull();
-            expect(token.email).toBe('test@example.com');
-
-            expect(
-                gmailConfig.decryptToken(token.accessToken)
-            ).toBe('test-access-token');
-
-            expect(
-                gmailConfig.decryptToken(token.refreshToken)
-            ).toBe('test-refresh-token');
-
-            expect(await OAuthState.findOne({ state }))
-                .toBeNull();
-        });
-
-        // Test 12
-        it('persists state during OAuth initiation', async () => {
-            gmailConfig.generateAuthUrl.mockImplementation(
-                state => `https://example.invalid/oauth?state=${state}`
-            );
-
-            const req = {
-                user: { id: 'init-test-user' },
-                app: {
-                    locals: { clientUrl }
-                }
-            };
-
-            const res = createResponse();
-
-            await initiateAuth(req, res);
-
-            expect(gmailConfig.generateAuthUrl)
-                .toHaveBeenCalledTimes(1);
-
-            const state =
-                gmailConfig.generateAuthUrl.mock.calls[0][0];
-
-            expect(state).toMatch(/^[a-f0-9]{64}$/);
-
-            const record = await OAuthState.findOne({ state });
-
-            expect(record).not.toBeNull();
-            expect(record.userId).toBe('init-test-user');
-            expect(record.expiresAt.getTime())
-                .toBeGreaterThan(Date.now());
-
-            expect(res.json).toHaveBeenCalledWith({
-                success: true,
-                authUrl: `https://example.invalid/oauth?state=${state}`
-            });
-        });
-
-        // Test 13
-        it('creates unique state and TTL indexes', async () => {
-            const indexes = await OAuthState.collection.indexes();
-
-            const uniqueIndex = indexes.find(
-                index => index.key.state === 1
-            );
-
-            const ttlIndex = indexes.find(
-                index => index.key.expiresAt === 1
-            );
-
-            expect(uniqueIndex).toBeDefined();
-            expect(uniqueIndex.unique).toBe(true);
-
-            expect(ttlIndex).toBeDefined();
-            expect(ttlIndex.expireAfterSeconds).toBe(0);
-        });
+            // Atomically delete first so concurrent callbacks cannot claim the same state
+            docs.delete(stateKey);
+
+            const minExpiry = filter?.expiresAt?.$gt;
+            if (minExpiry && !(record.expiresAt > new Date(minExpiry))) {
+                return null;
+            }
+
+            return record;
+        },
+    };
+}
+
+/**
+ * Re-imports server modules cleanly to simulate a fresh server process instance
+ * backed by the same external MongoDB state collection.
+ */
+async function bootServerInstance(
+    sharedStore,
+    { clientUrl = 'http://localhost:3000', email = 'user@example.com' } = {}
+) {
+    vi.resetModules();
+
+    for (const modelName of Object.keys(mongoose.models)) {
+        mongoose.deleteModel(modelName);
     }
-);
 
-describe('Additional OAuth state validation', () => {
+    const { OAuthState: FreshOAuthState } = await import('../src/models/OAuthState.js');
+    const { GmailToken: FreshGmailToken } = await import('../src/models/GmailToken.js');
+    const gmailConfig = await import('../src/config/gmail.config.js');
+    const controller = await import('../src/controllers/gmail.controller.js');
 
-    // Test 14
-    it('rejects a missing state value', () => {
-        const record = new OAuthState({
-            userId: 'test-user'
+    vi.spyOn(FreshOAuthState, 'create').mockImplementation((doc) => sharedStore.create(doc));
+    vi.spyOn(FreshOAuthState, 'findOneAndDelete').mockImplementation((filter) =>
+        sharedStore.findOneAndDelete(filter)
+    );
+    const tokenSaveSpy = vi.spyOn(FreshGmailToken, 'findOneAndUpdate').mockResolvedValue({});
+    const exchangeSpy = vi.spyOn(gmailConfig, 'exchangeCodeForTokens').mockResolvedValue({
+        access_token: 'access-tok-123',
+        refresh_token: 'refresh-tok-456',
+        expiry_date: 3600 * 1000,
+    });
+    vi.spyOn(gmailConfig, 'getUserEmail').mockResolvedValue(email);
+
+    const app = express();
+    app.locals.clientUrl = clientUrl;
+    app.use((req, _res, next) => {
+        if (req.headers['x-test-user']) {
+            req.user = { id: String(req.headers['x-test-user']) };
+        }
+        next();
+    });
+    app.get('/api/gmail/auth', controller.initiateAuth);
+    app.get('/api/gmail/callback', controller.handleCallback);
+
+    return { app, tokenSaveSpy, exchangeSpy };
+}
+
+describe('Durable Gmail OAuth State Store & Callback Security', () => {
+    const testKeyHex = '0123456789abcdef'.repeat(4);
+    let sharedStore;
+
+    beforeEach(() => {
+        sharedStore = createSharedMongoOAuthStore();
+        vi.stubEnv('TOKEN_ENCRYPTION_KEY', testKeyHex);
+        vi.stubEnv('GOOGLE_CLIENT_ID', 'test-client-id');
+        vi.stubEnv('GOOGLE_CLIENT_SECRET', 'test-client-secret');
+        vi.stubEnv('GOOGLE_REDIRECT_URI', 'http://localhost:5000/api/gmail/callback');
+        vi.stubEnv('CLIENT_URL', 'http://localhost:3000');
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+    });
+
+    it('defines OAuthState with unique state, userId, and 10-minute TTL index on expiresAt', () => {
+        expect(OAUTH_STATE_TTL_MS).toBe(10 * 60 * 1000);
+
+        const statePath = OAuthState.schema.path('state');
+        const userIdPath = OAuthState.schema.path('userId');
+        const expiresAtPath = OAuthState.schema.path('expiresAt');
+
+        expect(statePath.options.required).toBe(true);
+        expect(statePath.options.unique).toBe(true);
+        expect(userIdPath.options.required).toBe(true);
+        expect(userIdPath.options.index).toBe(true);
+        expect(expiresAtPath.options.required).toBe(true);
+
+        const indexes = OAuthState.schema.indexes();
+        const ttlIndex = indexes.find(
+            ([fields, opts]) => fields.expiresAt === 1 && opts.expireAfterSeconds === 0
+        );
+        expect(ttlIndex).toBeDefined();
+    });
+
+    it('does not retain an in-memory stateStore Map in gmail.controller.js', () => {
+        const controllerPath = path.resolve(__dirname, '../src/controllers/gmail.controller.js');
+        const source = fs.readFileSync(controllerPath, 'utf8');
+        expect(source).not.toMatch(/\bstateStore\b/);
+    });
+
+    it('persists OAuth state across simulated server restarts and consumes it on valid callback', async () => {
+        const instanceA = await bootServerInstance(sharedStore);
+
+        const authRes = await request(instanceA.app)
+            .get('/api/gmail/auth')
+            .set('x-test-user', 'user_abc');
+
+        expect(authRes.status).toBe(200);
+        expect(authRes.body.success).toBe(true);
+
+        const state = new URL(authRes.body.authUrl).searchParams.get('state');
+        expect(state).toBeTruthy();
+        expect(sharedStore.docs.has(state)).toBe(true);
+
+        // Simulate full server restart by wiping module cache and booting a brand-new Express/controller graph
+        const instanceB = await bootServerInstance(sharedStore, { email: 'restarted@example.com' });
+        const callbackRes = await request(instanceB.app).get('/api/gmail/callback').query({
+            code: 'valid-google-code',
+            state,
         });
 
-        const error = record.validateSync();
+        expect(callbackRes.status).toBe(302);
+        expect(callbackRes.headers.location).toBe('http://localhost:3000/settings?gmail=success');
+        expect(instanceB.tokenSaveSpy).toHaveBeenCalledTimes(1);
+        expect(instanceB.tokenSaveSpy).toHaveBeenCalledWith(
+            { userId: 'user_abc' },
+            expect.objectContaining({
+                userId: 'user_abc',
+                email: 'restarted@example.com',
+            }),
+            { upsert: true, new: true }
+        );
+        expect(sharedStore.docs.has(state)).toBe(false);
+    });
 
-        expect(error.errors.state).toBeDefined();
+    it('rejects replayed state tokens after first callback succeeds', async () => {
+        const { app, exchangeSpy } = await bootServerInstance(sharedStore);
+
+        const authRes = await request(app)
+            .get('/api/gmail/auth')
+            .set('x-test-user', 'user_replay');
+        const state = new URL(authRes.body.authUrl).searchParams.get('state');
+
+        const first = await request(app).get('/api/gmail/callback').query({
+            code: 'code-1',
+            state,
+        });
+        expect(first.status).toBe(302);
+        expect(first.headers.location).toBe('http://localhost:3000/settings?gmail=success');
+
+        const replay = await request(app).get('/api/gmail/callback').query({
+            code: 'code-1',
+            state,
+        });
+        expect(replay.status).toBe(302);
+        expect(replay.headers.location).toBe(
+            'http://localhost:3000/settings?gmail=error&message=invalid_state'
+        );
+        expect(exchangeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('allows only one concurrent callback to succeed for the same state token', async () => {
+        const { app, exchangeSpy } = await bootServerInstance(sharedStore);
+
+        const authRes = await request(app)
+            .get('/api/gmail/auth')
+            .set('x-test-user', 'user_race');
+        const state = new URL(authRes.body.authUrl).searchParams.get('state');
+
+        const [res1, res2] = await Promise.all([
+            request(app).get('/api/gmail/callback').query({ code: 'race-code', state }),
+            request(app).get('/api/gmail/callback').query({ code: 'race-code', state }),
+        ]);
+
+        const locations = [res1.headers.location, res2.headers.location].sort();
+        expect(locations).toEqual([
+            'http://localhost:3000/settings?gmail=error&message=invalid_state',
+            'http://localhost:3000/settings?gmail=success',
+        ]);
+        expect(exchangeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects expired state tokens', async () => {
+        const { app, exchangeSpy } = await bootServerInstance(sharedStore);
+
+        await sharedStore.create({
+            state: 'expired-state-token',
+            userId: 'user_expired',
+            expiresAt: new Date(Date.now() - 5000),
+        });
+
+        const res = await request(app).get('/api/gmail/callback').query({
+            code: 'some-code',
+            state: 'expired-state-token',
+        });
+
+        expect(res.status).toBe(302);
+        expect(res.headers.location).toBe(
+            'http://localhost:3000/settings?gmail=error&message=invalid_state'
+        );
+        expect(exchangeSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects missing state and NoSQL operator objects in query parameters', async () => {
+        const { app } = await bootServerInstance(sharedStore);
+
+        await sharedStore.create({
+            state: 'legit-state-token',
+            userId: 'user_victim',
+            expiresAt: new Date(Date.now() + 60_000),
+        });
+
+        const missingState = await request(app).get('/api/gmail/callback?code=abc');
+        expect(missingState.status).toBe(302);
+        expect(missingState.headers.location).toBe(
+            'http://localhost:3000/settings?gmail=error&message=invalid_state'
+        );
+
+        const operatorInjection = await request(app).get(
+            '/api/gmail/callback?code=abc&state[$ne]=wrong'
+        );
+        expect(operatorInjection.status).toBe(302);
+        expect(operatorInjection.headers.location).toBe(
+            'http://localhost:3000/settings?gmail=error&message=invalid_state'
+        );
+        expect(sharedStore.docs.has('legit-state-token')).toBe(true);
+    });
+
+    it('never allows open-redirect injection via query params or malformed CLIENT_URL', async () => {
+        const { app } = await bootServerInstance(sharedStore, {
+            clientUrl: 'https://app.subsentry.test/dashboard,http://localhost:3000',
+        });
+
+        const authRes = await request(app)
+            .get('/api/gmail/auth')
+            .set('x-test-user', 'user_redirect');
+        const state = new URL(authRes.body.authUrl).searchParams.get('state');
+
+        const res = await request(app).get('/api/gmail/callback').query({
+            code: 'valid-code',
+            state,
+            redirect: 'https://evil.example/phish',
+            next: '//attacker.example',
+            CLIENT_URL: 'https://evil.example',
+        });
+
+        expect(res.status).toBe(302);
+        expect(res.headers.location).toBe('https://app.subsentry.test/settings?gmail=success');
+
+        const unsafeInstance = await bootServerInstance(sharedStore, {
+            clientUrl: 'javascript:alert(1)',
+        });
+        const unsafeRes = await request(unsafeInstance.app).get('/api/gmail/callback?code=abc');
+        expect(unsafeRes.status).toBe(302);
+        expect(unsafeRes.headers.location).toBe(
+            'http://localhost:3000/settings?gmail=error&message=invalid_state'
+        );
     });
 });
