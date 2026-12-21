@@ -3,6 +3,8 @@
 Thank you to everyone who has contributed to **SubSentry** during **Geekhaven OpenCode** 💙
 This project exists because of your time, effort, and curiosity.
 
+| <img src="https://github.com/raghul-2403.png?size=80" width="48" alt="raghul-2403 avatar"> | **Raghul Jaganathan** | Second-year CSE student interested in web development and data science. | [@raghul-2403](https://github.com/raghul-2403) |
+
 ---
 
 ## ➕ How to add yourself (append at the end)
@@ -139,7 +141,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/prakhar81980.png?size=80" width="48" alt="prakhar81980 avatar"> | **Prakhar Gupta** | 1st year student at IIITA | [@prakhar81980](https://github.com/prakahr81980) |
 | <img src="https://github.com/iec-bits.png?size=80" width="48" alt="iec-bits avatar"> | **Naman Agrawal** | 1st-year student at IIIT Allahabad interested in backend and AI/ML. | [@iec-bits](https://github.com/iec-bits) |
 | <img src="https://github.com/Aafaqueking.png?size=80" width="48" alt="Aafaqueking avatar"> | **Shaikh Aafaque** | 3rd year student interested in web development | [@Aafaqueking](https://github.com/Aafaqueking) |
-| <img src="https://github.com/raghul-2403.png?size=80" width="48" alt="raghul-2403 avatar"> | **Raghul Jaganathan** | Second-year CSE student interested in web development and data science. | [@raghul-2403](https://github.com/raghul-2403) |
+| <img src="https://github.com/s4meer-dev.png?size=80" width="48" alt="s4meer-dev avatar"> | **Sameer** | 2nd-year B.Tech CSE student at KLH University interested in AI/ML, backend systems, and open source. | [@s4meer-dev](https://github.com/s4meer-dev) |
 
 
 ---
