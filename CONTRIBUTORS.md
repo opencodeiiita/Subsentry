@@ -5,6 +5,8 @@ This project exists because of your time, effort, and curiosity.
 
 | <img src="https://github.com/raghul-2403.png?size=80" width="48" alt="raghul-2403 avatar"> | **Raghul Jaganathan** | Second-year CSE student interested in web development and data science. | [@raghul-2403](https://github.com/raghul-2403) |
 
+| <img src="https://github.com/0x-code-ss.png?size=80" width="48" alt="0x-code-ss avatar"> | **Shivansh Singh** | Fresher at IIITA IT branch , interested in learning open source contributions and cyber security | [@0x-code-ss](https://github.com/0x-code-ss) |
+
 ---
 
 ## ➕ How to add yourself (append at the end)
