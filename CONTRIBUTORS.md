@@ -3,6 +3,8 @@
 Thank you to everyone who has contributed to **SubSentry** during **Geekhaven OpenCode** 💙
 This project exists because of your time, effort, and curiosity.
 
+| <img src="https://github.com/raghul-2403.png?size=80" width="48" alt="raghul-2403 avatar"> | **Raghul Jaganathan** | Second-year CSE student interested in web development and data science. | [@raghul-2403](https://github.com/raghul-2403) |
+
 ---
 
 ## ➕ How to add yourself (append at the end)
