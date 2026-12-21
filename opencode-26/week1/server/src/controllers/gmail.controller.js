@@ -1,4 +1,3 @@
-import { OAuthState } from '../models/OAuthState.js';
 import { GmailToken } from '../models/GmailToken.js';
 import { OAuthState, OAUTH_STATE_TTL_MS } from '../models/OAuthState.js';
 import {
@@ -60,7 +59,7 @@ export const initiateAuth = async (req, res) => {
             });
         }
 
-        if (!clientOrigin(req)) {
+        if (!resolveSafeClientOrigin(req)) {
             return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
         }
 
@@ -93,7 +92,7 @@ export const initiateAuth = async (req, res) => {
  * GET /api/gmail/callback
  */
 export const handleCallback = async (req, res) => {
-    if (!clientOrigin(req)) {
+    if (!resolveSafeClientOrigin(req)) {
         return res.status(503).json({ success: false, error: 'Gmail sign-in unavailable' });
     }
 
