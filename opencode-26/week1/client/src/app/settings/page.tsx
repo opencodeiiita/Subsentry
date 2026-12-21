@@ -3,6 +3,7 @@
 import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
+import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -71,6 +72,7 @@ function SettingsContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
+  const [candidateRefreshKey, setCandidateRefreshKey] = useState(0);
 
   const handleInvalidToken = useCallback((message: string) => {
     const normalized = message.toLowerCase();
@@ -403,13 +405,16 @@ function SettingsContent() {
         throw new Error('Sign in to save subscriptions.');
       }
 
+      const payload =
+        verifiedEmails.length > 0 ? { selectedMessageIds: verifiedEmails } : {};
+
       const res = await fetch(`${API_BASE_URL}/api/gmail/save?limit=50`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -421,6 +426,7 @@ function SettingsContent() {
         skipped: data.skipped ?? 0,
         errors: data.errors ?? 0,
       });
+      setCandidateRefreshKey((prev) => prev + 1);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to save subscriptions';
@@ -724,6 +730,13 @@ function SettingsContent() {
             </div>
           </div>
         )}
+
+        <CandidateReviewList
+          refreshTrigger={candidateRefreshKey}
+          onCandidateResolved={() => {
+            refreshAlertRules((version) => version + 1);
+          }}
+        />
       </div>
     </DashboardLayout>
   );

@@ -11,7 +11,14 @@ import {
 } from '../config/gmail.config.js';
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
-import { saveEmailSubscriptions, saveCandidates } from '../services/subscriptionSaver.js';
+import {
+    saveEmailSubscriptions,
+    saveCandidates,
+    listCandidatesForUser,
+    approveCandidate,
+    rejectCandidate,
+    batchApproveCandidates,
+} from '../services/subscriptionSaver.js';
 
 const DEFAULT_CLIENT_URL = 'http://localhost:3000';
 
@@ -441,6 +448,14 @@ export const saveSubscriptions = async (req, res) => {
 
         // Option 1: Use provided parsed emails from request body
         let parsedEmails = req.body.parsedEmails;
+        const selectedIdsRaw = Array.isArray(req.body.selectedMessageIds)
+            ? req.body.selectedMessageIds
+            : Array.isArray(req.body.messageIds)
+                ? req.body.messageIds
+                : null;
+        const selectedIds = selectedIdsRaw
+            ? new Set(selectedIdsRaw.filter((id) => typeof id === 'string' && id.trim()))
+            : null;
 
         // Option 2: Fetch and parse if not provided
         if (!parsedEmails || !Array.isArray(parsedEmails) || parsedEmails.length === 0) {
@@ -459,7 +474,14 @@ export const saveSubscriptions = async (req, res) => {
                 });
             }
 
-            parsedEmails = parseEmailsService(fetchResult.emails);
+            const emailsToParse =
+                selectedIds && selectedIds.size > 0
+                    ? fetchResult.emails.filter((email) => selectedIds.has(email.messageId))
+                    : fetchResult.emails;
+
+            parsedEmails = parseEmailsService(emailsToParse);
+        } else if (selectedIds && selectedIds.size > 0) {
+            parsedEmails = parsedEmails.filter((email) => selectedIds.has(email.messageId));
         }
 
         // V2: Save as Candidates
@@ -493,6 +515,183 @@ export const saveSubscriptions = async (req, res) => {
         res.status(500).json({
             success: false,
             error: 'Failed to save subscriptions',
+        });
+    }
+};
+
+/**
+ * List parsed subscription candidates for user review
+ * GET /api/gmail/candidates?status=PENDING
+ */
+export const listCandidates = async (req, res) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+            });
+        }
+
+        const status = req.query.status || 'PENDING';
+        const result = await listCandidatesForUser(req.user.id, status);
+
+        if (result.invalidStatus) {
+            return res.status(400).json({
+                success: false,
+                error: 'Invalid status filter. Expected PENDING, APPROVED, REJECTED, MERGED, or ALL.',
+            });
+        }
+
+        return res.json({
+            success: true,
+            count: result.candidates.length,
+            candidates: result.candidates,
+        });
+    } catch (error) {
+        console.error('[List Candidates] ERROR:', error.message);
+        return res.status(500).json({
+            success: false,
+            error: 'Failed to load candidates',
+        });
+    }
+};
+
+/**
+ * Approve one candidate with optional field overrides
+ * POST /api/gmail/candidates/:id/approve
+ */
+export const approveCandidateEndpoint = async (req, res) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+            });
+        }
+
+        const result = await approveCandidate(req.params.id, req.user.id, req.body || {});
+
+        if (result.invalidId) {
+            return res.status(400).json({
+                success: false,
+                error: 'Invalid candidate ID',
+            });
+        }
+        if (result.notFound) {
+            return res.status(404).json({
+                success: false,
+                error: 'Candidate not found',
+            });
+        }
+        if (result.rejectedConflict) {
+            return res.status(409).json({
+                success: false,
+                error: 'Rejected candidates cannot be approved',
+            });
+        }
+        if (result.validationError) {
+            return res.status(400).json({
+                success: false,
+                error: result.message,
+                missingFields: result.missingFields,
+            });
+        }
+
+        return res.json({
+            success: true,
+            status: result.status,
+            idempotent: Boolean(result.idempotent),
+            candidate: result.candidate,
+            subscription: result.subscription,
+        });
+    } catch (error) {
+        console.error('[Approve Candidate] ERROR:', error.message);
+        return res.status(500).json({
+            success: false,
+            error: 'Failed to approve candidate',
+        });
+    }
+};
+
+/**
+ * Reject one candidate so it does not resurface as PENDING
+ * POST /api/gmail/candidates/:id/reject
+ */
+export const rejectCandidateEndpoint = async (req, res) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+            });
+        }
+
+        const result = await rejectCandidate(req.params.id, req.user.id);
+
+        if (result.invalidId) {
+            return res.status(400).json({
+                success: false,
+                error: 'Invalid candidate ID',
+            });
+        }
+        if (result.notFound) {
+            return res.status(404).json({
+                success: false,
+                error: 'Candidate not found',
+            });
+        }
+        if (result.alreadyApproved) {
+            return res.status(409).json({
+                success: false,
+                error: 'Approved candidates cannot be rejected',
+            });
+        }
+
+        return res.json({
+            success: true,
+            candidate: result.candidate,
+        });
+    } catch (error) {
+        console.error('[Reject Candidate] ERROR:', error.message);
+        return res.status(500).json({
+            success: false,
+            error: 'Failed to reject candidate',
+        });
+    }
+};
+
+/**
+ * Batch approve multiple candidates by ID
+ * POST /api/gmail/candidates/batch-approve
+ */
+export const batchApproveCandidatesEndpoint = async (req, res) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+            });
+        }
+
+        const { candidateIds, overrides } = req.body || {};
+        if (!Array.isArray(candidateIds) || candidateIds.length === 0) {
+            return res.status(400).json({
+                success: false,
+                error: 'candidateIds must be a non-empty array',
+            });
+        }
+
+        const summary = await batchApproveCandidates(candidateIds, req.user.id, overrides || {});
+
+        return res.json({
+            success: true,
+            ...summary,
+        });
+    } catch (error) {
+        console.error('[Batch Approve Candidates] ERROR:', error.message);
+        return res.status(500).json({
+            success: false,
+            error: 'Failed to batch approve candidates',
         });
     }
 };
