@@ -48,6 +48,10 @@ const subscriptionCandidateSchema = new Schema(
             default: 'PENDING',
             index: true,
         },
+        subscriptionId: {
+            type: Schema.Types.ObjectId,
+            ref: 'Subscription',
+        },
         signals: [{
             type: String, // Explanations like "Found 'receipt' in subject"
         }],

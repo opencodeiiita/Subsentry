@@ -4,6 +4,7 @@ import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
+import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
@@ -59,6 +60,7 @@ function SettingsContent() {
   const [status, setStatus] = useState<GmailStatus | null>(null);
   const [emails, setEmails] = useState<EmailPreview[]>([]);
   const [verifiedEmails, setVerifiedEmails] = useState<string[]>([]);
+  const [candidateRefresh, setCandidateRefresh] = useState(0);
   const [parsedCount, setParsedCount] = useState<number | null>(null);
   const [saveResult, setSaveResult] = useState<{
     saved: number;
@@ -409,7 +411,7 @@ function SettingsContent() {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ selectedMessageIds: verifiedEmails }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -421,6 +423,7 @@ function SettingsContent() {
         skipped: data.skipped ?? 0,
         errors: data.errors ?? 0,
       });
+      setCandidateRefresh((value) => value + 1);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to save subscriptions';
@@ -533,7 +536,7 @@ function SettingsContent() {
             <button
               className="px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-semibold disabled:opacity-60"
               onClick={saveSubscriptions}
-              disabled={busy === 'save' || !status?.connected}
+              disabled={busy === 'save' || !status?.connected || verifiedEmails.length === 0}
             >
               {busy === 'save' ? 'Saving...' : 'Save Subscriptions'}
             </button>
@@ -650,6 +653,14 @@ function SettingsContent() {
             </div>
           )}
         </div>
+
+        {status?.connected && (
+          <CandidateReviewList
+            apiBase={API_BASE_URL}
+            getToken={getToken}
+            refreshKey={candidateRefresh}
+          />
+        )}
 
         {emails.length > 0 && (
           <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
