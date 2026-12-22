@@ -1,4 +1,10 @@
+import mongoose from 'mongoose';
 import { AlertRule } from '../models/AlertRule.js';
+import {
+    NOTIFICATION_CHANNELS,
+    NOTIFICATION_STATUSES,
+    NotificationLog,
+} from '../models/NotificationLog.js';
 import { Subscription } from '../models/Subscription.js';
 import { SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
 
@@ -111,5 +117,74 @@ export const getUpcoming = async (req, res) => {
     } catch (error) {
         console.error('Get Upcoming Error:', error);
         res.status(500).json({ message: 'Failed to fetch upcoming renewals' });
+    }
+};
+
+/**
+ * Get in-app notifications feed for the authenticated user
+ * GET /api/alerts/notifications
+ */
+export const getNotifications = async (req, res) => {
+    try {
+        const userId = req.user.id;
+        const unreadOnly = req.query.unreadOnly === 'true';
+        const rawLimit = Number.parseInt(String(req.query.limit ?? '50'), 10);
+        const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 50;
+
+        const baseFilter = {
+            userId,
+            channel: NOTIFICATION_CHANNELS.IN_APP,
+            status: NOTIFICATION_STATUSES.SENT,
+        };
+
+        const queryFilter = unreadOnly ? { ...baseFilter, readAt: null } : baseFilter;
+
+        const [notifications, unreadCount] = await Promise.all([
+            NotificationLog.find(queryFilter)
+                .populate('subscriptionId', 'name amount currency billingCycle renewalDate status')
+                .sort({ sentAt: -1, createdAt: -1 })
+                .limit(limit)
+                .lean(),
+            NotificationLog.countDocuments({ ...baseFilter, readAt: null }),
+        ]);
+
+        res.json({
+            count: notifications.length,
+            unreadCount,
+            notifications,
+        });
+    } catch (error) {
+        console.error('Get Notifications Error:', error);
+        res.status(500).json({ message: 'Failed to fetch notifications' });
+    }
+};
+
+/**
+ * Mark a single notification as read for the authenticated user
+ * PATCH /api/alerts/notifications/:id/read
+ */
+export const markNotificationRead = async (req, res) => {
+    try {
+        const userId = req.user.id;
+        const { id } = req.params;
+
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ message: 'Invalid notification ID' });
+        }
+
+        const notification = await NotificationLog.findOne({ _id: id, userId });
+        if (!notification) {
+            return res.status(404).json({ message: 'Notification not found' });
+        }
+
+        if (!notification.readAt) {
+            notification.readAt = new Date();
+            await notification.save();
+        }
+
+        res.json({ notification });
+    } catch (error) {
+        console.error('Mark Notification Read Error:', error);
+        res.status(500).json({ message: 'Failed to update notification' });
     }
 };
