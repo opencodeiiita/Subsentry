@@ -1,3 +1,4 @@
+import { NotificationLog } from '../models/NotificationLog.js';
 import { AlertRule } from '../models/AlertRule.js';
 import { Subscription } from '../models/Subscription.js';
 import { SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
@@ -111,5 +112,85 @@ export const getUpcoming = async (req, res) => {
     } catch (error) {
         console.error('Get Upcoming Error:', error);
         res.status(500).json({ message: 'Failed to fetch upcoming renewals' });
+    }
+};
+
+const notificationFields =
+    '_id subscriptionId channel renewalDate status createdAt readAt';
+
+export const getNotifications = async (req, res) => {
+    try {
+        const notifications = await NotificationLog.find({
+            userId: req.user.id,
+            channel: 'in-app',
+            status: 'SENT'
+        })
+            .select(notificationFields)
+            .sort({ createdAt: -1, _id: -1 })
+            .lean();
+
+        return res.json({
+            count: notifications.length,
+            notifications
+        });
+    } catch (error) {
+        console.error('Failed to fetch notifications');
+
+        return res.status(500).json({
+            message: 'Failed to fetch notifications'
+        });
+    }
+};
+
+export const markNotificationRead = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!/^[a-f0-9]{24}$/i.test(id)) {
+            return res.status(400).json({
+                message: 'Invalid notification ID'
+            });
+        }
+
+        const filter = {
+            _id: id,
+            userId: req.user.id,
+            channel: 'in-app',
+            status: 'SENT'
+        };
+
+        let notification = await NotificationLog.findOneAndUpdate(
+            {
+                ...filter,
+                readAt: null
+            },
+            {
+                $set: {
+                    readAt: new Date()
+                }
+            },
+            {
+                new: true
+            }
+        ).select(notificationFields);
+
+        if (!notification) {
+            notification = await NotificationLog.findOne(filter)
+                .select(notificationFields);
+        }
+
+        if (!notification) {
+            return res.status(404).json({
+                message: 'Notification not found'
+            });
+        }
+
+        return res.json({ notification });
+    } catch (error) {
+        console.error('Failed to mark notification as read');
+
+        return res.status(500).json({
+            message: 'Failed to mark notification as read'
+        });
     }
 };
