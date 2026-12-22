@@ -11,7 +11,7 @@ import {
 } from '../config/gmail.config.js';
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
-import { saveEmailSubscriptions, saveCandidates } from '../services/subscriptionSaver.js';
+import { listCandidates, reviewCandidate, ReviewError, saveCandidates } from '../services/subscriptionSaver.js';
 
 const DEFAULT_CLIENT_URL = 'http://localhost:3000';
 
@@ -427,7 +427,7 @@ export const parseEmailsEndpoint = async (req, res) => {
 };
 
 /**
- * Save subscriptions from parsed emails
+ * Stage selected messages for review without activating subscriptions
  * POST /api/gmail/save
  */
 export const saveSubscriptions = async (req, res) => {
@@ -439,42 +439,26 @@ export const saveSubscriptions = async (req, res) => {
             });
         }
 
-        // Option 1: Use provided parsed emails from request body
-        let parsedEmails = req.body.parsedEmails;
-
-        // Option 2: Fetch and parse if not provided
-        if (!parsedEmails || !Array.isArray(parsedEmails) || parsedEmails.length === 0) {
-            const maxResults = Math.min(parseInt(req.query.limit) || 50, 100);
-
-            const fetchResult = await fetchTransactionalEmails(req.user.id, {
-                maxResults,
-            });
-
-            if (!fetchResult.emails || fetchResult.emails.length === 0) {
-                return res.json({
-                    success: true,
-                    saved: 0,
-                    skipped: 0,
-                    message: 'No emails to process',
-                });
-            }
-
-            parsedEmails = parseEmailsService(fetchResult.emails);
+        const { messageIds, parsedEmails } = req.body ?? {};
+        if (messageIds !== undefined && (!Array.isArray(messageIds) || !messageIds.length ||
+            messageIds.length > 100 || messageIds.some(id => typeof id !== 'string' || !id.trim()))) {
+            return res.status(400).json({ success: false, error: 'Select 1 to 100 messages.' });
         }
-
-        // V2: Save as Candidates
-        // We detect if it's V2 by the presence of 'vendorName' (from new parser)
-        // or we just default to V2 for improved flow
-        let result;
-        if (parsedEmails.length > 0 && (parsedEmails[0].vendorName || parsedEmails[0].confidenceScore !== undefined)) {
-            console.log('[Gmail Controller] Using V2 Candidate Saving');
-            result = await saveCandidates(parsedEmails, req.user.id);
+        const selected = messageIds && new Set(messageIds);
+        const filterSelected = emails => selected ? emails.filter(email => selected.has(email.messageId)) : emails;
+        let parsed;
+        if (Array.isArray(parsedEmails)) {
+            parsed = filterSelected(parsedEmails);
         } else {
-            console.log('[Gmail Controller] Using Legacy Subscription Saving');
-            // Check if we can re-parse legacy format to new format?
-            // For now, fallback
-            result = await saveEmailSubscriptions(parsedEmails, req.user.id);
+            const maxResults = Math.min(parseInt(req.query.limit) || 50, 100);
+            const { emails } = await fetchTransactionalEmails(req.user.id, { maxResults });
+            parsed = parseEmailsService(filterSelected(emails || []));
+            // The current parser guesses the renewal from the message date or today's date.
+            for (const email of parsed) {
+                if (email.extractedData) email.extractedData.renewalDate = null;
+            }
         }
+        const result = await saveCandidates(parsed, req.user.id);
 
         res.json({
             success: true,
@@ -492,7 +476,52 @@ export const saveSubscriptions = async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: 'Failed to save subscriptions',
+            error: 'Failed to stage Gmail candidates',
         });
     }
 };
+
+const reviewHandler = handler => async (req, res) => {
+    try {
+        const result = await handler(req, req.user.id);
+        res.json({ success: true, ...result });
+    } catch (error) {
+        if (!(error instanceof ReviewError)) throw error;
+        res.status(error.status).json({ success: false, error: error.message, fields: error.fields });
+    }
+};
+
+export const getCandidates = reviewHandler(async (req, userId) => ({
+    candidates: await listCandidates(userId, req.query.status ?? 'PENDING'),
+}));
+
+export const approveCandidate = reviewHandler((req, userId) =>
+    reviewCandidate(userId, req.params.id, 'APPROVED', req.body));
+
+export const rejectCandidate = reviewHandler((req, userId) =>
+    reviewCandidate(userId, req.params.id, 'REJECTED'));
+
+export const batchApprove = reviewHandler(async (req, userId) => {
+    const { candidateIds, overridesById = {} } = req.body ?? {};
+    if (!Array.isArray(candidateIds) || !candidateIds.length || candidateIds.length > 50 ||
+        candidateIds.some(id => typeof id !== 'string' || !/^[a-f\d]{24}$/i.test(id))) {
+        throw new ReviewError(400, 'Select 1 to 50 valid candidate IDs.');
+    }
+    const ids = new Set(candidateIds);
+    if (!overridesById || typeof overridesById !== 'object' || Array.isArray(overridesById) ||
+        Object.keys(overridesById).some(id => !ids.has(id))) {
+        throw new ReviewError(400, 'Provide edits only for selected candidates.');
+    }
+
+    // A bad row must not hide the outcome of the other decisions.
+    const results = [];
+    for (const id of ids) {
+        try {
+            results.push(await reviewCandidate(userId, id, 'APPROVED', overridesById[id]));
+        } catch (error) {
+            if (!(error instanceof ReviewError)) throw error;
+            results.push({ id, error: error.message, fields: error.fields });
+        }
+    }
+    return { results };
+});

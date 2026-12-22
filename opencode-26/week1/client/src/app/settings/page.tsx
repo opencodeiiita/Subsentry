@@ -3,6 +3,7 @@
 import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
+import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -53,7 +54,8 @@ export default function SettingsPage() {
 }
 
 function SettingsContent() {
-  const { getToken } = useAuth();
+  const { getToken, userId } = useAuth();
+  const [reviewVersion, refreshReview] = useState(0);
   const gmailState = useSearchParams().get('gmail');
   const [tokenWarning, setTokenWarning] = useState(false);
   const [status, setStatus] = useState<GmailStatus | null>(null);
@@ -83,6 +85,7 @@ function SettingsContent() {
       setTokenWarning(true);
       setStatus({ connected: false });
       setEmails([]);
+      setVerifiedEmails([]);
       setParsedCount(null);
       setSaveResult(null);
       return true;
@@ -306,6 +309,7 @@ function SettingsContent() {
 
       setStatus({ connected: false });
       setEmails([]);
+      setVerifiedEmails([]);
       setParsedCount(null);
       setSaveResult(null);
     } catch (err) {
@@ -394,13 +398,14 @@ function SettingsContent() {
     setVerifiedEmails([]);
   };
 
-  const saveSubscriptions = async () => {
+  const stageSelected = async () => {
+    if (!verifiedEmails.length) return;
     setError(null);
     setBusy('save');
     try {
       const token = await getToken?.();
       if (!token) {
-        throw new Error('Sign in to save subscriptions.');
+        throw new Error('Sign in to queue candidates.');
       }
 
       const res = await fetch(`${API_BASE_URL}/api/gmail/save?limit=50`, {
@@ -409,13 +414,15 @@ function SettingsContent() {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ messageIds: verifiedEmails }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Failed to save subscriptions');
+        throw new Error(data?.error || 'Failed to queue candidates');
       }
 
+      refreshReview(version => version + 1);
+      setVerifiedEmails([]);
       setSaveResult({
         saved: data.saved ?? 0,
         skipped: data.skipped ?? 0,
@@ -423,7 +430,7 @@ function SettingsContent() {
       });
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Failed to save subscriptions';
+        err instanceof Error ? err.message : 'Failed to queue candidates';
       setError(message);
       handleInvalidToken(message);
     } finally {
@@ -512,30 +519,23 @@ function SettingsContent() {
             Email Ingestion
           </h2>
           <p className="text-sm text-gray-400 mt-1">
-            Fetch, parse, and save subscription candidates from Gmail.
+            Fetch emails, then select the messages to review. Nothing is added until you approve it.
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
               onClick={fetchEmails}
-              disabled={busy === 'fetch' || !status?.connected}
+              disabled={!!busy || !status?.connected}
             >
               {busy === 'fetch' ? 'Fetching...' : 'Fetch Emails'}
             </button>
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
               onClick={parseEmails}
-              disabled={busy === 'parse' || !status?.connected}
+              disabled={!!busy || !status?.connected}
             >
               {busy === 'parse' ? 'Parsing...' : 'Parse Emails'}
-            </button>
-            <button
-              className="px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-semibold disabled:opacity-60"
-              onClick={saveSubscriptions}
-              disabled={busy === 'save' || !status?.connected}
-            >
-              {busy === 'save' ? 'Saving...' : 'Save Subscriptions'}
             </button>
           </div>
 
@@ -544,12 +544,100 @@ function SettingsContent() {
             <div>Parsed candidates: {parsedCount ?? '-'}</div>
             {saveResult && (
               <div>
-                Saved: {saveResult.saved} · Skipped: {saveResult.skipped} ·
+                Added to review: {saveResult.saved} · Skipped: {saveResult.skipped} ·
                 Errors: {saveResult.errors}
               </div>
             )}
           </div>
         </div>
+
+        {emails.length > 0 && (
+          <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Select emails</h2>
+                <p className="text-sm text-gray-400 mt-1">
+                  Only checked messages will be added to the review queue.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={markAllVerified}
+                  className="px-3 py-1.5 rounded-lg border border-white/20 text-white text-xs disabled:opacity-50"
+                  disabled={!!busy || !emails.length}
+                >
+                  Select all
+                </button>
+                <button
+                  onClick={clearVerified}
+                  className="px-3 py-1.5 rounded-lg border border-white/20 text-white text-xs disabled:opacity-50"
+                  disabled={!!busy || !verifiedEmails.length}
+                >
+                  Clear
+                </button>
+                <span className="text-xs text-gray-400">
+                  Selected: {verifiedEmails.length}/{emails.length}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <button
+                className="px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-semibold disabled:opacity-60"
+                onClick={stageSelected}
+                disabled={!!busy || !status?.connected || !verifiedEmails.length}
+              >
+                {busy === 'save' ? 'Adding...' : `Add to review (${verifiedEmails.length})`}
+              </button>
+            </div>
+            <div className="mt-4 grid max-h-80 gap-3 overflow-y-auto">
+              {emails.map((email) => {
+                const isVerified = verifiedEmails.includes(email.messageId);
+                return (
+                  <label
+                    key={email.messageId}
+                    className={`flex items-start gap-3 rounded-xl border px-4 py-3 text-sm transition-colors ${
+                      isVerified
+                        ? 'border-emerald-500/40 bg-emerald-500/10'
+                        : 'border-white/10 bg-[#0f1319] hover:border-white/20'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isVerified}
+                      disabled={!!busy}
+                      onChange={() => toggleVerified(email.messageId)}
+                      className="mt-1 accent-emerald-400"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-white truncate">
+                          {email.subject || 'Untitled'}
+                        </span>
+                        {isVerified && (
+                          <span className="text-xs text-emerald-300">Selected</span>
+                        )}
+                      </div>
+                      <div className="text-xs text-gray-400 mt-1">
+                        {email.sender || 'Unknown sender'} ·{' '}
+                        {email.timestamp ? new Date(email.timestamp).toLocaleString() : 'Unknown date'}
+                      </div>
+                      {email.snippet && (
+                        <p className="text-xs text-gray-500 mt-2 line-clamp-2">
+                          {email.snippet}
+                        </p>
+                      )}
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {userId && (
+          <CandidateReviewList key={userId} apiBaseUrl={API_BASE_URL} refreshVersion={reviewVersion} />
+        )}
 
         <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
           <h2 className="text-lg font-semibold text-white">
@@ -651,79 +739,6 @@ function SettingsContent() {
           )}
         </div>
 
-        {emails.length > 0 && (
-          <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold text-white">Verify fetched emails</h2>
-                <p className="text-sm text-gray-400 mt-1">
-                  Review the messages fetched from Gmail before parsing.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={markAllVerified}
-                  className="px-3 py-1.5 rounded-lg border border-white/20 text-white text-xs disabled:opacity-50"
-                  disabled={!emails.length}
-                >
-                  Select all
-                </button>
-                <button
-                  onClick={clearVerified}
-                  className="px-3 py-1.5 rounded-lg border border-white/20 text-white text-xs disabled:opacity-50"
-                  disabled={!verifiedEmails.length}
-                >
-                  Clear
-                </button>
-                <span className="text-xs text-gray-400">
-                  Verified: {verifiedEmails.length}/{emails.length}
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-4 grid gap-3">
-              {emails.map((email) => {
-                const isVerified = verifiedEmails.includes(email.messageId);
-                return (
-                  <label
-                    key={email.messageId}
-                    className={`flex items-start gap-3 rounded-xl border px-4 py-3 text-sm transition-colors ${
-                      isVerified
-                        ? 'border-emerald-500/40 bg-emerald-500/10'
-                        : 'border-white/10 bg-[#0f1319] hover:border-white/20'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isVerified}
-                      onChange={() => toggleVerified(email.messageId)}
-                      className="mt-1 accent-emerald-400"
-                    />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-white truncate">
-                          {email.subject || 'Untitled'}
-                        </span>
-                        {isVerified && (
-                          <span className="text-xs text-emerald-300">Verified</span>
-                        )}
-                      </div>
-                      <div className="text-xs text-gray-400 mt-1">
-                        {email.sender || 'Unknown sender'} ·{' '}
-                        {email.timestamp ? new Date(email.timestamp).toLocaleString() : 'Unknown date'}
-                      </div>
-                      {email.snippet && (
-                        <p className="text-xs text-gray-500 mt-2 line-clamp-2">
-                          {email.snippet}
-                        </p>
-                      )}
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-        )}
       </div>
     </DashboardLayout>
   );
