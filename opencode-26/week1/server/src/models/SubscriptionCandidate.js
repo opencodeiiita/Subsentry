@@ -44,7 +44,7 @@ const subscriptionCandidateSchema = new Schema(
         },
         status: {
             type: String,
-            enum: ['PENDING', 'APPROVED', 'REJECTED', 'MERGED'],
+            enum: ['PENDING', 'PROCESSING', 'APPROVED', 'REJECTED', 'MERGED'],
             default: 'PENDING',
             index: true,
         },

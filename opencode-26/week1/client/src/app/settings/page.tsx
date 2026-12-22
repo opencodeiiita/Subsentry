@@ -3,6 +3,7 @@
 import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
+import CandidateReviewList from '@/components/gmail/CandidateReviewList';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -724,6 +725,8 @@ function SettingsContent() {
             </div>
           </div>
         )}
+
+        <CandidateReviewList />
       </div>
     </DashboardLayout>
   );

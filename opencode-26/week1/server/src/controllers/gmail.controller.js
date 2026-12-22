@@ -12,6 +12,8 @@ import {
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
 import { saveEmailSubscriptions, saveCandidates } from '../services/subscriptionSaver.js';
+import { SubscriptionCandidate } from '../models/SubscriptionCandidate.js';
+import { approveCandidateForUser, CANDIDATE_FIELDS, isCandidateId } from '../services/candidateReview.js';
 
 const DEFAULT_CLIENT_URL = 'http://localhost:3000';
 
@@ -495,4 +497,76 @@ export const saveSubscriptions = async (req, res) => {
             error: 'Failed to save subscriptions',
         });
     }
+};
+
+/** List the signed-in user's candidates without loading email bodies. */
+export const getCandidates = async (req, res) => {
+    if (!req.user?.id) return res.status(401).json({ success: false, error: 'Authentication required' });
+    const status = req.query.status ?? 'PENDING';
+    if (typeof status !== 'string' || !['PENDING', 'PROCESSING', 'APPROVED', 'REJECTED', 'MERGED'].includes(status)) {
+        return res.status(400).json({ success: false, error: 'Invalid candidate status' });
+    }
+    const candidates = await SubscriptionCandidate.find({ userId: req.user.id, status })
+        .select(CANDIDATE_FIELDS).sort({ createdAt: -1 }).lean();
+    return res.json({ success: true, candidates });
+};
+
+/** Approve one pending or interrupted processing candidate. */
+export const approveCandidate = async (req, res) => {
+    if (!req.user?.id) return res.status(401).json({ success: false, error: 'Authentication required' });
+    const outcome = await approveCandidateForUser(req.user.id, req.params.id, req.body ?? {});
+    return res.status(outcome.status).json(outcome.body);
+};
+
+/** Reject only a pending candidate owned by the signed-in user. */
+export const rejectCandidate = async (req, res) => {
+    if (!req.user?.id) return res.status(401).json({ success: false, error: 'Authentication required' });
+    if (!isCandidateId(req.params.id)) {
+        return res.status(400).json({ success: false, error: 'Invalid candidate ID' });
+    }
+    const candidate = await SubscriptionCandidate.findOneAndUpdate(
+        { _id: req.params.id, userId: req.user.id, status: 'PENDING' },
+        { $set: { status: 'REJECTED' } }, { new: true, projection: CANDIDATE_FIELDS }
+    );
+    if (!candidate) {
+        const exists = await SubscriptionCandidate.exists({ _id: req.params.id, userId: req.user.id });
+        return res.status(exists ? 409 : 404).json({ success: false, error: exists ? 'Candidate is not pending' : 'Candidate not found' });
+    }
+    return res.json({ success: true, candidate });
+};
+
+/** Approve IDs independently and report each outcome for partial success. */
+export const batchApproveCandidates = async (req, res) => {
+    if (!req.user?.id) return res.status(401).json({ success: false, error: 'Authentication required' });
+    const { candidateIds, overrides = {} } = req.body || {};
+    if (!Array.isArray(candidateIds) || candidateIds.length === 0 || candidateIds.length > 100 || candidateIds.some((id) => !isCandidateId(id))) {
+        return res.status(400).json({ success: false, error: 'candidateIds must contain 1 to 100 valid MongoDB IDs' });
+    }
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
+        return res.status(400).json({ success: false, error: 'overrides must be an object keyed by candidate ID' });
+    }
+    const uniqueIds = new Set(candidateIds);
+    const unknownOverrideIds = Object.keys(overrides).filter((id) => !uniqueIds.has(id));
+    if (unknownOverrideIds.length) return res.status(400).json({ success: false, error: `Override provided for unrequested candidate: ${unknownOverrideIds[0]}` });
+
+    const outcomes = [];
+    const processed = new Set();
+    for (const id of candidateIds) {
+        if (processed.has(id)) {
+            outcomes.push({ candidateId: id, status: 400, success: false, error: 'Duplicate candidate ID in batch' });
+            continue;
+        }
+        processed.add(id);
+        try {
+            const outcome = await approveCandidateForUser(req.user.id, id, overrides[id] ?? {});
+            outcomes.push({ candidateId: id, status: outcome.status, ...outcome.body });
+        } catch (error) {
+            console.error('[Gmail batch candidate approval]', error);
+            outcomes.push({ candidateId: id, status: 500, success: false, error: 'Approval failed due to a server error' });
+        }
+    }
+    const approved = outcomes.filter(({ outcome }) => outcome === 'APPROVED').length;
+    const merged = outcomes.filter(({ outcome }) => outcome === 'MERGED').length;
+    const failed = outcomes.filter(({ status }) => status >= 400).length;
+    return res.status(failed === outcomes.length ? 400 : 200).json({ success: failed === 0, approved, merged, failed, outcomes });
 };

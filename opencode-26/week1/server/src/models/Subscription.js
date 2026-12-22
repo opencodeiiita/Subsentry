@@ -14,6 +14,12 @@ const subscriptionSchema = new Schema(
       required: true,
       index: true,
     },
+    sourceCandidateId: {
+      type: Schema.Types.ObjectId,
+      ref: 'SubscriptionCandidate',
+      default: undefined,
+      select: false,
+    },
     name: {
       type: String,
       required: true,
@@ -62,6 +68,11 @@ const subscriptionSchema = new Schema(
     },
   },
   { timestamps: true }
+);
+
+subscriptionSchema.index(
+  { userId: 1, sourceCandidateId: 1 },
+  { unique: true, partialFilterExpression: { sourceCandidateId: { $type: 'objectId' } } }
 );
 
 export const Subscription = model('Subscription', subscriptionSchema);

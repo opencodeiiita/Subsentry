@@ -7,6 +7,7 @@ import { Subscription } from '../src/models/Subscription.js';
 import { SubscriptionCandidate } from '../src/models/SubscriptionCandidate.js';
 import { AlertRule } from '../src/models/AlertRule.js';
 import { GmailToken } from '../src/models/GmailToken.js';
+import { approveCandidateForUser } from '../src/services/candidateReview.js';
 import { startDb, stopDb } from './helpers/testDb.js';
 import { decryptToken, encryptToken, refreshAccessToken, searchEmails } from '../src/config/gmail.config.js';
 
@@ -74,6 +75,10 @@ const protectedRoutes = [
   ['get', '/api/gmail/emails'],
   ['post', '/api/gmail/parse'],
   ['post', '/api/gmail/save'],
+  ['get', '/api/gmail/candidates'],
+  ['post', '/api/gmail/candidates/000000000000000000000001/approve'],
+  ['post', '/api/gmail/candidates/000000000000000000000001/reject'],
+  ['post', '/api/gmail/candidates/batch-approve'],
 ];
 
 describe.each(protectedRoutes)('%s %s', (method, path) => {
@@ -112,6 +117,19 @@ describe('signed-in accounts', () => {
       const { body } = await asUser('get', path).query({ userId: B }).expect(200);
       expect(body.data).toEqual([expect.objectContaining({ _id: id, userId: A })]);
       expect(body.meta).toMatchObject({ monthlySpend: 12, yearlySpend: 144 });
+    });
+
+    it('hides candidate linkage from list and update responses without removing it from storage', async () => {
+      const sourceCandidateId = new mongoose.Types.ObjectId();
+      const linked = await Subscription.create({ ...plan, userId: A, sourceCandidateId });
+
+      const listed = await asUser('get', path).expect(200);
+      expect(listed.body.data[0]).not.toHaveProperty('sourceCandidateId');
+
+      const updated = await asUser('put', `${path}/${linked.id}`).send({ amount: 18 }).expect(200);
+      expect(updated.body.subscription).not.toHaveProperty('sourceCandidateId');
+      const stored = await Subscription.findById(linked.id).select('+sourceCandidateId').lean();
+      expect(stored.sourceCandidateId.toString()).toBe(sourceCandidateId.toString());
     });
 
     it('rejects an invalid creation without writing a record', async () => {
@@ -168,7 +186,7 @@ describe('signed-in accounts', () => {
       const common = { billingCycle: 'monthly', renewalDate, createdAt: new Date('2020-01-01') };
       return Subscription.create([
         { ...common, userId: B, name: 'Courses', category: 'education', amount: 95, isTrial: true },
-        { ...common, userId: A, name: 'Radio', category: 'music', amount: 12 },
+        { ...common, userId: A, name: 'Radio', category: 'music', amount: 12, sourceCandidateId: new mongoose.Types.ObjectId() },
       ]);
     }
 
@@ -201,6 +219,7 @@ describe('signed-in accounts', () => {
       const { body } = await asUser('get', '/api/alerts/upcoming').expect(200);
       expect(body).toMatchObject({ windowDays: 5, count: 1 });
       expect(body.subscriptions.map(sub => sub._id)).toEqual([own.id]);
+      expect(body.subscriptions[0]).not.toHaveProperty('sourceCandidateId');
     });
   });
 
@@ -305,6 +324,184 @@ describe('signed-in accounts', () => {
       expect((await save(A)).body.skipped).toBe(1);
       const owners = await SubscriptionCandidate.distinct('userId', { messageId: 'shared' });
       expect(owners.sort()).toEqual([A, B].sort());
+    });
+
+    describe('candidate review', () => {
+      const candidate = (userId = A, extractedData = {}) => SubscriptionCandidate.create({
+        userId,
+        messageId: new mongoose.Types.ObjectId().toString(),
+        vendorName: 'Example Music',
+        confidenceScore: 90,
+        extractedData,
+        status: 'PENDING',
+        metadata: { originalSubject: 'Receipt', originalSender: 'billing@example.test' },
+      });
+      const complete = { amount: 12, currency: 'USD', billingCycle: 'monthly', renewalDate: '2030-03-01' };
+
+      it('lists only the signed-in user candidates and excludes internal fields', async () => {
+        await candidate(A, complete);
+        await candidate(B, complete);
+        const { body } = await asUser('get', '/api/gmail/candidates').expect(200);
+        expect(body.candidates).toHaveLength(1);
+        expect(body.candidates[0]).not.toHaveProperty('__v');
+        expect(body.candidates[0]).not.toHaveProperty('body');
+        expect(body.candidates[0]).not.toHaveProperty('messageId');
+      });
+
+      it('returns candidate validation errors with only field and message', async () => {
+        const row = await candidate(A, complete);
+        const { body } = await asUser('post', `/api/gmail/candidates/${row.id}/approve`)
+          .send({ name: '   ' }).expect(400);
+
+        expect(body.fields).toContainEqual({
+          field: 'name',
+          message: 'Vendor name cannot be empty',
+        });
+        expect(body.fields[0]).not.toHaveProperty('code');
+      });
+
+      it.each([
+        ['whitespace name', { name: '   ' }],
+        ['string amount', { amount: '12' }],
+        ['negative amount', { amount: -1 }],
+        ['invalid date', { renewalDate: '2030-02-30' }],
+        ['unsupported currency', { currency: 'ZZZ' }],
+        ['invalid billing cycle', { billingCycle: 'daily' }],
+        ['invalid category', { category: 'unknown' }],
+        ['unknown field', { emailBody: 'no' }],
+      ])('rejects %s without creating a subscription', async (_label, overrides) => {
+        const row = await candidate(A, complete);
+        await asUser('post', `/api/gmail/candidates/${row.id}/approve`).send(overrides).expect(400);
+        expect(await Subscription.countDocuments({ userId: A })).toBe(0);
+        expect((await SubscriptionCandidate.findById(row.id)).status).toBe('PENDING');
+      });
+
+      it('requires extracted billing cycle instead of silently choosing monthly', async () => {
+        const row = await candidate(A, { amount: 12, renewalDate: '2030-03-01' });
+        await asUser('post', `/api/gmail/candidates/${row.id}/approve`).send({}).expect(400);
+      });
+
+      it('rejects malformed IDs and prevents non-pending status transitions', async () => {
+        await asUser('post', '/api/gmail/candidates/not-an-id/approve').send({}).expect(400);
+        await asUser('post', '/api/gmail/candidates/not-an-id/reject').send({}).expect(400);
+        const row = await candidate(A, complete);
+        await SubscriptionCandidate.updateOne({ _id: row.id }, { $set: { status: 'REJECTED' } });
+        await asUser('post', `/api/gmail/candidates/${row.id}/approve`).send({}).expect(409);
+        await asUser('post', `/api/gmail/candidates/${row.id}/reject`).send({}).expect(409);
+      });
+
+      it('does not let one user approve or reject another user candidate', async () => {
+        const otherUserCandidate = await candidate(B, complete);
+
+        await asUser('post', `/api/gmail/candidates/${otherUserCandidate.id}/approve`).send({}).expect(404);
+        await asUser('post', `/api/gmail/candidates/${otherUserCandidate.id}/reject`).send({}).expect(404);
+
+        expect((await SubscriptionCandidate.findById(otherUserCandidate.id)).status).toBe('PENDING');
+        expect(await Subscription.countDocuments({ userId: A })).toBe(0);
+      });
+
+      it('merges only a matching active subscription and otherwise creates a different plan', async () => {
+        const matching = await candidate(A, complete);
+        const existing = await Subscription.create({ userId: A, name: ' Example   Music ', ...complete });
+        const merged = await asUser('post', `/api/gmail/candidates/${matching.id}/approve`).send({}).expect(200);
+        expect(merged.body.outcome).toBe('MERGED');
+        expect(merged.body.subscription).toMatchObject({ _id: existing.id, amount: 12, currency: 'USD', name: existing.name });
+        expect(merged.body.subscription).not.toHaveProperty('userId');
+        expect(merged.body.subscription).not.toHaveProperty('__v');
+
+        const differentPlan = await candidate(A, { ...complete, amount: 19 });
+        const created = await asUser('post', `/api/gmail/candidates/${differentPlan.id}/approve`).send({}).expect(201);
+        expect(created.body.outcome).toBe('APPROVED');
+        expect(await Subscription.countDocuments({ userId: A })).toBe(2);
+      });
+
+      it('creates one candidate-linked subscription for simultaneous approvals and resumes after success', async () => {
+        const row = await candidate(A, complete);
+        const responses = await Promise.all([
+          asUser('post', `/api/gmail/candidates/${row.id}/approve`).send({}),
+          asUser('post', `/api/gmail/candidates/${row.id}/approve`).send({}),
+        ]);
+        expect(responses.every(({ status }) => status === 200 || status === 201), JSON.stringify(responses.map(({ status, body }) => ({ status, body }))))
+          .toBe(true);
+        expect(responses.filter(({ status }) => status === 201)).toHaveLength(1);
+        expect(responses.filter(({ status }) => status === 200)).toHaveLength(1);
+        expect(await Subscription.countDocuments({ userId: A, sourceCandidateId: row.id })).toBe(1);
+        await asUser('post', `/api/gmail/candidates/${row.id}/approve`).send({}).expect(200);
+        expect(await Subscription.countDocuments({ userId: A, sourceCandidateId: row.id })).toBe(1);
+      });
+
+      it('reuses a created subscription when the final candidate status write fails', async () => {
+        const row = await candidate(A, {});
+        const originalUpdateOne = SubscriptionCandidate.updateOne;
+        let failOnce = true;
+        SubscriptionCandidate.updateOne = function (...args) {
+          if (failOnce && args[0]?.status === 'PROCESSING' && args[1]?.$set?.status === 'APPROVED') {
+            failOnce = false;
+            throw new Error('simulated final status write failure');
+          }
+          return originalUpdateOne.apply(this, args);
+        };
+        try {
+          await expect(approveCandidateForUser(A, row.id, {
+            name: 'Example Music', amount: 12, currency: 'USD', billingCycle: 'monthly', renewalDate: '2030-03-01',
+          })).rejects.toThrow('simulated final status write failure');
+        } finally {
+          SubscriptionCandidate.updateOne = originalUpdateOne;
+        }
+        expect((await SubscriptionCandidate.findById(row.id)).status).toBe('PROCESSING');
+        const retried = await approveCandidateForUser(A, row.id, {});
+        expect(retried.status).toBe(200);
+        expect(retried.body.outcome).toBe('APPROVED');
+        expect(await Subscription.countDocuments({ userId: A, sourceCandidateId: row.id })).toBe(1);
+      });
+
+      it('merges a candidate into an equivalent subscription created from another candidate', async () => {
+        const first = await candidate(A, complete);
+        const second = await candidate(A, complete);
+        const created = await asUser('post', `/api/gmail/candidates/${first.id}/approve`).send({}).expect(201);
+        const merged = await asUser('post', `/api/gmail/candidates/${second.id}/approve`).send({}).expect(200);
+
+        expect(created.body.outcome).toBe('APPROVED');
+        expect(merged.body.outcome).toBe('MERGED');
+        expect(merged.body.subscription._id).toBe(created.body.subscription._id);
+        expect((await SubscriptionCandidate.findById(second.id)).status).toBe('MERGED');
+        expect(await Subscription.countDocuments({ userId: A })).toBe(1);
+      });
+
+      it('lets only one of simultaneous approval and rejection claim a pending candidate', async () => {
+        const row = await candidate(A, complete);
+        const [approved, rejected] = await Promise.all([
+          asUser('post', `/api/gmail/candidates/${row.id}/approve`).send({}),
+          asUser('post', `/api/gmail/candidates/${row.id}/reject`).send({}),
+        ]);
+        const final = await SubscriptionCandidate.findById(row.id);
+        expect(['APPROVED', 'REJECTED']).toContain(final.status);
+        if (final.status === 'REJECTED') expect(approved.status).toBe(409);
+        if (final.status === 'APPROVED') expect(rejected.status).toBe(409);
+      });
+
+      it('keeps manual subscriptions without sourceCandidateId valid', async () => {
+        const manual = await Subscription.create({ userId: A, name: 'Manual', amount: 8, currency: 'USD', billingCycle: 'monthly', renewalDate: '2030-03-01' });
+        expect(manual.sourceCandidateId).toBeUndefined();
+        expect(await Subscription.countDocuments({ userId: A, sourceCandidateId: { $exists: false } })).toBe(1);
+      });
+
+      it('reports duplicate IDs and preserves partial batch success', async () => {
+        const valid = await candidate(A, complete);
+        const incomplete = await candidate(A, { amount: null, renewalDate: null });
+        const { body } = await asUser('post', '/api/gmail/candidates/batch-approve')
+          .send({ candidateIds: [valid.id, valid.id, incomplete.id] }).expect(200);
+        expect(body.approved).toBe(1);
+        expect(body.failed).toBe(2);
+        expect(body.outcomes.map(({ status }) => status)).toEqual([201, 400, 400]);
+      });
+
+      it('validates every ID before batch processing', async () => {
+        const valid = await candidate(A, complete);
+        await asUser('post', '/api/gmail/candidates/batch-approve')
+          .send({ candidateIds: [valid.id, 'broken-id'] }).expect(400);
+        expect(await Subscription.countDocuments({ userId: A })).toBe(0);
+      });
     });
   });
 });
