@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import requireAuth from '../middleware/requireAuth.js';
 import {
     initiateAuth,
     handleCallback,
@@ -7,6 +8,10 @@ import {
     fetchEmails,
     parseEmailsEndpoint,
     saveSubscriptions,
+    getCandidates,
+    approveCandidate,
+    rejectCandidate,
+    batchApproveCandidates,
 } from '../controllers/gmail.controller.js';
 
 const router = Router();
@@ -43,6 +48,12 @@ router.post('/parse', parseEmailsEndpoint);
 
 // Save parsed emails as subscriptions
 router.post('/save', saveSubscriptions);
+
+// Candidate review workflow
+router.get('/candidates', requireAuth, getCandidates);
+router.post('/candidates/batch-approve', requireAuth, batchApproveCandidates);
+router.post('/candidates/:id/approve', requireAuth, approveCandidate);
+router.post('/candidates/:id/reject', requireAuth, rejectCandidate);
 
 export default router;
 

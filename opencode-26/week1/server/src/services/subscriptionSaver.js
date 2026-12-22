@@ -1,12 +1,15 @@
 import { Subscription } from '../models/Subscription.js';
 import { SubscriptionCandidate } from '../models/SubscriptionCandidate.js';
 import { createHash } from 'crypto';
+import mongoose from 'mongoose';
 import {
     BILLING_CYCLES,
+    DEFAULT_CURRENCY,
     SUBSCRIPTION_SOURCES,
     SUBSCRIPTION_STATUS,
     SUBSCRIPTION_CATEGORIES,
 } from '../constants/subscription.constants.js';
+import { validateSubscriptionInput } from '../validators/subscription.validator.js';
 
 /**
  * Subscription Saver Service
@@ -87,13 +90,15 @@ const mapToSubscription = (parsedEmail, userId) => {
     };
 };
 
+const escapeRegExp = (value = '') => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /**
  * Check if subscription already exists (deduplication)
  */
 const findExisting = async (userId, name, amount = null) => {
     const query = {
         userId,
-        name: { $regex: new RegExp(`^${name}$`, 'i') },
+        name: { $regex: new RegExp(`^${escapeRegExp(name)}$`, 'i') },
     };
 
     if (amount !== null && amount > 0) {
@@ -101,6 +106,285 @@ const findExisting = async (userId, name, amount = null) => {
     }
 
     return await Subscription.findOne(query);
+};
+
+const VALID_CANDIDATE_STATUSES = new Set(['PENDING', 'APPROVED', 'REJECTED', 'MERGED']);
+
+export const listCandidatesForUser = async (userId, { status = 'PENDING', limit = 50 } = {}) => {
+    const normalizedLimit = Math.min(Math.max(Number.parseInt(String(limit), 10) || 50, 1), 100);
+    const query = { userId };
+
+    if (status && status !== 'ALL') {
+        const upperStatus = String(status).toUpperCase();
+        if (VALID_CANDIDATE_STATUSES.has(upperStatus)) {
+            query.status = upperStatus;
+        }
+    }
+
+    return SubscriptionCandidate.find(query)
+        .select(
+            '_id userId messageId vendorName rawVendor vendorIcon confidenceScore dedupeHash extractedData status signals metadata createdAt updatedAt'
+        )
+        .sort({ createdAt: -1, confidenceScore: -1 })
+        .limit(normalizedLimit)
+        .lean();
+};
+
+const buildApprovalValidation = (candidate, overrides = {}) => {
+    const extracted = candidate.extractedData || {};
+    const name = overrides.name !== undefined ? overrides.name : candidate.vendorName;
+    const rawAmount = overrides.amount !== undefined ? overrides.amount : extracted.amount;
+    const rawRenewalDate =
+        overrides.renewalDate !== undefined ? overrides.renewalDate : extracted.renewalDate;
+
+    const missingFields = [];
+    if (
+        rawAmount === null ||
+        rawAmount === undefined ||
+        rawAmount === '' ||
+        Number.isNaN(Number(rawAmount))
+    ) {
+        missingFields.push('amount');
+    }
+    if (
+        rawRenewalDate === null ||
+        rawRenewalDate === undefined ||
+        (typeof rawRenewalDate === 'string' && !rawRenewalDate.trim())
+    ) {
+        missingFields.push('renewalDate');
+    }
+
+    if (missingFields.length > 0) {
+        return {
+            ok: false,
+            statusCode: 400,
+            error: `Missing required fields for approval: ${missingFields.join(', ')}`,
+            missingFields,
+        };
+    }
+
+    const defaultCategory = SERVICE_CATEGORIES[String(name).trim()] || SUBSCRIPTION_CATEGORIES.OTHER;
+    const isTrial =
+        overrides.isTrial !== undefined
+            ? Boolean(overrides.isTrial)
+            : Boolean(extracted.transactionType?.includes('trial'));
+
+    const candidatePayload = {
+        name,
+        amount: Number(rawAmount),
+        currency: overrides.currency ?? extracted.currency ?? DEFAULT_CURRENCY,
+        billingCycle: overrides.billingCycle ?? extracted.billingCycle ?? BILLING_CYCLES.MONTHLY,
+        category: overrides.category ?? defaultCategory,
+        renewalDate: rawRenewalDate,
+        isTrial,
+        source: SUBSCRIPTION_SOURCES.GMAIL,
+        status: SUBSCRIPTION_STATUS.ACTIVE,
+    };
+
+    const { data, errors } = validateSubscriptionInput(candidatePayload);
+    if (errors.length > 0) {
+        return {
+            ok: false,
+            statusCode: 400,
+            error: errors[0].message,
+            errors,
+            missingFields: errors
+                .map((e) => e.field)
+                .filter((field) => field === 'amount' || field === 'renewalDate'),
+        };
+    }
+
+    return { ok: true, data };
+};
+
+export const approveCandidateForUser = async (userId, candidateId, overrides = {}) => {
+    if (!mongoose.Types.ObjectId.isValid(candidateId)) {
+        return { ok: false, statusCode: 400, error: 'Invalid candidate ID' };
+    }
+
+    const existingCandidate = await SubscriptionCandidate.findOne({ _id: candidateId, userId });
+    if (!existingCandidate) {
+        return { ok: false, statusCode: 404, error: 'Candidate not found' };
+    }
+
+    // Idempotent handling if already approved or merged.
+    if (existingCandidate.status === 'APPROVED' || existingCandidate.status === 'MERGED') {
+        const existingSub =
+            (await findExisting(userId, existingCandidate.vendorName, existingCandidate.extractedData?.amount)) ||
+            (await findExisting(userId, existingCandidate.vendorName, null));
+
+        return {
+            ok: true,
+            statusCode: 200,
+            alreadyProcessed: true,
+            merged: existingCandidate.status === 'MERGED',
+            candidate: existingCandidate,
+            subscription: existingSub || null,
+        };
+    }
+
+    if (existingCandidate.status === 'REJECTED') {
+        return { ok: false, statusCode: 409, error: 'Rejected candidates cannot be approved' };
+    }
+
+    const validation = buildApprovalValidation(existingCandidate, overrides);
+    if (!validation.ok) {
+        return validation;
+    }
+
+    // Atomically transition PENDING -> APPROVED so double-clicks cannot create duplicate subscriptions.
+    const claimed = await SubscriptionCandidate.findOneAndUpdate(
+        { _id: candidateId, userId, status: 'PENDING' },
+        { $set: { status: 'APPROVED' } },
+        { new: true }
+    );
+
+    if (!claimed) {
+        const current = await SubscriptionCandidate.findOne({ _id: candidateId, userId });
+        if (!current) {
+            return { ok: false, statusCode: 404, error: 'Candidate not found' };
+        }
+        if (current.status === 'APPROVED' || current.status === 'MERGED') {
+            const existingSub =
+                (await findExisting(userId, current.vendorName, current.extractedData?.amount)) ||
+                (await findExisting(userId, current.vendorName, null));
+            return {
+                ok: true,
+                statusCode: 200,
+                alreadyProcessed: true,
+                merged: current.status === 'MERGED',
+                candidate: current,
+                subscription: existingSub || null,
+            };
+        }
+        return { ok: false, statusCode: 409, error: `Candidate is ${current.status}` };
+    }
+
+    try {
+        const validated = validation.data;
+        const duplicateSub = await findExisting(userId, validated.name, validated.amount);
+
+        if (duplicateSub) {
+            claimed.status = 'MERGED';
+            claimed.vendorName = validated.name;
+            claimed.extractedData = {
+                ...claimed.extractedData,
+                amount: validated.amount,
+                currency: validated.currency,
+                billingCycle: validated.billingCycle,
+                renewalDate: validated.renewalDate,
+            };
+            await claimed.save();
+
+            return {
+                ok: true,
+                statusCode: 200,
+                alreadyProcessed: false,
+                merged: true,
+                candidate: claimed,
+                subscription: duplicateSub,
+            };
+        }
+
+        const subscription = await Subscription.create({
+            ...validated,
+            userId,
+        });
+
+        claimed.vendorName = validated.name;
+        claimed.extractedData = {
+            ...claimed.extractedData,
+            amount: validated.amount,
+            currency: validated.currency,
+            billingCycle: validated.billingCycle,
+            renewalDate: validated.renewalDate,
+        };
+        await claimed.save();
+
+        return {
+            ok: true,
+            statusCode: 200,
+            alreadyProcessed: false,
+            merged: false,
+            candidate: claimed,
+            subscription,
+        };
+    } catch (error) {
+        // Restore PENDING if subscription creation failed unexpectedly.
+        await SubscriptionCandidate.updateOne(
+            { _id: claimed._id, userId, status: 'APPROVED' },
+            { $set: { status: 'PENDING' } }
+        ).catch(() => {});
+        throw error;
+    }
+};
+
+export const rejectCandidateForUser = async (userId, candidateId) => {
+    if (!mongoose.Types.ObjectId.isValid(candidateId)) {
+        return { ok: false, statusCode: 400, error: 'Invalid candidate ID' };
+    }
+
+    const candidate = await SubscriptionCandidate.findOne({ _id: candidateId, userId });
+    if (!candidate) {
+        return { ok: false, statusCode: 404, error: 'Candidate not found' };
+    }
+
+    if (candidate.status === 'APPROVED' || candidate.status === 'MERGED') {
+        return { ok: false, statusCode: 409, error: 'Approved candidates cannot be rejected' };
+    }
+
+    if (candidate.status === 'REJECTED') {
+        return { ok: true, statusCode: 200, alreadyProcessed: true, candidate };
+    }
+
+    candidate.status = 'REJECTED';
+    await candidate.save();
+    return { ok: true, statusCode: 200, alreadyProcessed: false, candidate };
+};
+
+export const batchApproveCandidatesForUser = async (
+    userId,
+    candidateIds = [],
+    overridesById = {}
+) => {
+    const uniqueIds = [...new Set(candidateIds.map((id) => String(id)))];
+    const results = {
+        approved: [],
+        merged: [],
+        alreadyProcessed: [],
+        failed: [],
+    };
+
+    for (const id of uniqueIds) {
+        const outcome = await approveCandidateForUser(userId, id, overridesById?.[id] || {});
+        if (!outcome.ok) {
+            results.failed.push({
+                candidateId: id,
+                error: outcome.error,
+                missingFields: outcome.missingFields || [],
+            });
+        } else if (outcome.alreadyProcessed) {
+            results.alreadyProcessed.push({
+                candidateId: id,
+                status: outcome.candidate.status,
+                subscriptionId: outcome.subscription?._id || null,
+            });
+        } else if (outcome.merged) {
+            results.merged.push({
+                candidateId: id,
+                candidate: outcome.candidate,
+                subscription: outcome.subscription,
+            });
+        } else {
+            results.approved.push({
+                candidateId: id,
+                candidate: outcome.candidate,
+                subscription: outcome.subscription,
+            });
+        }
+    }
+
+    return results;
 };
 
 /**

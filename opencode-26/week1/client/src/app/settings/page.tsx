@@ -4,6 +4,7 @@ import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
+import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
@@ -92,6 +93,7 @@ function SettingsContent() {
   }, []);
 
   const [statusVersion, refreshStatus] = useState(0);
+  const [candidatesRefreshKey, setCandidatesRefreshKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -403,13 +405,15 @@ function SettingsContent() {
         throw new Error('Sign in to save subscriptions.');
       }
 
+      const payload = verifiedEmails.length > 0 ? { messageIds: verifiedEmails } : {};
+
       const res = await fetch(`${API_BASE_URL}/api/gmail/save?limit=50`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -421,6 +425,7 @@ function SettingsContent() {
         skipped: data.skipped ?? 0,
         errors: data.errors ?? 0,
       });
+      setCandidatesRefreshKey((key) => key + 1);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to save subscriptions';
@@ -542,6 +547,11 @@ function SettingsContent() {
           <div className="mt-4 text-sm text-gray-300 space-y-1">
             <div>Fetched emails: {emails.length}</div>
             <div>Parsed candidates: {parsedCount ?? '-'}</div>
+            {verifiedEmails.length > 0 && (
+              <div className="text-emerald-300">
+                Selected verified emails: {verifiedEmails.length} (will save only checked emails)
+              </div>
+            )}
             {saveResult && (
               <div>
                 Saved: {saveResult.saved} · Skipped: {saveResult.skipped} ·
@@ -550,6 +560,12 @@ function SettingsContent() {
             )}
           </div>
         </div>
+
+        <CandidateReviewList
+          apiBaseUrl={API_BASE_URL}
+          getToken={getToken}
+          refreshKey={candidatesRefreshKey}
+        />
 
         <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
           <h2 className="text-lg font-semibold text-white">
