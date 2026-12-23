@@ -1,201 +1,109 @@
-import { GmailToken } from '../models/GmailToken.js';
-import { NOTIFICATION_CHANNELS } from '../models/NotificationLog.js';
+import { NotificationLog } from '../models/NotificationLog.js';
 
-/**
- * Formats a user-facing notification payload for an upcoming subscription renewal.
- */
-export function formatRenewalNotification(subscription, { now = new Date() } = {}) {
-    const renewal = new Date(subscription.renewalDate);
-    const msPerDay = 24 * 60 * 60 * 1000;
-    const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    const renewalUtc = Date.UTC(renewal.getUTCFullYear(), renewal.getUTCMonth(), renewal.getUTCDate());
-    const daysUntil = Math.max(0, Math.round((renewalUtc - todayUtc) / msPerDay));
+const MAX_ATTEMPTS = 3;
+const CLAIM_MS = 60_000;
+class DeliveryError extends Error {}
 
-    const whenLabel =
-        daysUntil === 0 ? 'today' : daysUntil === 1 ? 'tomorrow' : `in ${daysUntil} days`;
-    const formattedDate = renewal.toISOString().slice(0, 10);
-    const currency = subscription.currency || 'USD';
-    const amount = Number(subscription.amount ?? 0).toFixed(2);
+export async function sendRenewalEmail({ userId, message, idempotencyKey }) {
+  const { NODE_ENV, CLERK_SECRET_KEY, RESEND_API_KEY, NOTIFICATION_FROM_EMAIL } = process.env;
+  if (!RESEND_API_KEY && ['development', 'test'].includes(NODE_ENV)) {
+    console.info('[renewals] Mock email accepted');
+    return;
+  }
+  if (!CLERK_SECRET_KEY || !RESEND_API_KEY || !NOTIFICATION_FROM_EMAIL) {
+    throw new DeliveryError('Email delivery is not configured');
+  }
 
-    const title = `${subscription.name} renews ${whenLabel}`;
-    const message = `Your ${subscription.name} subscription (${currency} ${amount}) renews on ${formattedDate}.`;
-    const subject = `[SubSentry] Reminder: ${title}`;
-    const text = `${message}\n\nManage your alert preferences in SubSentry settings.`;
+  // Resolve the account owner, even when a subscription was entered without Gmail.
+  const account = await fetch('https://api.clerk.com/v1/users/' + encodeURIComponent(userId), {
+    headers: { Authorization: 'Bearer ' + CLERK_SECRET_KEY },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!account.ok) throw new DeliveryError('Account lookup failed: HTTP ' + account.status);
+  const user = await account.json();
+  const recipient = user.email_addresses.find(address =>
+    address.id === user.primary_email_address_id && address.verification?.status === 'verified');
+  if (!recipient?.email_address) throw new DeliveryError('No verified primary email');
 
-    return { title, message, subject, text, daysUntil };
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + RESEND_API_KEY,
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
+    body: JSON.stringify({
+      from: NOTIFICATION_FROM_EMAIL,
+      to: [recipient.email_address],
+      subject: 'Upcoming subscription renewal',
+      text: message,
+    }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new DeliveryError('Email delivery failed: HTTP ' + response.status);
 }
 
-/**
- * Safe development/test email transport that records deliveries without external SMTP calls.
- */
-export function createConsoleEmailTransport({ logger = console } = {}) {
-    const sentMessages = [];
+export async function dispatchNotification(subscription, channel, emailTransport = sendRenewalEmail) {
+  const { _id: subscriptionId, userId, renewalDate, name, amount, currency } = subscription;
+  const key = { userId, subscriptionId, renewalDate, channel };
+  const now = new Date();
+  const expired = new Date(now.getTime() - CLAIM_MS);
+  const message = `${name} renews on ${renewalDate.toISOString().slice(0, 10)} for ${currency} ${amount}.`;
 
-    return {
-        name: 'console',
-        sentMessages,
-        async send({ to, subject, text, userId, subscriptionId }) {
-            const entry = {
-                to,
-                subject,
-                text,
-                userId,
-                subscriptionId: String(subscriptionId),
-                sentAt: new Date(),
-            };
-            sentMessages.push(entry);
+  // In-app delivery is the insert itself. For email, claim one attempt before doing I/O.
+  const inApp = channel === 'in-app';
+  let log;
+  try {
+    log = await NotificationLog.findOneAndUpdate({
+      ...key,
+      attempts: { $lt: MAX_ATTEMPTS },
+      $or: [
+        { status: 'FAILED' },
+        { status: 'PENDING', claimedAt: null },
+        { status: 'PENDING', claimedAt: { $lte: expired } },
+      ],
+    }, {
+      $setOnInsert: { message },
+      $set: inApp
+        ? { status: 'SENT', sentAt: now, lastError: null }
+        : { status: 'PENDING', claimedAt: now },
+      $inc: { attempts: 1 },
+    }, { upsert: true, new: true });
+  } catch (error) {
+    // The unique cycle index rejects an upsert for a sent, busy or exhausted row.
+    if (error.code !== 11000) throw error;
+    return 'skipped';
+  }
+  if (inApp) return 'sent';
 
-            if (process.env.NODE_ENV !== 'test' && logger?.info) {
-                logger.info(`[NotificationDispatcher:email] to=${to} subject="${subject}"`);
-            }
-
-            return { provider: 'console', messageId: `dev-${Date.now()}-${sentMessages.length}` };
-        },
-    };
+  // A worker returning after its lease expires cannot overwrite a newer attempt.
+  const claim = { _id: log._id, status: 'PENDING', attempts: log.attempts };
+  let lastError = null;
+  try {
+    await emailTransport({ userId, message: log.message, idempotencyKey: String(log._id) });
+  } catch (error) {
+    // Provider response bodies and arbitrary transport errors can contain secrets.
+    lastError = error instanceof DeliveryError ? error.message : 'Email transport failed';
+  }
+  const result = await NotificationLog.updateOne(claim, {
+    $set: {
+      status: lastError ? 'FAILED' : 'SENT',
+      lastError,
+      sentAt: lastError ? null : new Date(),
+    },
+    $unset: { claimedAt: 1 },
+  });
+  if (!result.modifiedCount) return 'skipped';
+  return lastError ? 'failed' : 'sent';
 }
 
-/**
- * Resend HTTP API email transport using native fetch (configured via RESEND_API_KEY).
- */
-export function createResendEmailTransport({
-    apiKey = process.env.RESEND_API_KEY,
-    from = process.env.RESEND_FROM_EMAIL || 'SubSentry <alerts@subsentry.app>',
-    fetchImpl = globalThis.fetch,
-} = {}) {
-    return {
-        name: 'resend',
-        async send({ to, subject, text }) {
-            if (!apiKey) {
-                throw new Error('RESEND_API_KEY is not configured');
-            }
-            if (!to) {
-                throw new Error('Recipient email address is required');
-            }
-
-            const response = await fetchImpl('https://api.resend.com/emails', {
-                method: 'POST',
-                headers: {
-                    Authorization: `Bearer ${apiKey}`,
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ from, to: [to], subject, text }),
-            });
-
-            if (!response.ok) {
-                const detail = await response.text().catch(() => '');
-                throw new Error(`Resend API failed (${response.status}): ${detail || response.statusText}`);
-            }
-
-            const body = await response.json().catch(() => ({}));
-            return { provider: 'resend', messageId: body.id || null };
-        },
-    };
-}
-
-/**
- * In-memory/hookable in-app delivery store. Persistent feed records live in NotificationLog.
- */
-export function createInAppStore() {
-    const items = [];
-
-    return {
-        items,
-        async deliver({ logId, userId, subscriptionId, renewalDate, title, message }) {
-            const record = {
-                id: String(logId),
-                userId,
-                subscriptionId: String(subscriptionId),
-                renewalDate,
-                title,
-                message,
-                deliveredAt: new Date(),
-            };
-            items.push(record);
-            return record;
-        },
-    };
-}
-
-export function getDefaultEmailTransport() {
-    if (process.env.RESEND_API_KEY) {
-        return createResendEmailTransport();
-    }
-    return createConsoleEmailTransport();
-}
-
-/**
- * Looks up a recipient email address from connected GmailToken records, falling back in dev.
- */
-export async function defaultResolveUserEmail(userId, { allowFallback = true } = {}) {
-    const tokenDoc = await GmailToken.findOne({ userId }).select('email').lean();
-    if (tokenDoc?.email) {
-        return tokenDoc.email;
-    }
-    if (process.env.ALERT_FALLBACK_EMAIL) {
-        return process.env.ALERT_FALLBACK_EMAIL;
-    }
-    if (allowFallback) {
-        return `${userId}@subsentry.local`;
-    }
-    return null;
-}
-
-/**
- * Creates a notification dispatcher supporting both in-app and pluggable email delivery.
- */
-export function createNotificationDispatcher({
-    emailTransport = getDefaultEmailTransport(),
-    inAppStore = createInAppStore(),
-    resolveUserEmail,
-} = {}) {
-    const isRealExternalEmail = emailTransport?.name === 'resend';
-    const resolveEmail =
-        resolveUserEmail ||
-        ((userId) => defaultResolveUserEmail(userId, { allowFallback: !isRealExternalEmail }));
-
-    const sendEmail = async (payload) => {
-        if (typeof emailTransport === 'function') {
-            return emailTransport(payload);
-        }
-        return emailTransport.send(payload);
-    };
-
-    return {
-        emailTransport,
-        inAppStore,
-        async dispatch({ logId, userId, subscription, channel, now = new Date() }) {
-            const formatted = formatRenewalNotification(subscription, { now });
-
-            if (channel === NOTIFICATION_CHANNELS.IN_APP) {
-                const receipt = await inAppStore.deliver({
-                    logId,
-                    userId,
-                    subscriptionId: subscription._id,
-                    renewalDate: subscription.renewalDate,
-                    title: formatted.title,
-                    message: formatted.message,
-                });
-                return { channel, ...formatted, receipt };
-            }
-
-            if (channel === NOTIFICATION_CHANNELS.EMAIL) {
-                const to = await resolveEmail(userId, subscription);
-                if (!to) {
-                    throw new Error(`No recipient email available for user ${userId}`);
-                }
-                const receipt = await sendEmail({
-                    to,
-                    subject: formatted.subject,
-                    text: formatted.text,
-                    userId,
-                    subscriptionId: subscription._id,
-                    renewalDate: subscription.renewalDate,
-                    logId,
-                });
-                return { channel, ...formatted, receipt };
-            }
-
-            throw new Error(`Unsupported notification channel: ${channel}`);
-        },
-    };
+export async function closeExpiredAttempts() {
+  await NotificationLog.updateMany({
+    status: 'PENDING',
+    attempts: { $gte: MAX_ATTEMPTS },
+    claimedAt: { $lte: new Date(Date.now() - CLAIM_MS) },
+  }, {
+    $set: { status: 'FAILED', lastError: 'Final delivery attempt expired' },
+    $unset: { claimedAt: 1 },
+  });
 }

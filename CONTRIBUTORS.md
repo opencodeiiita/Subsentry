@@ -145,6 +145,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/Aafaqueking.png?size=80" width="48" alt="Aafaqueking avatar"> | **Shaikh Aafaque** | 3rd year student interested in web development | [@Aafaqueking](https://github.com/Aafaqueking) |
 | <img src="https://github.com/s4meer-dev.png?size=80" width="48" alt="s4meer-dev avatar"> | **Sameer** | 2nd-year B.Tech CSE student at KLH University interested in AI/ML, backend systems, and open source. | [@s4meer-dev](https://github.com/s4meer-dev) |
 | <img src="https://github.com/shobhitaditya1-hash.png?size=80" width="48" alt="s4meer-dev avatar"> | **Shobhit Aditya** | 1st Year student at IIITA | [@shobhitaditya1-hash](https://github.com/shobhitaditya1-hash) |
+| <img src="https://github.com/SriRamkunamsetty.png?size=80" width="48" alt="SriRamkunamsetty avatar"> | **Mohan Sriram Kunamsetty** | 2nd-year B.Tech student at QIS College of Engineering and Technology, full-stack developer interested in web apps and open source. | [@SriRamkunamsetty](https://github.com/SriRamkunamsetty) |
 
 
 ---

@@ -1,380 +1,266 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportSPKI, generateKeyPair, SignJWT } from 'jose';
-import mongoose from 'mongoose';
 import request from 'supertest';
 import app from '../src/app.js';
-import { SUBSCRIPTION_STATUS } from '../src/constants/subscription.constants.js';
-import { runRenewalAlertJob } from '../src/jobs/renewalAlertJob.js';
 import { AlertRule } from '../src/models/AlertRule.js';
-import {
-    NOTIFICATION_CHANNELS,
-    NOTIFICATION_STATUSES,
-    NotificationLog,
-} from '../src/models/NotificationLog.js';
+import { NotificationLog } from '../src/models/NotificationLog.js';
 import { Subscription } from '../src/models/Subscription.js';
-import {
-    createConsoleEmailTransport,
-    createInAppStore,
-    createNotificationDispatcher,
-} from '../src/services/notificationDispatcher.js';
+import { runRenewalAlertJob } from '../src/jobs/renewalAlertJob.js';
 import { startDb, stopDb } from './helpers/testDb.js';
 
-const USER_A = 'user_notif_alice';
-const USER_B = 'user_notif_bob';
-const tokens = {};
+const now = new Date('2028-02-28T16:00:00Z');
+const renewalDate = new Date('2028-02-29T00:00:00Z');
+const run = emailTransport => runRenewalAlertJob({ now, emailTransport });
+const rule = (channels = ['in-app'], userId = 'alice') =>
+  AlertRule.create({ userId, channels, daysBefore: 1 });
+const plan = (fields = {}) => Subscription.create({
+  userId: 'alice', name: 'Music', amount: 8, billingCycle: 'monthly', renewalDate, ...fields,
+});
+const feed = '/api/alerts/notifications';
+let token, jwtKey;
+const get = () => request(app).get(feed).auth(token, { type: 'bearer' });
+const read = id => request(app).patch(`${feed}/${id}/read`).auth(token, { type: 'bearer' });
 
 beforeAll(async () => {
-    const { publicKey, privateKey } = await generateKeyPair('RS256');
-    vi.stubEnv('CLERK_JWT_KEY', await exportSPKI(publicKey));
-    vi.stubEnv('CLERK_SECRET_KEY', undefined);
-    vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'http://localhost:3000');
-    vi.stubEnv('CLERK_CLOCK_SKEW_MS', '5000');
-
-    await startDb();
-    await NotificationLog.syncIndexes();
-
-    const nowSec = Math.floor(Date.now() / 1000);
-    const signToken = (sub) =>
-        new SignJWT({ azp: 'http://localhost:3000' })
-            .setProtectedHeader({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
-            .setIssuer('https://clerk.example.com')
-            .setSubject(sub)
-            .setIssuedAt(nowSec - 60)
-            .setExpirationTime(nowSec + 600)
-            .sign(privateKey);
-
-    tokens[USER_A] = await signToken(USER_A);
-    tokens[USER_B] = await signToken(USER_B);
+  await startDb();
+  await NotificationLog.init();
 }, 120_000);
 
-afterAll(async () => {
-    vi.unstubAllEnvs();
-    await stopDb();
-});
-
 beforeEach(async () => {
-    await Promise.all([
-        AlertRule.deleteMany({}),
-        Subscription.deleteMany({}),
-        NotificationLog.deleteMany({}),
-    ]);
+  await Promise.all([AlertRule, Subscription, NotificationLog].map(model => model.deleteMany({})));
 });
 
-function daysFrom(base, offsetDays) {
-    const d = new Date(base);
-    d.setDate(d.getDate() + offsetDays);
-    return d;
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+afterAll(stopDb);
+
+async function createTestSession() {
+  const { publicKey, privateKey } = await generateKeyPair('RS256');
+  jwtKey = await exportSPKI(publicKey);
+  token = await new SignJWT({ azp: 'http://localhost:3000' })
+    .setProtectedHeader({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
+    .setIssuer('https://clerk.example.com').setSubject('alice')
+    .setIssuedAt().setExpirationTime('10m').sign(privateKey);
 }
 
-describe('NotificationLog idempotency and renewalAlertJob', () => {
-    it('enforces unique compound index per (userId, subscriptionId, renewalDate, channel)', async () => {
-        const subId = new mongoose.Types.ObjectId();
-        const renewalDate = new Date('2026-12-25T10:00:00.000Z');
+describe('renewal delivery', () => {
+  it('enforces the unique cycle at the database even outside the job', async () => {
+    const key = { userId: 'alice', subscriptionId: (await plan())._id, renewalDate, channel: 'email' };
+    expect(await NotificationLog.create(key)).toMatchObject({ status: 'PENDING', attempts: 0, readAt: null });
+    await expect(NotificationLog.create(key)).rejects.toMatchObject({ code: 11000 });
+  });
 
-        await NotificationLog.create({
-            userId: USER_A,
-            subscriptionId: subId,
-            channel: NOTIFICATION_CHANNELS.EMAIL,
-            renewalDate,
-            status: NOTIFICATION_STATUSES.SENT,
-        });
+  it('includes today and the entire final day across leap day, excluding expired and later plans', async () => {
+    await rule();
+    for (const date of ['2028-02-27T23:59:59.999Z', '2028-02-28', '2028-02-29T23:59:59.999Z', '2028-03-01']) {
+      await plan({ renewalDate: date });
+    }
+    await run();
+    const dates = await NotificationLog.distinct('renewalDate');
+    expect(dates.map(d => d.toISOString()).sort()).toEqual(['2028-02-28T00:00:00.000Z', '2028-02-29T23:59:59.999Z']);
+  });
 
-        await expect(
-            NotificationLog.create({
-                userId: USER_A,
-                subscriptionId: subId,
-                channel: NOTIFICATION_CHANNELS.EMAIL,
-                renewalDate,
-                status: NOTIFICATION_STATUSES.PENDING,
-            })
-        ).rejects.toMatchObject({ code: 11000 });
+  it('ignores disabled or absent rules, paused and cancelled plans and empty channels', async () => {
+    await rule();
+    await plan({ status: 'paused' });
+    await plan({ status: 'cancelled' });
+    await AlertRule.create({ userId: 'bob', enabled: false });
+    await rule([], 'carol');
+    for (const userId of ['bob', 'carol', 'dan']) await plan({ userId });
+    expect(await run(vi.fn())).toEqual({ sent: 0, failed: 0, skipped: 0 });
+    expect(await NotificationLog.countDocuments()).toBe(0);
+  });
 
-        // Different channel for the same renewal cycle is permitted.
-        const inAppLog = await NotificationLog.create({
-            userId: USER_A,
-            subscriptionId: subId,
-            channel: NOTIFICATION_CHANNELS.IN_APP,
-            renewalDate,
-            status: NOTIFICATION_STATUSES.SENT,
-        });
-        expect(inAppLog.channel).toBe(NOTIFICATION_CHANNELS.IN_APP);
+  it('sends once per channel under simultaneous and repeated runs, then allows a new cycle', async () => {
+    await rule(['in-app', 'email', 'email']);
+    const subscription = await plan();
+    const send = vi.fn();
+    await Promise.all(Array.from({ length: 6 }, () => run(send)));
+    await run(send);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await NotificationLog.countDocuments({ status: 'SENT', attempts: 1 })).toBe(2);
+    subscription.renewalDate = new Date('2028-03-29');
+    await subscription.save();
+    await runRenewalAlertJob({ now: subscription.renewalDate, emailTransport: send });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(await NotificationLog.countDocuments()).toBe(4);
+  });
+
+  it('isolates provider failures, retries with the original key and clears errors on success', async () => {
+    await rule(['email', 'in-app']);
+    await rule(['email'], 'bob');
+    await plan();
+    await plan({ userId: 'bob' });
+    const send = vi.fn(async ({ userId }) => {
+      if (userId === 'alice') throw new Error('private credential');
     });
+    expect(await run(send)).toMatchObject({ failed: 1, sent: 2 });
+    const failed = await NotificationLog.findOne({ status: 'FAILED' });
+    expect(failed).toMatchObject({ userId: 'alice', attempts: 1, lastError: 'Email transport failed' });
+    send.mockResolvedValue(undefined);
+    await Promise.all([run(send), run(send)]);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ idempotencyKey: failed.id }));
+    expect(await NotificationLog.findById(failed.id)).toMatchObject({ status: 'SENT', attempts: 2, lastError: null });
+  });
 
-    it('dispatches due alerts once per renewal cycle even across repeated job runs', async () => {
-        const now = new Date('2026-12-22T09:00:00.000Z');
+  it('stops after three failed attempts', async () => {
+    await rule(['email']);
+    await plan();
+    const send = vi.fn().mockRejectedValue(new Error());
+    for (let i = 0; i < 5; i++) await run(send);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(await NotificationLog.findOne()).toMatchObject({ status: 'FAILED', attempts: 3 });
+  });
 
-        await AlertRule.create({
-            userId: USER_A,
-            daysBefore: 5,
-            channels: ['email', 'in-app'],
-            enabled: true,
-        });
+  it.each(['disabled', 'cancelled', 'paused', 'channel removed'])('rechecks eligibility before retry when %s', async change => {
+    const settings = await rule(['email']);
+    const subscription = await plan();
+    const send = vi.fn().mockRejectedValue(new Error());
+    await run(send);
+    if (change === 'disabled') await settings.updateOne({ enabled: false });
+    if (change === 'cancelled' || change === 'paused') await subscription.updateOne({ status: change });
+    if (change === 'channel removed') await settings.updateOne({ channels: [] });
+    await run(send);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 
-        const dueSub = await Subscription.create({
-            userId: USER_A,
-            name: 'Netflix',
-            amount: 15.99,
-            currency: 'USD',
-            billingCycle: 'monthly',
-            renewalDate: daysFrom(now, 2),
-            status: SUBSCRIPTION_STATUS.ACTIVE,
-        });
-
-        // Outside window (10 days away) -> should not trigger.
-        await Subscription.create({
-            userId: USER_A,
-            name: 'Spotify',
-            amount: 9.99,
-            billingCycle: 'monthly',
-            renewalDate: daysFrom(now, 10),
-            status: SUBSCRIPTION_STATUS.ACTIVE,
-        });
-
-        const emailTransport = createConsoleEmailTransport();
-        const inAppStore = createInAppStore();
-        const dispatcher = createNotificationDispatcher({ emailTransport, inAppStore });
-
-        const firstRun = await runRenewalAlertJob({ now, dispatcher });
-        expect(firstRun.sent).toBe(2);
-        expect(firstRun.failed).toBe(0);
-        expect(emailTransport.sentMessages).toHaveLength(1);
-        expect(inAppStore.items).toHaveLength(1);
-
-        // Second run later the same day must skip already-sent notifications.
-        const secondRun = await runRenewalAlertJob({
-            now: new Date('2026-12-22T18:00:00.000Z'),
-            dispatcher,
-        });
-        expect(secondRun.sent).toBe(0);
-        expect(secondRun.skippedAlreadySent).toBe(2);
-        expect(emailTransport.sentMessages).toHaveLength(1);
-        expect(inAppStore.items).toHaveLength(1);
-
-        const logs = await NotificationLog.find({ userId: USER_A, subscriptionId: dueSub._id }).lean();
-        expect(logs).toHaveLength(2);
-        expect(logs.every((l) => l.status === NOTIFICATION_STATUSES.SENT && l.attempts === 1)).toBe(true);
+  it('reclaims interrupted attempts without allowing the old worker to overwrite success', async () => {
+    await rule(['email']);
+    await plan();
+    const retry = vi.fn();
+    await run(async () => {
+      await NotificationLog.updateOne({}, { claimedAt: new Date(0) });
+      await run(retry);
+      throw new Error('late failure');
     });
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(await NotificationLog.findOne()).toMatchObject({ status: 'SENT', attempts: 2 });
+  });
 
-    it('isolates email transport failures per user and retries up to maxAttempts', async () => {
-        const now = new Date('2026-12-22T09:00:00.000Z');
-
-        await AlertRule.insertMany([
-            { userId: USER_A, daysBefore: 3, channels: ['email', 'in-app'], enabled: true },
-            { userId: USER_B, daysBefore: 3, channels: ['email'], enabled: true },
-        ]);
-
-        await Subscription.insertMany([
-            {
-                userId: USER_A,
-                name: 'Adobe CC',
-                amount: 29.99,
-                billingCycle: 'monthly',
-                renewalDate: daysFrom(now, 1),
-                status: SUBSCRIPTION_STATUS.ACTIVE,
-            },
-            {
-                userId: USER_B,
-                name: 'GitHub Pro',
-                amount: 4,
-                billingCycle: 'monthly',
-                renewalDate: daysFrom(now, 1),
-                status: SUBSCRIPTION_STATUS.ACTIVE,
-            },
-        ]);
-
-        let failAliceEmail = true;
-        const emailSendCalls = [];
-        const flakyEmailTransport = {
-            name: 'custom-test',
-            async send(payload) {
-                emailSendCalls.push(payload.userId);
-                if (payload.userId === USER_A && failAliceEmail) {
-                    throw new Error('SMTP connection timeout');
-                }
-                return { provider: 'mock', messageId: 'ok' };
-            },
-        };
-        const dispatcher = createNotificationDispatcher({ emailTransport: flakyEmailTransport });
-
-        // Run 1: Alice email fails, Alice in-app + Bob email succeed without crashing batch.
-        const run1 = await runRenewalAlertJob({ now, maxAttempts: 2, dispatcher });
-        expect(run1.sent).toBe(2);
-        expect(run1.failed).toBe(1);
-        expect(run1.errors).toHaveLength(1);
-        expect(run1.errors[0]).toMatchObject({
-            userId: USER_A,
-            channel: NOTIFICATION_CHANNELS.EMAIL,
-            message: 'SMTP connection timeout',
-        });
-
-        const aliceEmailFailed = await NotificationLog.findOne({
-            userId: USER_A,
-            channel: NOTIFICATION_CHANNELS.EMAIL,
-        }).lean();
-        expect(aliceEmailFailed.status).toBe(NOTIFICATION_STATUSES.FAILED);
-        expect(aliceEmailFailed.attempts).toBe(1);
-        expect(aliceEmailFailed.lastError).toBe('SMTP connection timeout');
-
-        // Run 2 (still failing -> reaches maxAttempts = 2).
-        const run2 = await runRenewalAlertJob({ now, maxAttempts: 2, dispatcher });
-        expect(run2.failed).toBe(1);
-        expect(run2.skippedAlreadySent).toBe(2);
-
-        const aliceAfterCap = await NotificationLog.findOne({
-            userId: USER_A,
-            channel: NOTIFICATION_CHANNELS.EMAIL,
-        }).lean();
-        expect(aliceAfterCap.attempts).toBe(2);
-
-        // Run 3 (even if transport recovers, attempts == maxAttempts so it is not retried).
-        failAliceEmail = false;
-        const callsBeforeCapSkip = emailSendCalls.length;
-        const run3 = await runRenewalAlertJob({ now, maxAttempts: 2, dispatcher });
-        expect(run3.skippedMaxAttempts).toBe(1);
-        expect(emailSendCalls.length).toBe(callsBeforeCapSkip);
-
-        // Verify a retry before hitting cap succeeds and clears lastError.
-        await NotificationLog.updateOne(
-            { _id: aliceAfterCap._id },
-            { $set: { attempts: 1 } }
-        );
-        const run4 = await runRenewalAlertJob({ now, maxAttempts: 2, dispatcher });
-        expect(run4.sent).toBe(1);
-
-        const recovered = await NotificationLog.findById(aliceAfterCap._id).lean();
-        expect(recovered.status).toBe(NOTIFICATION_STATUSES.SENT);
-        expect(recovered.attempts).toBe(2);
-        expect(recovered.lastError).toBeNull();
-    });
-
-    it('skips paused, cancelled subscriptions and users with disabled alert rules', async () => {
-        const now = new Date('2026-12-22T09:00:00.000Z');
-
-        await AlertRule.insertMany([
-            { userId: USER_A, daysBefore: 5, channels: ['email', 'in-app'], enabled: true },
-            { userId: USER_B, daysBefore: 5, channels: ['email', 'in-app'], enabled: false },
-        ]);
-
-        await Subscription.insertMany([
-            {
-                userId: USER_A,
-                name: 'Paused Plan',
-                amount: 12,
-                billingCycle: 'monthly',
-                renewalDate: daysFrom(now, 1),
-                status: SUBSCRIPTION_STATUS.PAUSED,
-            },
-            {
-                userId: USER_A,
-                name: 'Cancelled Plan',
-                amount: 18,
-                billingCycle: 'monthly',
-                renewalDate: daysFrom(now, 1),
-                status: SUBSCRIPTION_STATUS.CANCELLED,
-            },
-            {
-                userId: USER_B,
-                name: 'Disabled Rules Plan',
-                amount: 25,
-                billingCycle: 'monthly',
-                renewalDate: daysFrom(now, 1),
-                status: SUBSCRIPTION_STATUS.ACTIVE,
-            },
-        ]);
-
-        const summary = await runRenewalAlertJob({ now });
-        expect(summary.sent).toBe(0);
-        expect(summary.failed).toBe(0);
-        expect(await NotificationLog.countDocuments({})).toBe(0);
-    });
+  it('closes an expired final claim without a fourth send', async () => {
+    await rule(['email']);
+    const subscriptionId = (await plan())._id;
+    await NotificationLog.create({ userId: 'alice', subscriptionId, renewalDate, channel: 'email',
+      attempts: 3, claimedAt: new Date(0) });
+    const send = vi.fn();
+    await run(send);
+    expect(send).not.toHaveBeenCalled();
+    expect(await NotificationLog.findOne()).toMatchObject({ status: 'FAILED', attempts: 3 });
+  });
 });
 
-describe('In-app notification endpoints (/api/alerts/notifications)', () => {
-    it('requires authentication for notifications endpoints', async () => {
-        const listRes = await request(app).get('/api/alerts/notifications');
-        expect(listRes.status).toBe(401);
+describe('email transport', () => {
+  beforeEach(async () => {
+    await rule(['email']);
+    await plan();
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('RESEND_API_KEY', 'test');
+    vi.stubEnv('NOTIFICATION_FROM_EMAIL', 'alerts@example.test');
+    vi.stubEnv('CLERK_SECRET_KEY', 'test');
+    vi.stubGlobal('fetch', vi.fn());
+  });
 
-        const patchRes = await request(app).patch(
-            `/api/alerts/notifications/${new mongoose.Types.ObjectId()}/read`
-        );
-        expect(patchRes.status).toBe(401);
+  it('does not silently simulate production delivery without configuration', async () => {
+    vi.stubEnv('RESEND_API_KEY', undefined);
+    expect(await run()).toMatchObject({ failed: 1 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('allows a development mock without logging recipient or billing details', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('RESEND_API_KEY', undefined);
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    expect(await run()).toMatchObject({ sent: 1 });
+    expect(info).toHaveBeenCalledWith('[renewals] Mock email accepted');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unverified primary address', async () => {
+    fetch.mockResolvedValueOnce(Response.json({ primary_email_address_id: 'primary',
+      email_addresses: [{ id: 'primary', email_address: 'owner@example.test', verification: { status: 'unverified' } }] }));
+    expect(await run()).toMatchObject({ failed: 1 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the verified primary address and preserves payload and key after provider failure', async () => {
+    const account = { primary_email_address_id: 'primary', email_addresses: [
+      { id: 'other', email_address: 'other@example.test', verification: { status: 'verified' } },
+      { id: 'primary', email_address: 'owner@example.test', verification: { status: 'verified' } },
+    ] };
+    fetch.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(new Response('private', { status: 503 }))
+      .mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(Response.json({ id: 'ok' }));
+    await run();
+    expect((await NotificationLog.findOne()).lastError).toBe('Email delivery failed: HTTP 503');
+    await Subscription.updateOne({}, { amount: 20 });
+    await run();
+    const first = fetch.mock.calls[1][1];
+    const second = fetch.mock.calls[3][1];
+    expect(JSON.parse(first.body).to).toEqual(['owner@example.test']);
+    expect(second.body).toBe(first.body);
+    expect(second.headers['Idempotency-Key']).toBe((await NotificationLog.findOne()).id);
+    expect(second.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key']);
+  });
+});
+
+describe('in-app feed', () => {
+  beforeAll(createTestSession);
+  beforeEach(() => {
+    vi.stubEnv('CLERK_JWT_KEY', jwtKey);
+    vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'http://localhost:3000');
+  });
+
+  it('requires authentication on both routes', async () => {
+    await request(app).get(feed).query({ userId: 'alice' }).expect(401);
+    await request(app).patch(feed + '/123/read').send({ userId: 'alice' }).expect(401);
+    await request(app).get(feed).set('Authorization', 'Bearer invalid').expect(401);
+  });
+
+  it('returns an empty feed for a new user', async () => {
+    expect((await get().expect(200)).body).toEqual({ notifications: [], unreadCount: 0, nextCursor: null });
+  });
+
+  it('paginates, counts unread items and preserves the first read time', async () => {
+    await rule();
+    await plan();
+    await plan();
+    await run();
+    const { body } = await get().query({ limit: 1 }).expect(200);
+    expect(body.unreadCount).toBe(2);
+    expect(body.notifications).toHaveLength(1);
+    const [latest] = body.notifications;
+    expect(latest.message).toContain('Music');
+    expect(latest).not.toHaveProperty('lastError');
+    expect(body.nextCursor).toBe(latest._id);
+    const next = await get().query({ before: body.nextCursor }).expect(200);
+    expect(next.body.notifications[0]._id).not.toBe(latest._id);
+    const responses = await Promise.all([read(latest._id).expect(200), read(latest._id).expect(200)]);
+    const timestamp = responses[0].body.notification.readAt;
+    expect(timestamp).toBeTruthy();
+    expect(responses[1].body.notification.readAt).toBe(timestamp);
+    const unread = await get().query({ unreadOnly: true }).expect(200);
+    expect(unread.body.unreadCount).toBe(1);
+    expect(unread.body.notifications).toEqual(next.body.notifications);
+  });
+
+  it.each(['foreign', 'email', 'PENDING', 'FAILED'])('hides %s notifications from both routes', async kind => {
+    const log = await NotificationLog.create({
+      userId: kind === 'foreign' ? 'bob' : 'alice', subscriptionId: (await plan())._id, renewalDate,
+      status: ['PENDING', 'FAILED'].includes(kind) ? kind : 'SENT', channel: kind === 'email' ? 'email' : 'in-app',
     });
+    const { body } = await get().query({ userId: 'bob' }).expect(200);
+    expect(body.notifications).toEqual([]);
+    expect(body.unreadCount).toBe(0);
+    await read(log.id).send({ userId: 'bob' }).expect(404);
+    expect((await NotificationLog.findById(log.id)).readAt).toBeNull();
+  });
 
-    it('returns authenticated user in-app feed, supports mark-read, and enforces ownership', async () => {
-        const now = new Date('2026-12-22T09:00:00.000Z');
-
-        await AlertRule.insertMany([
-            { userId: USER_A, daysBefore: 5, channels: ['email', 'in-app'], enabled: true },
-            { userId: USER_B, daysBefore: 5, channels: ['in-app'], enabled: true },
-        ]);
-
-        await Subscription.insertMany([
-            {
-                userId: USER_A,
-                name: 'Figma',
-                amount: 15,
-                billingCycle: 'monthly',
-                renewalDate: daysFrom(now, 1),
-                status: SUBSCRIPTION_STATUS.ACTIVE,
-            },
-            {
-                userId: USER_A,
-                name: 'Notion',
-                amount: 10,
-                billingCycle: 'monthly',
-                renewalDate: daysFrom(now, 2),
-                status: SUBSCRIPTION_STATUS.ACTIVE,
-            },
-            {
-                userId: USER_B,
-                name: 'Linear',
-                amount: 8,
-                billingCycle: 'monthly',
-                renewalDate: daysFrom(now, 1),
-                status: SUBSCRIPTION_STATUS.ACTIVE,
-            },
-        ]);
-
-        await runRenewalAlertJob({ now });
-
-        // Alice sees only her 2 in-app notifications (not her email log, not Bob's Linear log).
-        const feedRes = await request(app)
-            .get('/api/alerts/notifications')
-            .set('Authorization', `Bearer ${tokens[USER_A]}`);
-
-        expect(feedRes.status).toBe(200);
-        expect(feedRes.body.count).toBe(2);
-        expect(feedRes.body.unreadCount).toBe(2);
-        expect(feedRes.body.notifications.every((n) => n.userId === USER_A && n.channel === 'in-app')).toBe(
-            true
-        );
-
-        const targetId = feedRes.body.notifications[0]._id;
-
-        // Bob cannot mark Alice's notification as read.
-        const crossUserRes = await request(app)
-            .patch(`/api/alerts/notifications/${targetId}/read`)
-            .set('Authorization', `Bearer ${tokens[USER_B]}`);
-        expect(crossUserRes.status).toBe(404);
-
-        // Invalid ID returns 400.
-        const invalidIdRes = await request(app)
-            .patch('/api/alerts/notifications/not-an-object-id/read')
-            .set('Authorization', `Bearer ${tokens[USER_A]}`);
-        expect(invalidIdRes.status).toBe(400);
-
-        // Alice marks one notification read.
-        const markRes = await request(app)
-            .patch(`/api/alerts/notifications/${targetId}/read`)
-            .set('Authorization', `Bearer ${tokens[USER_A]}`);
-        expect(markRes.status).toBe(200);
-        expect(markRes.body.notification.readAt).toBeTruthy();
-
-        const unreadOnlyRes = await request(app)
-            .get('/api/alerts/notifications?unreadOnly=true')
-            .set('Authorization', `Bearer ${tokens[USER_A]}`);
-        expect(unreadOnlyRes.status).toBe(200);
-        expect(unreadOnlyRes.body.unreadCount).toBe(1);
-        expect(unreadOnlyRes.body.count).toBe(1);
-    });
+  it('rejects malformed IDs and invalid filters', async () => {
+    await read('invalid').expect(400);
+    for (const query of [{ limit: 101 }, { limit: 0 }, { unreadOnly: 'yes' }, { before: 'bad' }]) {
+      await get().query(query).expect(400);
+    }
+  });
 });
