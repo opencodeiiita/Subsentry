@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 import DashboardLayout from '../components/DashboardLayout';
+import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
@@ -61,6 +62,7 @@ function SettingsContent() {
   const [status, setStatus] = useState<GmailStatus | null>(null);
   const [emails, setEmails] = useState<EmailPreview[]>([]);
   const [verifiedEmails, setVerifiedEmails] = useState<string[]>([]);
+  const [candidateRefresh, setCandidateRefresh] = useState(0);
   const [parsedCount, setParsedCount] = useState<number | null>(null);
   const [saveResult, setSaveResult] = useState<{
     saved: number;
@@ -95,6 +97,7 @@ function SettingsContent() {
   }, []);
 
   const [statusVersion, refreshStatus] = useState(0);
+  const [candidatesRefreshKey, setCandidatesRefreshKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -408,13 +411,15 @@ function SettingsContent() {
         throw new Error('Sign in to queue candidates.');
       }
 
+      const payload = verifiedEmails.length > 0 ? { messageIds: verifiedEmails } : {};
+
       const res = await fetch(`${API_BASE_URL}/api/gmail/save?limit=50`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ messageIds: verifiedEmails }),
+        body: JSON.stringify({ selectedMessageIds: verifiedEmails }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -428,6 +433,7 @@ function SettingsContent() {
         skipped: data.skipped ?? 0,
         errors: data.errors ?? 0,
       });
+      setCandidateRefresh((value) => value + 1);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to queue candidates';
@@ -537,11 +543,23 @@ function SettingsContent() {
             >
               {busy === 'parse' ? 'Parsing...' : 'Parse Emails'}
             </button>
+            <button
+              className="px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-semibold disabled:opacity-60"
+              onClick={saveSubscriptions}
+              disabled={busy === 'save' || !status?.connected || verifiedEmails.length === 0}
+            >
+              {busy === 'save' ? 'Saving...' : 'Save Subscriptions'}
+            </button>
           </div>
 
           <div className="mt-4 text-sm text-gray-300 space-y-1">
             <div>Fetched emails: {emails.length}</div>
             <div>Parsed candidates: {parsedCount ?? '-'}</div>
+            {verifiedEmails.length > 0 && (
+              <div className="text-emerald-300">
+                Selected verified emails: {verifiedEmails.length} (will save only checked emails)
+              </div>
+            )}
             {saveResult && (
               <div>
                 Added to review: {saveResult.saved} · Skipped: {saveResult.skipped} ·
@@ -551,93 +569,11 @@ function SettingsContent() {
           </div>
         </div>
 
-        {emails.length > 0 && (
-          <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold text-white">Select emails</h2>
-                <p className="text-sm text-gray-400 mt-1">
-                  Only checked messages will be added to the review queue.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={markAllVerified}
-                  className="px-3 py-1.5 rounded-lg border border-white/20 text-white text-xs disabled:opacity-50"
-                  disabled={!!busy || !emails.length}
-                >
-                  Select all
-                </button>
-                <button
-                  onClick={clearVerified}
-                  className="px-3 py-1.5 rounded-lg border border-white/20 text-white text-xs disabled:opacity-50"
-                  disabled={!!busy || !verifiedEmails.length}
-                >
-                  Clear
-                </button>
-                <span className="text-xs text-gray-400">
-                  Selected: {verifiedEmails.length}/{emails.length}
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-4">
-              <button
-                className="px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-semibold disabled:opacity-60"
-                onClick={stageSelected}
-                disabled={!!busy || !status?.connected || !verifiedEmails.length}
-              >
-                {busy === 'save' ? 'Adding...' : `Add to review (${verifiedEmails.length})`}
-              </button>
-            </div>
-            <div className="mt-4 grid max-h-80 gap-3 overflow-y-auto">
-              {emails.map((email) => {
-                const isVerified = verifiedEmails.includes(email.messageId);
-                return (
-                  <label
-                    key={email.messageId}
-                    className={`flex items-start gap-3 rounded-xl border px-4 py-3 text-sm transition-colors ${
-                      isVerified
-                        ? 'border-emerald-500/40 bg-emerald-500/10'
-                        : 'border-white/10 bg-[#0f1319] hover:border-white/20'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isVerified}
-                      disabled={!!busy}
-                      onChange={() => toggleVerified(email.messageId)}
-                      className="mt-1 accent-emerald-400"
-                    />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-white truncate">
-                          {email.subject || 'Untitled'}
-                        </span>
-                        {isVerified && (
-                          <span className="text-xs text-emerald-300">Selected</span>
-                        )}
-                      </div>
-                      <div className="text-xs text-gray-400 mt-1">
-                        {email.sender || 'Unknown sender'} ·{' '}
-                        {email.timestamp ? new Date(email.timestamp).toLocaleString() : 'Unknown date'}
-                      </div>
-                      {email.snippet && (
-                        <p className="text-xs text-gray-500 mt-2 line-clamp-2">
-                          {email.snippet}
-                        </p>
-                      )}
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {userId && (
-          <CandidateReviewList key={userId} apiBaseUrl={API_BASE_URL} refreshVersion={reviewVersion} />
-        )}
+        <CandidateReviewList
+          apiBaseUrl={API_BASE_URL}
+          getToken={getToken}
+          refreshKey={candidatesRefreshKey}
+        />
 
         <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
           <h2 className="text-lg font-semibold text-white">
@@ -739,6 +675,87 @@ function SettingsContent() {
           )}
         </div>
 
+        {status?.connected && (
+          <CandidateReviewList
+            apiBase={API_BASE_URL}
+            getToken={getToken}
+            refreshKey={candidateRefresh}
+          />
+        )}
+
+        {emails.length > 0 && (
+          <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Verify fetched emails</h2>
+                <p className="text-sm text-gray-400 mt-1">
+                  Review the messages fetched from Gmail before parsing.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={markAllVerified}
+                  className="px-3 py-1.5 rounded-lg border border-white/20 text-white text-xs disabled:opacity-50"
+                  disabled={!emails.length}
+                >
+                  Select all
+                </button>
+                <button
+                  onClick={clearVerified}
+                  className="px-3 py-1.5 rounded-lg border border-white/20 text-white text-xs disabled:opacity-50"
+                  disabled={!verifiedEmails.length}
+                >
+                  Clear
+                </button>
+                <span className="text-xs text-gray-400">
+                  Verified: {verifiedEmails.length}/{emails.length}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-3">
+              {emails.map((email) => {
+                const isVerified = verifiedEmails.includes(email.messageId);
+                return (
+                  <label
+                    key={email.messageId}
+                    className={`flex items-start gap-3 rounded-xl border px-4 py-3 text-sm transition-colors ${
+                      isVerified
+                        ? 'border-emerald-500/40 bg-emerald-500/10'
+                        : 'border-white/10 bg-[#0f1319] hover:border-white/20'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isVerified}
+                      onChange={() => toggleVerified(email.messageId)}
+                      className="mt-1 accent-emerald-400"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-white truncate">
+                          {email.subject || 'Untitled'}
+                        </span>
+                        {isVerified && (
+                          <span className="text-xs text-emerald-300">Verified</span>
+                        )}
+                      </div>
+                      <div className="text-xs text-gray-400 mt-1">
+                        {email.sender || 'Unknown sender'} ·{' '}
+                        {email.timestamp ? new Date(email.timestamp).toLocaleString() : 'Unknown date'}
+                      </div>
+                      {email.snippet && (
+                        <p className="text-xs text-gray-500 mt-2 line-clamp-2">
+                          {email.snippet}
+                        </p>
+                      )}
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </DashboardLayout>
   );

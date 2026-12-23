@@ -11,7 +11,10 @@ import {
 } from '../config/gmail.config.js';
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
-import { listCandidates, reviewCandidate, ReviewError, saveCandidates } from '../services/subscriptionSaver.js';
+import {
+    approveCandidate, CandidateReviewError, listCandidates, rejectCandidate,
+    saveEmailSubscriptions, saveCandidates,
+} from '../services/subscriptionSaver.js';
 
 const DEFAULT_CLIENT_URL = 'http://localhost:3000';
 
@@ -439,10 +442,50 @@ export const saveSubscriptions = async (req, res) => {
             });
         }
 
-        const { messageIds, parsedEmails } = req.body ?? {};
-        if (messageIds !== undefined && (!Array.isArray(messageIds) || !messageIds.length ||
-            messageIds.length > 100 || messageIds.some(id => typeof id !== 'string' || !id.trim()))) {
-            return res.status(400).json({ success: false, error: 'Select 1 to 100 messages.' });
+        const selectedIds = Array.isArray(req.body?.messageIds)
+            ? req.body.messageIds.filter((id) => typeof id === 'string' && id.trim())
+            : Array.isArray(req.body?.selectedMessageIds)
+              ? req.body.selectedMessageIds.filter((id) => typeof id === 'string' && id.trim())
+              : null;
+        const selectedSet = selectedIds && selectedIds.length > 0 ? new Set(selectedIds) : null;
+
+        // Option 1: Use provided parsed emails from request body
+        const selected = req.body?.selectedMessageIds;
+        if (selected !== undefined && (!Array.isArray(selected) ||
+            selected.some((id) => typeof id !== 'string'))) {
+            return res.status(400).json({ success: false, error: 'Invalid selected message IDs.' });
+        }
+        if (Array.isArray(selected) && selected.length === 0) {
+            return res.json({ success: true, saved: 0, skipped: 0, errors: 0 });
+        }
+        let parsedEmails = req.body?.parsedEmails;
+
+        // Option 2: Fetch and parse if not provided
+        if (!parsedEmails || !Array.isArray(parsedEmails) || parsedEmails.length === 0) {
+            const maxResults = Math.min(parseInt(req.query.limit) || 50, 100);
+
+            const fetchResult = await fetchTransactionalEmails(req.user.id, {
+                maxResults,
+            });
+
+            if (!fetchResult.emails || fetchResult.emails.length === 0) {
+                return res.json({
+                    success: true,
+                    saved: 0,
+                    skipped: 0,
+                    message: 'No emails to process',
+                });
+            }
+
+            const selectedIds = selected === undefined ? null : new Set(selected);
+            const emails = selectedIds
+                ? fetchResult.emails.filter((email) => selectedIds.has(email.messageId))
+                : fetchResult.emails;
+            parsedEmails = parseEmailsService(emails);
+        }
+        if (selected !== undefined) {
+            const selectedIds = new Set(selected);
+            parsedEmails = parsedEmails.filter((email) => selectedIds.has(email.messageId));
         }
         const selected = messageIds && new Set(messageIds);
         const filterSelected = emails => selected ? emails.filter(email => selected.has(email.messageId)) : emails;
@@ -481,13 +524,20 @@ export const saveSubscriptions = async (req, res) => {
     }
 };
 
-const reviewHandler = handler => async (req, res) => {
+const reviewHandler = (action) => async (req, res) => {
+    if (!req.user?.id) {
+        return res.status(401).json({ success: false, error: 'Authentication required' });
+    }
     try {
-        const result = await handler(req, req.user.id);
-        res.json({ success: true, ...result });
+        const result = await action(req, req.user.id);
+        return res.json({ success: true, ...result });
     } catch (error) {
-        if (!(error instanceof ReviewError)) throw error;
-        res.status(error.status).json({ success: false, error: error.message, fields: error.fields });
+        if (error instanceof CandidateReviewError) {
+            return res.status(error.status).json({
+                success: false, error: error.message, ...error.details,
+            });
+        }
+        return res.status(500).json({ success: false, error: 'Candidate review failed.' });
     }
 };
 
@@ -495,32 +545,30 @@ export const getCandidates = reviewHandler(async (req, userId) => ({
     candidates: await listCandidates(userId, req.query.status ?? 'PENDING'),
 }));
 
-export const approveCandidate = reviewHandler((req, userId) =>
-    reviewCandidate(userId, req.params.id, 'APPROVED', req.body));
+export const approve = reviewHandler(async (req, userId) => {
+    if (req.body && (typeof req.body !== 'object' || Array.isArray(req.body))) {
+        throw new CandidateReviewError(400, 'Invalid approval details.');
+    }
+    return { candidate: await approveCandidate(userId, req.params.id, req.body || {}) };
+});
 
-export const rejectCandidate = reviewHandler((req, userId) =>
-    reviewCandidate(userId, req.params.id, 'REJECTED'));
+export const reject = reviewHandler(async (req, userId) => ({
+    candidate: await rejectCandidate(userId, req.params.id),
+}));
 
 export const batchApprove = reviewHandler(async (req, userId) => {
-    const { candidateIds, overridesById = {} } = req.body ?? {};
-    if (!Array.isArray(candidateIds) || !candidateIds.length || candidateIds.length > 50 ||
-        candidateIds.some(id => typeof id !== 'string' || !/^[a-f\d]{24}$/i.test(id))) {
-        throw new ReviewError(400, 'Select 1 to 50 valid candidate IDs.');
+    const ids = req.body?.candidateIds;
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100 ||
+        ids.some((id) => typeof id !== 'string')) {
+        throw new CandidateReviewError(400, 'Provide between 1 and 100 candidate IDs.');
     }
-    const ids = new Set(candidateIds);
-    if (!overridesById || typeof overridesById !== 'object' || Array.isArray(overridesById) ||
-        Object.keys(overridesById).some(id => !ids.has(id))) {
-        throw new ReviewError(400, 'Provide edits only for selected candidates.');
-    }
-
-    // A bad row must not hide the outcome of the other decisions.
     const results = [];
-    for (const id of ids) {
+    for (const id of [...new Set(ids)]) {
         try {
-            results.push(await reviewCandidate(userId, id, 'APPROVED', overridesById[id]));
+            results.push({ id, candidate: await approveCandidate(userId, id) });
         } catch (error) {
-            if (!(error instanceof ReviewError)) throw error;
-            results.push({ id, error: error.message, fields: error.fields });
+            if (!(error instanceof CandidateReviewError)) throw error;
+            results.push({ id, error: error.message, ...error.details });
         }
     }
     return { results };
