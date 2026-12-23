@@ -5,7 +5,6 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 import DashboardLayout from '../components/DashboardLayout';
-import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
@@ -545,7 +544,7 @@ function SettingsContent() {
             </button>
             <button
               className="px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-semibold disabled:opacity-60"
-              onClick={saveSubscriptions}
+              onClick={stageSelected}
               disabled={busy === 'save' || !status?.connected || verifiedEmails.length === 0}
             >
               {busy === 'save' ? 'Saving...' : 'Save Subscriptions'}
@@ -570,7 +569,7 @@ function SettingsContent() {
         </div>
 
         <CandidateReviewList
-          apiBaseUrl={API_BASE_URL}
+          apiBase={API_BASE_URL}
           getToken={getToken}
           refreshKey={candidatesRefreshKey}
         />

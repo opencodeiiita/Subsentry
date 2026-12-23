@@ -449,26 +449,17 @@ export const saveSubscriptions = async (req, res) => {
               : null;
         const selectedSet = selectedIds && selectedIds.length > 0 ? new Set(selectedIds) : null;
 
-        // Option 1: Use provided parsed emails from request body
-        const selected = req.body?.selectedMessageIds;
-        if (selected !== undefined && (!Array.isArray(selected) ||
-            selected.some((id) => typeof id !== 'string'))) {
-            return res.status(400).json({ success: false, error: 'Invalid selected message IDs.' });
-        }
-        if (Array.isArray(selected) && selected.length === 0) {
-            return res.json({ success: true, saved: 0, skipped: 0, errors: 0 });
-        }
         let parsedEmails = req.body?.parsedEmails;
+        const filterSelected = (emails) =>
+            selectedSet ? emails.filter((email) => selectedSet.has(email.messageId)) : emails;
 
-        // Option 2: Fetch and parse if not provided
-        if (!parsedEmails || !Array.isArray(parsedEmails) || parsedEmails.length === 0) {
+        let parsed;
+        if (Array.isArray(parsedEmails) && parsedEmails.length > 0) {
+            parsed = filterSelected(parsedEmails);
+        } else {
             const maxResults = Math.min(parseInt(req.query.limit) || 50, 100);
-
-            const fetchResult = await fetchTransactionalEmails(req.user.id, {
-                maxResults,
-            });
-
-            if (!fetchResult.emails || fetchResult.emails.length === 0) {
+            const { emails } = await fetchTransactionalEmails(req.user.id, { maxResults });
+            if (!emails || emails.length === 0) {
                 return res.json({
                     success: true,
                     saved: 0,
@@ -476,26 +467,7 @@ export const saveSubscriptions = async (req, res) => {
                     message: 'No emails to process',
                 });
             }
-
-            const selectedIds = selected === undefined ? null : new Set(selected);
-            const emails = selectedIds
-                ? fetchResult.emails.filter((email) => selectedIds.has(email.messageId))
-                : fetchResult.emails;
-            parsedEmails = parseEmailsService(emails);
-        }
-        if (selected !== undefined) {
-            const selectedIds = new Set(selected);
-            parsedEmails = parsedEmails.filter((email) => selectedIds.has(email.messageId));
-        }
-        const selected = messageIds && new Set(messageIds);
-        const filterSelected = emails => selected ? emails.filter(email => selected.has(email.messageId)) : emails;
-        let parsed;
-        if (Array.isArray(parsedEmails)) {
-            parsed = filterSelected(parsedEmails);
-        } else {
-            const maxResults = Math.min(parseInt(req.query.limit) || 50, 100);
-            const { emails } = await fetchTransactionalEmails(req.user.id, { maxResults });
-            parsed = parseEmailsService(filterSelected(emails || []));
+            parsed = parseEmailsService(filterSelected(emails));
             // The current parser guesses the renewal from the message date or today's date.
             for (const email of parsed) {
                 if (email.extractedData) email.extractedData.renewalDate = null;

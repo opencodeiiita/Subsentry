@@ -71,7 +71,7 @@ function reviewData(candidate) {
     };
 }
 
-export async function listCandidates(userId, status) {
+async function listReviewCandidates(userId, status) {
     if (!SubscriptionCandidate.schema.path('status').enumValues.includes(status)) {
         throw new ReviewError(400, 'Invalid candidate status.');
     }
@@ -115,30 +115,8 @@ const findExisting = async (userId, name, amount = null, currency = null) => {
     }
     if (currency) query.currency = currency;
 
-    const fields = reject ? null : approvalFields(candidate, overrides);
-    const owner = { _id: candidate._id, userId };
-    // Only one request can leave PENDING, including races between reject and approve.
-    const claim = await SubscriptionCandidate.updateOne({ ...owner, status: 'PENDING' }, { $set: { status: action } });
-    if (!claim.modifiedCount) {
-        const current = await getCandidate(userId, id);
-        if (current.status === 'PENDING' || reject !== (current.status === 'REJECTED')) {
-            throw new ReviewError(409, 'Candidate changed. Refresh and try again.');
-        }
-        return { id, status: current.status };
-    }
-    if (reject) return { id, status: action };
-
-    try {
-        const status = await createOrMerge(userId, fields);
-        if (status === 'MERGED') {
-            await SubscriptionCandidate.updateOne(owner, { $set: { status } });
-        }
-        return { id, status };
-    } catch (error) {
-        await SubscriptionCandidate.updateOne({ ...owner, status: action }, { $set: { status: 'PENDING' } });
-        throw error;
-    }
-}
+    return Subscription.findOne(query);
+};
 
 const VALID_CANDIDATE_STATUSES = new Set(['PENDING', 'APPROVED', 'REJECTED', 'MERGED']);
 
@@ -444,6 +422,13 @@ export const saveCandidates = async (parsedEmails, userId) => {
 
             if (email.confidenceScore < CONFIDENCE_THRESHOLD) {
                 results.lowConfidence++;
+                continue;
+            }
+
+            const existing = await SubscriptionCandidate.findOne({ userId, messageId: email.messageId });
+            if (existing) {
+                results.skipped++;
+                results.details.push({ vendor: email.vendorName, status: 'EXISTS_MSG' });
                 continue;
             }
 

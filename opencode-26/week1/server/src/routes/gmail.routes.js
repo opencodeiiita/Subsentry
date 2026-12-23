@@ -53,15 +53,4 @@ router.post('/candidates/batch-approve', batchApprove);
 router.post('/candidates/:id/approve', approve);
 router.post('/candidates/:id/reject', reject);
 
-// Candidate review workflow
-router.get('/candidates', requireAuth, getCandidates);
-router.post('/candidates/batch-approve', requireAuth, batchApproveCandidates);
-router.post('/candidates/:id/approve', requireAuth, approveCandidate);
-router.post('/candidates/:id/reject', requireAuth, rejectCandidate);
-
-router.get('/candidates', requireAuth, getCandidates);
-router.post('/candidates/:id/approve', requireAuth, approveCandidate);
-router.post('/candidates/:id/reject', requireAuth, rejectCandidate);
-router.post('/candidates/batch-approve', requireAuth, batchApprove);
-
 export default router;
