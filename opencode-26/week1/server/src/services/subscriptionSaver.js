@@ -1,5 +1,6 @@
 import { Subscription } from '../models/Subscription.js';
 import { SubscriptionCandidate } from '../models/SubscriptionCandidate.js';
+import { validateSubscriptionInput } from '../validators/subscription.validator.js';
 import { createHash } from 'crypto';
 import mongoose from 'mongoose';
 import {
@@ -13,7 +14,7 @@ import { validateSubscriptionInput } from '../validators/subscription.validator.
 
 /**
  * Subscription Saver Service
- * Converts parsed email data into subscription records with deduplication
+ * Scans only stage candidates. Approval is the only path to an active subscription.
  */
 
 // Category detection based on service name
@@ -42,53 +43,60 @@ const SERVICE_CATEGORIES = {
     'Zoom': SUBSCRIPTION_CATEGORIES.PRODUCTIVITY,
 };
 
-/**
- * Map parsed email to subscription schema
- * @param {Object} parsedEmail - Parsed email data
- * @param {string} userId - User ID
- */
-const mapToSubscription = (parsedEmail, userId) => {
-    // ... (Legacy support, though typically we use saveCandidates now)
-    const {
-        vendorName, // Updated key
-        extractedData
-    } = parsedEmail;
+const REVIEW_FIELDS = ['name', 'amount', 'currency', 'billingCycle', 'category', 'renewalDate'];
+const REVIEW_PROJECTION = 'vendorName confidenceScore signals status extractedData.amount ' +
+    'extractedData.currency extractedData.billingCycle extractedData.renewalDate ' +
+    'extractedData.transactionType metadata.originalSender metadata.originalSubject metadata.emailTimestamp';
 
-    // Normalize new vs old format
-    const name = vendorName || parsedEmail.serviceName;
-    const data = extractedData || parsedEmail;
+export class ReviewError extends Error {
+    constructor(status, message, fields = []) {
+        super(message);
+        this.status = status;
+        this.fields = fields;
+    }
+}
 
-    if (!name) return null;
-
-    const {
-        billingCycle,
-        amount,
-        currency,
-        transactionTypes,
-        renewalDate
-    } = data;
-
-    // Determine billing cycle
-    let cycle = BILLING_CYCLES.MONTHLY;
-    if (billingCycle === 'yearly') cycle = BILLING_CYCLES.YEARLY;
-    else if (billingCycle === 'weekly') cycle = BILLING_CYCLES.WEEKLY;
-
-    const isTrial = transactionTypes?.includes('trial') || false;
-    const category = SERVICE_CATEGORIES[name] || SUBSCRIPTION_CATEGORIES.OTHER;
-
+// The parser uses the email timestamp as a placeholder, not a confirmed renewal.
+function reviewData(candidate) {
+    const { amount, currency, billingCycle, renewalDate, transactionType } = candidate.extractedData ?? {};
+    const sent = candidate.metadata?.emailTimestamp;
+    const placeholder = sent && renewalDate?.getTime() === sent.getTime();
     return {
-        userId,
-        name: name,
-        amount: amount || 0,
+        amount: amount ?? null,
         currency: currency || 'USD',
-        billingCycle: cycle,
-        category,
-        renewalDate: renewalDate || new Date(),
-        isTrial,
+        billingCycle: billingCycle || BILLING_CYCLES.MONTHLY,
+        category: SERVICE_CATEGORIES[candidate.vendorName] || SUBSCRIPTION_CATEGORIES.OTHER,
+        renewalDate: placeholder ? null : renewalDate ?? null,
+        transactionType,
+    };
+}
+
+export async function listCandidates(userId, status) {
+    if (!SubscriptionCandidate.schema.path('status').enumValues.includes(status)) {
+        throw new ReviewError(400, 'Invalid candidate status.');
+    }
+    const candidates = await SubscriptionCandidate.find({ userId, status })
+        .select(REVIEW_PROJECTION).sort({ createdAt: -1, _id: -1 }).limit(50).lean();
+    return candidates.map(candidate => ({ ...candidate, extractedData: reviewData(candidate) }));
+}
+
+function approvalFields(candidate, overrides) {
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides) ||
+        Object.keys(overrides).some(key => !REVIEW_FIELDS.includes(key))) {
+        throw new ReviewError(400, 'Only editable subscription fields are allowed.');
+    }
+    const result = validateSubscriptionInput({
+        name: candidate.vendorName,
+        ...reviewData(candidate),
+        ...overrides,
         source: SUBSCRIPTION_SOURCES.GMAIL,
         status: SUBSCRIPTION_STATUS.ACTIVE,
-    };
-};
+    });
+    if (!result.valid) {
+        throw new ReviewError(400, result.errors[0].message, result.errors);
+    }
+    return result.data;
+}
 
 const escapeRegExp = (value = '') => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -107,8 +115,30 @@ const findExisting = async (userId, name, amount = null, currency = null) => {
     }
     if (currency) query.currency = currency;
 
-    return await Subscription.findOne(query);
-};
+    const fields = reject ? null : approvalFields(candidate, overrides);
+    const owner = { _id: candidate._id, userId };
+    // Only one request can leave PENDING, including races between reject and approve.
+    const claim = await SubscriptionCandidate.updateOne({ ...owner, status: 'PENDING' }, { $set: { status: action } });
+    if (!claim.modifiedCount) {
+        const current = await getCandidate(userId, id);
+        if (current.status === 'PENDING' || reject !== (current.status === 'REJECTED')) {
+            throw new ReviewError(409, 'Candidate changed. Refresh and try again.');
+        }
+        return { id, status: current.status };
+    }
+    if (reject) return { id, status: action };
+
+    try {
+        const status = await createOrMerge(userId, fields);
+        if (status === 'MERGED') {
+            await SubscriptionCandidate.updateOne(owner, { $set: { status } });
+        }
+        return { id, status };
+    } catch (error) {
+        await SubscriptionCandidate.updateOne({ ...owner, status: action }, { $set: { status: 'PENDING' } });
+        throw error;
+    }
+}
 
 const VALID_CANDIDATE_STATUSES = new Set(['PENDING', 'APPROVED', 'REJECTED', 'MERGED']);
 
@@ -407,7 +437,7 @@ export const saveCandidates = async (parsedEmails, userId) => {
     for (const email of parsedEmails) {
         try {
             // 1. Skip if missing parsed data or low confidence
-            if (!email.parsed || !email.vendorName) {
+            if (!email.parsed || !email.vendorName || typeof email.messageId !== 'string' || !email.messageId.trim()) {
                 results.errors++;
                 continue;
             }
@@ -417,30 +447,13 @@ export const saveCandidates = async (parsedEmails, userId) => {
                 continue;
             }
 
-            // 2. Exact Deduplication (Has this specific email message been processed?)
-            const exists = await SubscriptionCandidate.findOne({ userId, messageId: email.messageId });
-            if (exists) {
-                results.skipped++;
-                results.details.push({ vendor: email.vendorName, status: 'EXISTS_MSG' });
-                continue;
-            }
-
-            // 3. functional Deduplication (Does user already have this Active subscription?)
-            const existingSub = await findExisting(userId, email.vendorName, email.extractedData?.amount);
-            if (existingSub) {
-                // We might still want to save it as a candidate but mark it or just skip
-                // For now, let's skip to avoid spamming candidates for known subs
-                results.skipped++;
-                results.details.push({ vendor: email.vendorName, status: 'EXISTS_SUB' });
-                continue;
-            }
-
-            // 4. Create Candidate
+            // Insert once per mailbox/message. Never reset a decision on rescan.
             const dedupeHash = createHash('sha256')
                 .update(`${userId}:${email.messageId}:${email.vendorName}`)
                 .digest('hex');
 
-            await SubscriptionCandidate.create({
+            const data = email.extractedData || {};
+            const candidate = {
                 userId,
                 messageId: email.messageId,
                 vendorName: email.vendorName,
@@ -448,21 +461,36 @@ export const saveCandidates = async (parsedEmails, userId) => {
                 vendorIcon: email.vendorIcon,
                 confidenceScore: email.confidenceScore,
                 dedupeHash,
-                extractedData: email.extractedData,
+                extractedData: {
+                    ...data,
+                    transactionType: data.transactionType ?? data.transactionTypes,
+                },
                 status: 'PENDING',
                 signals: email.signals,
                 metadata: {
                     originalSubject: email.originalSubject,
                     originalSender: email.originalSender,
-                    emailTimestamp: email.emailTimestamp
+                    emailTimestamp: email.emailTimestamp || undefined
                 }
-            });
-
+            };
+            const insert = await SubscriptionCandidate.updateOne(
+                { userId, messageId: email.messageId },
+                { $setOnInsert: candidate },
+                { upsert: true, runValidators: true }
+            );
+            if (!insert.upsertedCount) {
+                results.skipped++;
+                results.details.push({ vendor: email.vendorName, status: 'EXISTS_MSG' });
+                continue;
+            }
             results.saved++;
             results.details.push({ vendor: email.vendorName, status: 'SAVED' });
 
         } catch (error) {
-            console.error('Error saving candidate:', error);
+            if (error.code === 11000) {
+                results.skipped++;
+                continue;
+            }
             results.errors++;
         }
     }

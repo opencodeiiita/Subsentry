@@ -3,6 +3,7 @@
 import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
+import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 import DashboardLayout from '../components/DashboardLayout';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 
@@ -54,7 +55,8 @@ export default function SettingsPage() {
 }
 
 function SettingsContent() {
-  const { getToken } = useAuth();
+  const { getToken, userId } = useAuth();
+  const [reviewVersion, refreshReview] = useState(0);
   const gmailState = useSearchParams().get('gmail');
   const [tokenWarning, setTokenWarning] = useState(false);
   const [status, setStatus] = useState<GmailStatus | null>(null);
@@ -85,6 +87,7 @@ function SettingsContent() {
       setTokenWarning(true);
       setStatus({ connected: false });
       setEmails([]);
+      setVerifiedEmails([]);
       setParsedCount(null);
       setSaveResult(null);
       return true;
@@ -309,6 +312,7 @@ function SettingsContent() {
 
       setStatus({ connected: false });
       setEmails([]);
+      setVerifiedEmails([]);
       setParsedCount(null);
       setSaveResult(null);
     } catch (err) {
@@ -397,13 +401,14 @@ function SettingsContent() {
     setVerifiedEmails([]);
   };
 
-  const saveSubscriptions = async () => {
+  const stageSelected = async () => {
+    if (!verifiedEmails.length) return;
     setError(null);
     setBusy('save');
     try {
       const token = await getToken?.();
       if (!token) {
-        throw new Error('Sign in to save subscriptions.');
+        throw new Error('Sign in to queue candidates.');
       }
 
       const payload = verifiedEmails.length > 0 ? { messageIds: verifiedEmails } : {};
@@ -418,9 +423,11 @@ function SettingsContent() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Failed to save subscriptions');
+        throw new Error(data?.error || 'Failed to queue candidates');
       }
 
+      refreshReview(version => version + 1);
+      setVerifiedEmails([]);
       setSaveResult({
         saved: data.saved ?? 0,
         skipped: data.skipped ?? 0,
@@ -429,7 +436,7 @@ function SettingsContent() {
       setCandidateRefresh((value) => value + 1);
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Failed to save subscriptions';
+        err instanceof Error ? err.message : 'Failed to queue candidates';
       setError(message);
       handleInvalidToken(message);
     } finally {
@@ -518,21 +525,21 @@ function SettingsContent() {
             Email Ingestion
           </h2>
           <p className="text-sm text-gray-400 mt-1">
-            Fetch, parse, and save subscription candidates from Gmail.
+            Fetch emails, then select the messages to review. Nothing is added until you approve it.
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
               onClick={fetchEmails}
-              disabled={busy === 'fetch' || !status?.connected}
+              disabled={!!busy || !status?.connected}
             >
               {busy === 'fetch' ? 'Fetching...' : 'Fetch Emails'}
             </button>
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
               onClick={parseEmails}
-              disabled={busy === 'parse' || !status?.connected}
+              disabled={!!busy || !status?.connected}
             >
               {busy === 'parse' ? 'Parsing...' : 'Parse Emails'}
             </button>
@@ -555,7 +562,7 @@ function SettingsContent() {
             )}
             {saveResult && (
               <div>
-                Saved: {saveResult.saved} · Skipped: {saveResult.skipped} ·
+                Added to review: {saveResult.saved} · Skipped: {saveResult.skipped} ·
                 Errors: {saveResult.errors}
               </div>
             )}

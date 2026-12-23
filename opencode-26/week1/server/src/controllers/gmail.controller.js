@@ -430,7 +430,7 @@ export const parseEmailsEndpoint = async (req, res) => {
 };
 
 /**
- * Save subscriptions from parsed emails
+ * Stage selected messages for review without activating subscriptions
  * POST /api/gmail/save
  */
 export const saveSubscriptions = async (req, res) => {
@@ -487,20 +487,21 @@ export const saveSubscriptions = async (req, res) => {
             const selectedIds = new Set(selected);
             parsedEmails = parsedEmails.filter((email) => selectedIds.has(email.messageId));
         }
-
-        // V2: Save as Candidates
-        // We detect if it's V2 by the presence of 'vendorName' (from new parser)
-        // or we just default to V2 for improved flow
-        let result;
-        if (parsedEmails.length > 0 && (parsedEmails[0].vendorName || parsedEmails[0].confidenceScore !== undefined)) {
-            console.log('[Gmail Controller] Using V2 Candidate Saving');
-            result = await saveCandidates(parsedEmails, req.user.id);
+        const selected = messageIds && new Set(messageIds);
+        const filterSelected = emails => selected ? emails.filter(email => selected.has(email.messageId)) : emails;
+        let parsed;
+        if (Array.isArray(parsedEmails)) {
+            parsed = filterSelected(parsedEmails);
         } else {
-            console.log('[Gmail Controller] Using Legacy Subscription Saving');
-            // Check if we can re-parse legacy format to new format?
-            // For now, fallback
-            result = await saveEmailSubscriptions(parsedEmails, req.user.id);
+            const maxResults = Math.min(parseInt(req.query.limit) || 50, 100);
+            const { emails } = await fetchTransactionalEmails(req.user.id, { maxResults });
+            parsed = parseEmailsService(filterSelected(emails || []));
+            // The current parser guesses the renewal from the message date or today's date.
+            for (const email of parsed) {
+                if (email.extractedData) email.extractedData.renewalDate = null;
+            }
         }
+        const result = await saveCandidates(parsed, req.user.id);
 
         res.json({
             success: true,
@@ -518,7 +519,7 @@ export const saveSubscriptions = async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: 'Failed to save subscriptions',
+            error: 'Failed to stage Gmail candidates',
         });
     }
 };
