@@ -1,4 +1,5 @@
 import { AlertRule } from '../models/AlertRule.js';
+import { NotificationLog } from '../models/NotificationLog.js';
 import { Subscription } from '../models/Subscription.js';
 import { SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
 
@@ -113,3 +114,41 @@ export const getUpcoming = async (req, res) => {
         res.status(500).json({ message: 'Failed to fetch upcoming renewals' });
     }
 };
+
+const feedFields = 'subscriptionId renewalDate message sentAt readAt';
+const delivered = userId => ({ userId, channel: 'in-app', status: 'SENT' });
+const validId = value => typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);
+
+export async function getNotifications(req, res) {
+    const { limit = '20', unreadOnly = 'false', before } = req.query;
+    if (typeof limit !== 'string' || !/^[1-9]\d?$|^100$/.test(limit) ||
+        !['true', 'false'].includes(unreadOnly) || (before !== undefined && !validId(before))) {
+        return res.status(400).json({ message: 'Invalid notification filters' });
+    }
+
+    const owner = delivered(req.user.id);
+    const filter = { ...owner };
+    if (unreadOnly === 'true') filter.readAt = null;
+    if (before) filter._id = { $lt: before };
+    const [notifications, unreadCount] = await Promise.all([
+        NotificationLog.find(filter).select(feedFields).sort({ _id: -1 }).limit(Number(limit) + 1).lean(),
+        NotificationLog.countDocuments({ ...owner, readAt: null }),
+    ]);
+    const more = notifications.length > Number(limit);
+    if (more) notifications.pop();
+    res.json({ notifications, unreadCount, nextCursor: more ? notifications.at(-1)._id : null });
+}
+
+export async function markNotificationRead(req, res) {
+    const { id } = req.params;
+    if (!validId(id)) return res.status(400).json({ message: 'Invalid notification ID' });
+    const filter = { ...delivered(req.user.id), _id: id };
+    // Preserve the first read time even when several tabs mark the same item.
+    const notification = await NotificationLog.findOneAndUpdate(
+        filter,
+        [{ $set: { readAt: { $ifNull: ['$readAt', '$$NOW'] } } }],
+        { new: true },
+    ).select(feedFields).lean();
+    if (!notification) return res.status(404).json({ message: 'Notification not found' });
+    res.json({ notification });
+}
