@@ -9,9 +9,9 @@ import {
     parseEmailsEndpoint,
     saveSubscriptions,
     getCandidates,
-    approveCandidate,
-    rejectCandidate,
-    batchApproveCandidates,
+    approve,
+    reject,
+    batchApprove,
 } from '../controllers/gmail.controller.js';
 
 const router = Router();
@@ -48,6 +48,10 @@ router.post('/parse', parseEmailsEndpoint);
 
 // Save parsed emails as subscriptions
 router.post('/save', saveSubscriptions);
+router.get('/candidates', getCandidates);
+router.post('/candidates/batch-approve', batchApprove);
+router.post('/candidates/:id/approve', approve);
+router.post('/candidates/:id/reject', reject);
 
 // Candidate review workflow
 router.get('/candidates', requireAuth, getCandidates);

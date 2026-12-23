@@ -95,15 +95,17 @@ const escapeRegExp = (value = '') => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'
 /**
  * Check if subscription already exists (deduplication)
  */
-const findExisting = async (userId, name, amount = null) => {
+const findExisting = async (userId, name, amount = null, currency = null) => {
+    const escapedName = String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const query = {
         userId,
-        name: { $regex: new RegExp(`^${escapeRegExp(name)}$`, 'i') },
+        name: { $regex: new RegExp(`^${escapedName}$`, 'i') },
     };
 
-    if (amount !== null && amount > 0) {
-        query.amount = amount;
+    if (amount !== null && amount !== undefined && Number.isFinite(Number(amount)) && Number(amount) >= 0) {
+        query.amount = Number(amount);
     }
+    if (currency) query.currency = currency;
 
     return await Subscription.findOne(query);
 };
@@ -479,3 +481,151 @@ export const saveEmailSubscriptions = async (parsedEmails, userId) => {
 };
 
 export { mapToSubscription, findExisting };
+
+export class CandidateReviewError extends Error {
+    constructor(status, message, details = {}) {
+        super(message);
+        this.status = status;
+        this.details = details;
+    }
+}
+
+const CANDIDATE_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'MERGED'];
+const validId = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
+
+const publicCandidate = (candidate) => ({
+    id: String(candidate._id),
+    vendorName: candidate.vendorName,
+    confidenceScore: candidate.confidenceScore,
+    signals: candidate.signals || [],
+    extractedData: {
+        amount: candidate.extractedData?.amount,
+        currency: candidate.extractedData?.currency,
+        billingCycle: candidate.extractedData?.billingCycle,
+        renewalDate: candidate.extractedData?.renewalDate,
+    },
+    metadata: {
+        originalSender: candidate.metadata?.originalSender,
+        originalSubject: candidate.metadata?.originalSubject,
+        emailTimestamp: candidate.metadata?.emailTimestamp,
+    },
+    status: candidate.status,
+});
+
+export const listCandidates = async (userId, status = 'PENDING') => {
+    if (!CANDIDATE_STATUSES.includes(status)) {
+        throw new CandidateReviewError(400, 'Invalid candidate status.');
+    }
+    const candidates = await SubscriptionCandidate.find({ userId, status })
+        .sort({ createdAt: -1 }).lean();
+    return candidates.map(publicCandidate);
+};
+
+const getCandidate = async (userId, id) => {
+    if (!validId(id)) throw new CandidateReviewError(400, 'Invalid candidate ID.');
+    const candidate = await SubscriptionCandidate.findOne({ _id: id, userId }).lean();
+    if (!candidate) throw new CandidateReviewError(404, 'Candidate not found.');
+    return candidate;
+};
+
+const subscriptionFields = (candidate, overrides = {}) => {
+    const data = candidate.extractedData || {};
+    const name = String(overrides.name ?? candidate.vendorName ?? '').trim();
+    const rawAmount = overrides.amount ?? data.amount;
+    const rawDate = overrides.renewalDate ?? data.renewalDate;
+    const missingFields = [];
+    if (rawAmount === null || rawAmount === undefined || String(rawAmount).trim() === '' ||
+        !Number.isFinite(Number(rawAmount)) || Number(rawAmount) < 0) missingFields.push('amount');
+    const renewalDate = rawDate ? new Date(rawDate) : null;
+    if (!renewalDate || Number.isNaN(renewalDate.getTime())) missingFields.push('renewalDate');
+    if (missingFields.length) {
+        throw new CandidateReviewError(400, 'Confirm the missing or invalid fields.', { missingFields });
+    }
+    const currency = String(overrides.currency ?? data.currency ?? 'USD').trim().toUpperCase();
+    const billingCycle = String(overrides.billingCycle ?? data.billingCycle ?? 'monthly').toLowerCase();
+    const category = String(overrides.category ?? SUBSCRIPTION_CATEGORIES.OTHER).toLowerCase();
+    if (!name || name.length > 120 || !/^[A-Z]{3}$/.test(currency) ||
+        !Object.values(BILLING_CYCLES).includes(billingCycle) ||
+        !Object.values(SUBSCRIPTION_CATEGORIES).includes(category)) {
+        throw new CandidateReviewError(400, 'Invalid subscription details.');
+    }
+    return {
+        name, amount: Number(rawAmount), currency, billingCycle, category, renewalDate,
+        source: SUBSCRIPTION_SOURCES.GMAIL, status: SUBSCRIPTION_STATUS.ACTIVE,
+    };
+};
+
+const completedCandidate = async (userId, candidate) => {
+    if (candidate.status === 'REJECTED') {
+        throw new CandidateReviewError(409, 'This candidate was rejected.');
+    }
+    if (!candidate.subscriptionId ||
+        !await Subscription.exists({ _id: candidate.subscriptionId, userId })) {
+        throw new CandidateReviewError(409, 'Approval is still processing. Retry shortly.');
+    }
+    return publicCandidate(candidate);
+};
+
+export const approveCandidate = async (userId, id, overrides = {}) => {
+    const candidate = await getCandidate(userId, id);
+    if (candidate.status !== 'PENDING') return completedCandidate(userId, candidate);
+    const fields = subscriptionFields(candidate, overrides);
+    const existing = await findExisting(userId, fields.name, fields.amount, fields.currency);
+    const ownExisting = existing && String(existing.sourceCandidateId) === id;
+    const subscriptionId = existing?._id || createHash('sha256')
+        .update(JSON.stringify([userId, fields.name.toLowerCase(), fields.amount, fields.currency]))
+        .digest('hex').slice(0, 24);
+    const status = existing && !ownExisting ? 'MERGED' : 'APPROVED';
+    const claimed = await SubscriptionCandidate.findOneAndUpdate(
+        { _id: id, userId, status: 'PENDING' },
+        { $set: { status, subscriptionId } },
+        { new: true, runValidators: true }
+    ).lean();
+    if (!claimed) {
+        const latest = await getCandidate(userId, id);
+        return completedCandidate(userId, latest);
+    }
+    if (existing) return publicCandidate(claimed);
+    try {
+        let subscription;
+        try {
+            subscription = await Subscription.findOneAndUpdate(
+                { _id: subscriptionId, userId },
+                { $setOnInsert: { ...fields, userId, sourceCandidateId: id } },
+                { upsert: true, new: true, runValidators: true }
+            );
+        } catch (error) {
+            if (error.code !== 11000) throw error;
+            subscription = await Subscription.findOne({ _id: subscriptionId, userId });
+            if (!subscription) throw error;
+        }
+        if (String(subscription.sourceCandidateId) !== id) {
+            const merged = await SubscriptionCandidate.findOneAndUpdate(
+                { _id: id, userId, status: 'APPROVED' },
+                { $set: { status: 'MERGED' } }, { new: true }
+            ).lean();
+            return publicCandidate(merged || claimed);
+        }
+        return publicCandidate(claimed);
+    } catch (error) {
+        await SubscriptionCandidate.updateOne(
+            { _id: id, userId, status: 'APPROVED', subscriptionId },
+            { $set: { status: 'PENDING' }, $unset: { subscriptionId: 1 } }
+        );
+        throw error;
+    }
+};
+
+export const rejectCandidate = async (userId, id) => {
+    const candidate = await getCandidate(userId, id);
+    if (candidate.status === 'REJECTED') return publicCandidate(candidate);
+    if (candidate.status !== 'PENDING') {
+        throw new CandidateReviewError(409, 'Only pending candidates can be rejected.');
+    }
+    const rejected = await SubscriptionCandidate.findOneAndUpdate(
+        { _id: id, userId, status: 'PENDING' },
+        { $set: { status: 'REJECTED' } }, { new: true }
+    ).lean();
+    if (!rejected) throw new CandidateReviewError(409, 'Candidate status changed. Refresh and retry.');
+    return publicCandidate(rejected);
+};
