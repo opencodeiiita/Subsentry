@@ -442,6 +442,13 @@ export const saveSubscriptions = async (req, res) => {
             });
         }
 
+        const selectedIds = Array.isArray(req.body?.messageIds)
+            ? req.body.messageIds.filter((id) => typeof id === 'string' && id.trim())
+            : Array.isArray(req.body?.selectedMessageIds)
+              ? req.body.selectedMessageIds.filter((id) => typeof id === 'string' && id.trim())
+              : null;
+        const selectedSet = selectedIds && selectedIds.length > 0 ? new Set(selectedIds) : null;
+
         // Option 1: Use provided parsed emails from request body
         const selected = req.body?.selectedMessageIds;
         if (selected !== undefined && (!Array.isArray(selected) ||

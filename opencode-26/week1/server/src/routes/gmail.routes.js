@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import requireAuth from '../middleware/requireAuth.js';
 import {
     initiateAuth,
     handleCallback,
@@ -51,6 +52,12 @@ router.get('/candidates', getCandidates);
 router.post('/candidates/batch-approve', batchApprove);
 router.post('/candidates/:id/approve', approve);
 router.post('/candidates/:id/reject', reject);
+
+// Candidate review workflow
+router.get('/candidates', requireAuth, getCandidates);
+router.post('/candidates/batch-approve', requireAuth, batchApproveCandidates);
+router.post('/candidates/:id/approve', requireAuth, approveCandidate);
+router.post('/candidates/:id/reject', requireAuth, rejectCandidate);
 
 export default router;
 

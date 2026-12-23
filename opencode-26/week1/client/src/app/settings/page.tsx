@@ -94,6 +94,7 @@ function SettingsContent() {
   }, []);
 
   const [statusVersion, refreshStatus] = useState(0);
+  const [candidatesRefreshKey, setCandidatesRefreshKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -405,6 +406,8 @@ function SettingsContent() {
         throw new Error('Sign in to save subscriptions.');
       }
 
+      const payload = verifiedEmails.length > 0 ? { messageIds: verifiedEmails } : {};
+
       const res = await fetch(`${API_BASE_URL}/api/gmail/save?limit=50`, {
         method: 'POST',
         headers: {
@@ -545,6 +548,11 @@ function SettingsContent() {
           <div className="mt-4 text-sm text-gray-300 space-y-1">
             <div>Fetched emails: {emails.length}</div>
             <div>Parsed candidates: {parsedCount ?? '-'}</div>
+            {verifiedEmails.length > 0 && (
+              <div className="text-emerald-300">
+                Selected verified emails: {verifiedEmails.length} (will save only checked emails)
+              </div>
+            )}
             {saveResult && (
               <div>
                 Saved: {saveResult.saved} · Skipped: {saveResult.skipped} ·
@@ -553,6 +561,12 @@ function SettingsContent() {
             )}
           </div>
         </div>
+
+        <CandidateReviewList
+          apiBaseUrl={API_BASE_URL}
+          getToken={getToken}
+          refreshKey={candidatesRefreshKey}
+        />
 
         <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
           <h2 className="text-lg font-semibold text-white">
