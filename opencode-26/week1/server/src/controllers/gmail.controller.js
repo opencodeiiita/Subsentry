@@ -1,5 +1,7 @@
+import mongoose from 'mongoose';
 import { GmailToken } from '../models/GmailToken.js';
 import { OAuthState, OAUTH_STATE_TTL_MS } from '../models/OAuthState.js';
+import { SubscriptionCandidate } from '../models/SubscriptionCandidate.js';
 import {
     generateAuthUrl,
     exchangeCodeForTokens,
@@ -11,7 +13,12 @@ import {
 } from '../config/gmail.config.js';
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
-import { saveEmailSubscriptions, saveCandidates } from '../services/subscriptionSaver.js';
+import {
+    saveEmailSubscriptions,
+    saveCandidates,
+    approveCandidate,
+    rejectCandidate,
+} from '../services/subscriptionSaver.js';
 
 const DEFAULT_CLIENT_URL = 'http://localhost:3000';
 
@@ -462,6 +469,12 @@ export const saveSubscriptions = async (req, res) => {
             parsedEmails = parseEmailsService(fetchResult.emails);
         }
 
+        // Optional filter when user verifies specific emails in Settings UI
+        if (Array.isArray(req.body?.messageIds) && req.body.messageIds.length > 0) {
+            const allowedIds = new Set(req.body.messageIds.map(String));
+            parsedEmails = parsedEmails.filter((item) => allowedIds.has(String(item.messageId)));
+        }
+
         // V2: Save as Candidates
         // We detect if it's V2 by the presence of 'vendorName' (from new parser)
         // or we just default to V2 for improved flow
@@ -493,6 +506,227 @@ export const saveSubscriptions = async (req, res) => {
         res.status(500).json({
             success: false,
             error: 'Failed to save subscriptions',
+        });
+    }
+};
+
+const ALLOWED_CANDIDATE_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'MERGED'];
+
+/**
+ * List parsed subscription candidates for review
+ * GET /api/gmail/candidates?status=PENDING
+ */
+export const listCandidates = async (req, res) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+            });
+        }
+
+        const requestedStatus = typeof req.query.status === 'string'
+            ? req.query.status.trim().toUpperCase()
+            : 'PENDING';
+
+        const filter = { userId: req.user.id };
+        if (requestedStatus !== 'ALL') {
+            if (!ALLOWED_CANDIDATE_STATUSES.includes(requestedStatus)) {
+                return res.status(400).json({
+                    success: false,
+                    error: `Invalid status filter. Allowed values: ${ALLOWED_CANDIDATE_STATUSES.join(', ')}, ALL`,
+                });
+            }
+            filter.status = requestedStatus;
+        }
+
+        const candidates = await SubscriptionCandidate.find(filter)
+            .select('messageId vendorName rawVendor vendorIcon confidenceScore extractedData status signals metadata createdAt updatedAt')
+            .sort({ confidenceScore: -1, createdAt: -1 })
+            .lean();
+
+        res.json({
+            success: true,
+            count: candidates.length,
+            candidates,
+        });
+    } catch (error) {
+        console.error('[List Candidates] ERROR:', error.message);
+        res.status(500).json({
+            success: false,
+            error: 'Failed to fetch candidates',
+        });
+    }
+};
+
+/**
+ * Approve a single subscription candidate
+ * POST /api/gmail/candidates/:id/approve
+ */
+export const approveCandidateEndpoint = async (req, res) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+            });
+        }
+
+        const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                error: 'Invalid candidate ID',
+            });
+        }
+
+        const overrides = {
+            name: req.body?.name,
+            amount: req.body?.amount,
+            currency: req.body?.currency,
+            billingCycle: req.body?.billingCycle,
+            category: req.body?.category,
+            renewalDate: req.body?.renewalDate,
+        };
+
+        const result = await approveCandidate(id, req.user.id, overrides);
+        if (!result.ok) {
+            return res.status(result.statusCode).json({
+                success: false,
+                error: result.error,
+                ...(result.missingFields ? { missingFields: result.missingFields } : {}),
+            });
+        }
+
+        return res.status(result.statusCode).json({
+            success: true,
+            ...result,
+        });
+    } catch (error) {
+        console.error('[Approve Candidate] ERROR:', error.message);
+        res.status(500).json({
+            success: false,
+            error: 'Failed to approve candidate',
+        });
+    }
+};
+
+/**
+ * Reject a single subscription candidate
+ * POST /api/gmail/candidates/:id/reject
+ */
+export const rejectCandidateEndpoint = async (req, res) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+            });
+        }
+
+        const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                error: 'Invalid candidate ID',
+            });
+        }
+
+        const result = await rejectCandidate(id, req.user.id);
+        if (!result.ok) {
+            return res.status(result.statusCode).json({
+                success: false,
+                error: result.error,
+            });
+        }
+
+        return res.status(result.statusCode).json({
+            success: true,
+            ...result,
+        });
+    } catch (error) {
+        console.error('[Reject Candidate] ERROR:', error.message);
+        res.status(500).json({
+            success: false,
+            error: 'Failed to reject candidate',
+        });
+    }
+};
+
+/**
+ * Batch approve multiple subscription candidates
+ * POST /api/gmail/candidates/batch-approve
+ */
+export const batchApproveCandidatesEndpoint = async (req, res) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+            });
+        }
+
+        const { candidateIds, overrides = {} } = req.body || {};
+        if (!Array.isArray(candidateIds) || candidateIds.length === 0) {
+            return res.status(400).json({
+                success: false,
+                error: 'candidateIds must be a non-empty array',
+            });
+        }
+
+        const summary = {
+            approved: 0,
+            merged: 0,
+            skipped: 0,
+            errors: 0,
+            results: [],
+        };
+
+        const uniqueIds = [...new Set(candidateIds.map(String))];
+        for (const id of uniqueIds) {
+            if (!mongoose.Types.ObjectId.isValid(id)) {
+                summary.errors++;
+                summary.results.push({ id, ok: false, error: 'Invalid candidate ID' });
+                continue;
+            }
+
+            const itemOverrides = overrides && typeof overrides === 'object' ? overrides[id] || {} : {};
+            const result = await approveCandidate(id, req.user.id, itemOverrides);
+
+            if (!result.ok) {
+                summary.errors++;
+                summary.results.push({
+                    id,
+                    ok: false,
+                    error: result.error,
+                    ...(result.missingFields ? { missingFields: result.missingFields } : {}),
+                });
+            } else if (result.alreadyProcessed) {
+                summary.skipped++;
+                summary.results.push({ id, ok: true, status: result.status, alreadyProcessed: true });
+            } else if (result.merged) {
+                summary.merged++;
+                summary.results.push({ id, ok: true, status: 'MERGED', merged: true });
+            } else {
+                summary.approved++;
+                summary.results.push({
+                    id,
+                    ok: true,
+                    status: 'APPROVED',
+                    subscriptionId: result.subscription?._id,
+                });
+            }
+        }
+
+        return res.json({
+            success: true,
+            ...summary,
+        });
+    } catch (error) {
+        console.error('[Batch Approve Candidates] ERROR:', error.message);
+        res.status(500).json({
+            success: false,
+            error: 'Failed to batch approve candidates',
         });
     }
 };

@@ -4,6 +4,7 @@ import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
+import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
@@ -65,6 +66,7 @@ function SettingsContent() {
     skipped: number;
     errors: number;
   } | null>(null);
+  const [candidateRefreshKey, setCandidateRefreshKey] = useState(0);
   const [alertRules, setAlertRules] = useState<AlertRules | null>(null);
   const [upcomingAlerts, setUpcomingAlerts] = useState<UpcomingRenewal[]>([]);
   const [alertsMessage, setAlertsMessage] = useState<string | null>(null);
@@ -409,7 +411,9 @@ function SettingsContent() {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify(
+          verifiedEmails.length > 0 ? { messageIds: verifiedEmails } : {}
+        ),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -421,6 +425,7 @@ function SettingsContent() {
         skipped: data.skipped ?? 0,
         errors: data.errors ?? 0,
       });
+      setCandidateRefreshKey((k) => k + 1);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to save subscriptions';
@@ -724,6 +729,7 @@ function SettingsContent() {
             </div>
           </div>
         )}
+        <CandidateReviewList refreshKey={candidateRefreshKey} />
       </div>
     </DashboardLayout>
   );
