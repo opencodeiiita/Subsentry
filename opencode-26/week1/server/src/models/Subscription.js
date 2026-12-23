@@ -55,6 +55,10 @@ const subscriptionSchema = new Schema(
       enum: Object.values(SUBSCRIPTION_SOURCES),
       default: SUBSCRIPTION_SOURCES.MANUAL,
     },
+    sourceCandidateId: {
+      type: Schema.Types.ObjectId,
+      ref: 'SubscriptionCandidate',
+    },
     status: {
       type: String,
       enum: Object.values(SUBSCRIPTION_STATUS),
