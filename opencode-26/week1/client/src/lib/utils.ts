@@ -7,10 +7,28 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export function formatCurrency(amount: number, currency: string = 'USD'): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: currency,
-  }).format(amount);
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const normalizedCurrency = (currency || 'USD').trim().toUpperCase() || 'USD';
+
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: normalizedCurrency,
+    }).format(safeAmount);
+  } catch {
+    return `${normalizedCurrency} ${safeAmount.toFixed(2)}`;
+  }
+}
+
+export function formatRateDate(isoDate?: string | null): string {
+  if (!isoDate) return '';
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
 }
 
 const EXCHANGE_RATES: Record<string, number> = {
@@ -18,6 +36,9 @@ const EXCHANGE_RATES: Record<string, number> = {
   INR: 83,
   EUR: 0.92,
   GBP: 0.78,
+  CAD: 1.36,
+  AUD: 1.53,
+  JPY: 150,
 };
 
 export const CURRENCY_OPTIONS = [
@@ -27,15 +48,27 @@ export const CURRENCY_OPTIONS = [
   { value: 'GBP', label: 'GBP (Pound)' },
 ];
 
+export function isSupportedClientCurrency(currency?: string): boolean {
+  if (!currency) return true;
+  const code = currency.trim().toUpperCase();
+  return Object.prototype.hasOwnProperty.call(EXCHANGE_RATES, code);
+}
+
 export function convertCurrency(
   amount: number,
   fromCurrency: string = 'USD',
   toCurrency: string = 'USD'
 ): number {
-  if (fromCurrency === toCurrency) return amount;
-  const fromRate = EXCHANGE_RATES[fromCurrency] ?? 1;
-  const toRate = EXCHANGE_RATES[toCurrency] ?? 1;
-  const usdAmount = amount / fromRate;
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const from = (fromCurrency || 'USD').trim().toUpperCase();
+  const to = (toCurrency || 'USD').trim().toUpperCase();
+
+  if (from === to) return safeAmount;
+  const fromRate = EXCHANGE_RATES[from];
+  const toRate = EXCHANGE_RATES[to];
+  if (!fromRate || !toRate) return safeAmount;
+
+  const usdAmount = safeAmount / fromRate;
   return usdAmount * toRate;
 }
 

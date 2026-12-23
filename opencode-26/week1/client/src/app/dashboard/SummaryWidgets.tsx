@@ -1,7 +1,7 @@
 'use client';
 
 import { Card } from '@/components/ui/card';
-import { convertCurrency, formatCurrency } from '@/lib/utils';
+import { convertCurrency, formatCurrency, isSupportedClientCurrency } from '@/lib/utils';
 import { Calendar, CreditCard, TrendingUp, Zap } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -21,6 +21,10 @@ interface SummaryWidgetsProps {
     yearlySpend?: number;
     activeCount?: number;
     trialCount?: number;
+    displayCurrency?: string;
+    isEstimated?: boolean;
+    hasMixedCurrencies?: boolean;
+    rateTimestamp?: string;
   };
 }
 
@@ -54,14 +58,16 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWi
   const metrics = useMemo(() => {
     const activeSubscriptions = subscriptions.filter((s) => s.status === 'active');
     const monthlySpend = activeSubscriptions.reduce((sum, sub) => {
+      const nativeCurrency = sub.currency || 'USD';
+      if (!isSupportedClientCurrency(nativeCurrency)) return sum;
       const amountInDisplay = convertCurrency(
         sub.amount,
-        sub.currency || 'USD',
+        nativeCurrency,
         displayCurrency
       );
       if (sub.billingCycle === 'monthly') return sum + amountInDisplay;
       if (sub.billingCycle === 'yearly') return sum + amountInDisplay / 12;
-      if (sub.billingCycle === 'weekly') return sum + amountInDisplay * 4.33;
+      if (sub.billingCycle === 'weekly') return sum + amountInDisplay * 4;
       return sum + amountInDisplay;
     }, 0);
 
@@ -72,12 +78,12 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWi
     return { monthlySpend, yearlySpend, activeCount, trialCount };
   }, [subscriptions, displayCurrency]);
 
-  const monthlySpend = analytics?.monthlySpend !== undefined
-    ? convertCurrency(analytics.monthlySpend, 'USD', displayCurrency)
-    : metrics.monthlySpend;
-  const yearlySpend = analytics?.yearlySpend !== undefined
-    ? convertCurrency(analytics.yearlySpend, 'USD', displayCurrency)
-    : metrics.yearlySpend;
+  const activeCurrency = analytics?.displayCurrency || displayCurrency;
+  // Backend analytics already returns totals normalized into activeCurrency — do not double-convert.
+  const monthlySpend =
+    analytics?.monthlySpend !== undefined ? analytics.monthlySpend : metrics.monthlySpend;
+  const yearlySpend =
+    analytics?.yearlySpend !== undefined ? analytics.yearlySpend : metrics.yearlySpend;
   const activeCount = analytics?.activeCount ?? metrics.activeCount;
   const trialCount = analytics?.trialCount ?? metrics.trialCount;
 
@@ -86,10 +92,15 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWi
   const animatedActive = useCountUp(activeCount);
   const animatedTrial = useCountUp(trialCount);
 
+  const spendSubLabel = analytics?.isEstimated
+    ? `Est. in ${activeCurrency}`
+    : `Native ${activeCurrency}`;
+
   const widgetData = [
     {
       label: 'Monthly Spend',
-      value: formatCurrency(animatedMonthly, displayCurrency),
+      value: formatCurrency(animatedMonthly, activeCurrency),
+      subLabel: spendSubLabel,
       icon: <TrendingUp className="w-6 h-6 text-blue-400" />,
       highlight: true,
       bg: 'bg-gradient-to-br from-[#101c2c] to-[#0a0f1a]',
@@ -97,7 +108,8 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWi
     },
     {
       label: 'Yearly Spend',
-      value: formatCurrency(animatedYearly, displayCurrency),
+      value: formatCurrency(animatedYearly, activeCurrency),
+      subLabel: spendSubLabel,
       icon: <Calendar className="w-6 h-6 text-purple-400" />,
       highlight: false,
       bg: 'bg-gradient-to-br from-[#1a102c] to-[#120a1a]',
@@ -106,6 +118,7 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWi
     {
       label: 'Active Subscriptions',
       value: animatedActive,
+      subLabel: null,
       icon: <CreditCard className="w-6 h-6 text-green-400" />,
       highlight: false,
       bg: 'bg-gradient-to-br from-[#102c1a] to-[#0a1a12]',
@@ -114,6 +127,7 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWi
     {
       label: 'Trials Count',
       value: animatedTrial,
+      subLabel: null,
       icon: <Zap className="w-6 h-6 text-yellow-400" />,
       highlight: false,
       bg: 'bg-gradient-to-br from-[#2c2410] to-[#1a150a]',
@@ -144,6 +158,10 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWi
             </span>
           ) : (
             <span className="w-20 h-8 bg-gray-800/40 rounded animate-pulse mt-1" />
+          )}
+
+          {w.subLabel && (
+            <span className="text-[11px] text-gray-400 mt-1">{w.subLabel}</span>
           )}
         </Card>
       ))}

@@ -1,6 +1,11 @@
 import { Card } from '@/components/ui/card';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
-import { convertCurrency, formatCurrency, getDaysUntilRenewal } from '@/lib/utils';
+import {
+  convertCurrency,
+  formatCurrency,
+  getDaysUntilRenewal,
+  isSupportedClientCurrency,
+} from '@/lib/utils';
 import { format } from 'date-fns';
 import { AlertTriangle, Calendar } from 'lucide-react';
 import React from 'react';
@@ -62,6 +67,10 @@ const UpcomingRenewals: React.FC<UpcomingRenewalsProps> = ({
           const urgency = getUrgency(days);
           const icon = getServiceIcon(sub.name);
           const colors = getServiceColors(sub.name);
+          const nativeCurrency = (sub.currency || 'USD').trim().toUpperCase();
+          const showConvertedHint =
+            nativeCurrency !== displayCurrency &&
+            isSupportedClientCurrency(nativeCurrency);
           return (
             <Card
               key={sub.name + sub.renewalDate}
@@ -97,15 +106,17 @@ const UpcomingRenewals: React.FC<UpcomingRenewalsProps> = ({
               </div>
               <div className="flex flex-col items-end">
                 <span className="font-semibold text-white text-lg">
-                  {formatCurrency(
-                    convertCurrency(
-                      sub.amount,
-                      sub.currency || 'USD',
-                      displayCurrency
-                    ),
-                    displayCurrency
-                  )}
+                  {formatCurrency(sub.amount, nativeCurrency)}
                 </span>
+                {showConvertedHint && (
+                  <span className="text-[11px] text-gray-400">
+                    &approx;{' '}
+                    {formatCurrency(
+                      convertCurrency(sub.amount, nativeCurrency, displayCurrency),
+                      displayCurrency
+                    )}
+                  </span>
+                )}
                 <span
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold mt-2
                     ${
