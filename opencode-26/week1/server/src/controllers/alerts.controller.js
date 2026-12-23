@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { AlertRule } from '../models/AlertRule.js';
 import { NotificationLog } from '../models/NotificationLog.js';
 import { Subscription } from '../models/Subscription.js';
