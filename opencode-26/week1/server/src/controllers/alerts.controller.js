@@ -1,4 +1,5 @@
 import { AlertRule } from '../models/AlertRule.js';
+import { NotificationLog } from '../models/NotificationLog.js';
 import { Subscription } from '../models/Subscription.js';
 import { NotificationLog } from '../models/NotificationLog.js';
 import { SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
@@ -115,53 +116,40 @@ export const getUpcoming = async (req, res) => {
     }
 };
 
-const notificationView = (log) => ({
-    id: String(log._id),
-    subscriptionId: String(log.subscriptionId),
-    renewalDate: log.renewalDate,
-    title: log.title,
-    message: log.message,
-    readAt: log.readAt,
-    createdAt: log.createdAt,
-});
+const feedFields = 'subscriptionId renewalDate message sentAt readAt';
+const delivered = userId => ({ userId, channel: 'in-app', status: 'SENT' });
+const validId = value => typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);
 
-// In-app feeds expose only successfully delivered notifications for the current user.
-export const getNotifications = async (req, res) => {
-    const userId = req.user?.id || req.auth?.userId;
-    if (!userId) return res.status(401).json({ message: 'Authentication required' });
-    const { unreadOnly = 'false', limit = '50' } = req.query;
-    if (!['true', 'false'].includes(unreadOnly) || typeof limit !== 'string' ||
-        !/^\d+$/.test(limit) || Number(limit) < 1 || Number(limit) > 100) {
-        return res.status(400).json({ message: 'Invalid notification filters.' });
+export async function getNotifications(req, res) {
+    const { limit = '20', unreadOnly = 'false', before } = req.query;
+    if (typeof limit !== 'string' || !/^[1-9]\d?$|^100$/.test(limit) ||
+        !['true', 'false'].includes(unreadOnly) || (before !== undefined && !validId(before))) {
+        return res.status(400).json({ message: 'Invalid notification filters' });
     }
-    try {
-        const base = { userId, channel: 'in-app', status: 'SENT' };
-        const filter = unreadOnly === 'true' ? { ...base, readAt: null } : base;
-        const [logs, unreadCount] = await Promise.all([
-            NotificationLog.find(filter).sort({ createdAt: -1, _id: -1 }).limit(Number(limit)).lean(),
-            NotificationLog.countDocuments({ ...base, readAt: null }),
-        ]);
-        return res.json({ notifications: logs.map(notificationView), unreadCount });
-    } catch {
-        return res.status(500).json({ message: 'Failed to fetch notifications' });
-    }
-};
 
-export const markNotificationRead = async (req, res) => {
-    const userId = req.user?.id || req.auth?.userId;
-    if (!userId) return res.status(401).json({ message: 'Authentication required' });
-    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) {
-        return res.status(400).json({ message: 'Invalid notification ID.' });
-    }
-    try {
-        const filter = { _id: req.params.id, userId, channel: 'in-app', status: 'SENT' };
-        let log = await NotificationLog.findOneAndUpdate(
-            { ...filter, readAt: null }, { $set: { readAt: new Date() } }, { new: true }
-        ).lean();
-        if (!log) log = await NotificationLog.findOne(filter).lean();
-        if (!log) return res.status(404).json({ message: 'Notification not found.' });
-        return res.json({ notification: notificationView(log) });
-    } catch {
-        return res.status(500).json({ message: 'Failed to mark notification as read' });
-    }
-};
+    const owner = delivered(req.user.id);
+    const filter = { ...owner };
+    if (unreadOnly === 'true') filter.readAt = null;
+    if (before) filter._id = { $lt: before };
+    const [notifications, unreadCount] = await Promise.all([
+        NotificationLog.find(filter).select(feedFields).sort({ _id: -1 }).limit(Number(limit) + 1).lean(),
+        NotificationLog.countDocuments({ ...owner, readAt: null }),
+    ]);
+    const more = notifications.length > Number(limit);
+    if (more) notifications.pop();
+    res.json({ notifications, unreadCount, nextCursor: more ? notifications.at(-1)._id : null });
+}
+
+export async function markNotificationRead(req, res) {
+    const { id } = req.params;
+    if (!validId(id)) return res.status(400).json({ message: 'Invalid notification ID' });
+    const filter = { ...delivered(req.user.id), _id: id };
+    // Preserve the first read time even when several tabs mark the same item.
+    const notification = await NotificationLog.findOneAndUpdate(
+        filter,
+        [{ $set: { readAt: { $ifNull: ['$readAt', '$$NOW'] } } }],
+        { new: true },
+    ).select(feedFields).lean();
+    if (!notification) return res.status(404).json({ message: 'Notification not found' });
+    res.json({ notification });
+}

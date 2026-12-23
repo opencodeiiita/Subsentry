@@ -11,7 +11,10 @@ import {
 } from '../config/gmail.config.js';
 import { fetchTransactionalEmails } from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
-import { saveEmailSubscriptions, saveCandidates } from '../services/subscriptionSaver.js';
+import {
+    approveCandidate, CandidateReviewError, listCandidates, rejectCandidate,
+    saveEmailSubscriptions, saveCandidates,
+} from '../services/subscriptionSaver.js';
 
 const DEFAULT_CLIENT_URL = 'http://localhost:3000';
 
@@ -427,7 +430,7 @@ export const parseEmailsEndpoint = async (req, res) => {
 };
 
 /**
- * Save subscriptions from parsed emails
+ * Stage selected messages for review without activating subscriptions
  * POST /api/gmail/save
  */
 export const saveSubscriptions = async (req, res) => {
@@ -439,8 +442,23 @@ export const saveSubscriptions = async (req, res) => {
             });
         }
 
+        const selectedIds = Array.isArray(req.body?.messageIds)
+            ? req.body.messageIds.filter((id) => typeof id === 'string' && id.trim())
+            : Array.isArray(req.body?.selectedMessageIds)
+              ? req.body.selectedMessageIds.filter((id) => typeof id === 'string' && id.trim())
+              : null;
+        const selectedSet = selectedIds && selectedIds.length > 0 ? new Set(selectedIds) : null;
+
         // Option 1: Use provided parsed emails from request body
-        let parsedEmails = req.body.parsedEmails;
+        const selected = req.body?.selectedMessageIds;
+        if (selected !== undefined && (!Array.isArray(selected) ||
+            selected.some((id) => typeof id !== 'string'))) {
+            return res.status(400).json({ success: false, error: 'Invalid selected message IDs.' });
+        }
+        if (Array.isArray(selected) && selected.length === 0) {
+            return res.json({ success: true, saved: 0, skipped: 0, errors: 0 });
+        }
+        let parsedEmails = req.body?.parsedEmails;
 
         // Option 2: Fetch and parse if not provided
         if (!parsedEmails || !Array.isArray(parsedEmails) || parsedEmails.length === 0) {
@@ -459,22 +477,31 @@ export const saveSubscriptions = async (req, res) => {
                 });
             }
 
-            parsedEmails = parseEmailsService(fetchResult.emails);
+            const selectedIds = selected === undefined ? null : new Set(selected);
+            const emails = selectedIds
+                ? fetchResult.emails.filter((email) => selectedIds.has(email.messageId))
+                : fetchResult.emails;
+            parsedEmails = parseEmailsService(emails);
         }
-
-        // V2: Save as Candidates
-        // We detect if it's V2 by the presence of 'vendorName' (from new parser)
-        // or we just default to V2 for improved flow
-        let result;
-        if (parsedEmails.length > 0 && (parsedEmails[0].vendorName || parsedEmails[0].confidenceScore !== undefined)) {
-            console.log('[Gmail Controller] Using V2 Candidate Saving');
-            result = await saveCandidates(parsedEmails, req.user.id);
+        if (selected !== undefined) {
+            const selectedIds = new Set(selected);
+            parsedEmails = parsedEmails.filter((email) => selectedIds.has(email.messageId));
+        }
+        const selected = messageIds && new Set(messageIds);
+        const filterSelected = emails => selected ? emails.filter(email => selected.has(email.messageId)) : emails;
+        let parsed;
+        if (Array.isArray(parsedEmails)) {
+            parsed = filterSelected(parsedEmails);
         } else {
-            console.log('[Gmail Controller] Using Legacy Subscription Saving');
-            // Check if we can re-parse legacy format to new format?
-            // For now, fallback
-            result = await saveEmailSubscriptions(parsedEmails, req.user.id);
+            const maxResults = Math.min(parseInt(req.query.limit) || 50, 100);
+            const { emails } = await fetchTransactionalEmails(req.user.id, { maxResults });
+            parsed = parseEmailsService(filterSelected(emails || []));
+            // The current parser guesses the renewal from the message date or today's date.
+            for (const email of parsed) {
+                if (email.extractedData) email.extractedData.renewalDate = null;
+            }
         }
+        const result = await saveCandidates(parsed, req.user.id);
 
         res.json({
             success: true,
@@ -492,7 +519,57 @@ export const saveSubscriptions = async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: 'Failed to save subscriptions',
+            error: 'Failed to stage Gmail candidates',
         });
     }
 };
+
+const reviewHandler = (action) => async (req, res) => {
+    if (!req.user?.id) {
+        return res.status(401).json({ success: false, error: 'Authentication required' });
+    }
+    try {
+        const result = await action(req, req.user.id);
+        return res.json({ success: true, ...result });
+    } catch (error) {
+        if (error instanceof CandidateReviewError) {
+            return res.status(error.status).json({
+                success: false, error: error.message, ...error.details,
+            });
+        }
+        return res.status(500).json({ success: false, error: 'Candidate review failed.' });
+    }
+};
+
+export const getCandidates = reviewHandler(async (req, userId) => ({
+    candidates: await listCandidates(userId, req.query.status ?? 'PENDING'),
+}));
+
+export const approve = reviewHandler(async (req, userId) => {
+    if (req.body && (typeof req.body !== 'object' || Array.isArray(req.body))) {
+        throw new CandidateReviewError(400, 'Invalid approval details.');
+    }
+    return { candidate: await approveCandidate(userId, req.params.id, req.body || {}) };
+});
+
+export const reject = reviewHandler(async (req, userId) => ({
+    candidate: await rejectCandidate(userId, req.params.id),
+}));
+
+export const batchApprove = reviewHandler(async (req, userId) => {
+    const ids = req.body?.candidateIds;
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100 ||
+        ids.some((id) => typeof id !== 'string')) {
+        throw new CandidateReviewError(400, 'Provide between 1 and 100 candidate IDs.');
+    }
+    const results = [];
+    for (const id of [...new Set(ids)]) {
+        try {
+            results.push({ id, candidate: await approveCandidate(userId, id) });
+        } catch (error) {
+            if (!(error instanceof CandidateReviewError)) throw error;
+            results.push({ id, error: error.message, ...error.details });
+        }
+    }
+    return { results };
+});

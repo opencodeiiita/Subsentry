@@ -1,113 +1,109 @@
-import { randomUUID } from 'node:crypto';
-import { createClerkClient } from '@clerk/backend';
 import { NotificationLog } from '../models/NotificationLog.js';
 
-const LEASE_MS = 60_000;
-export const DEFAULT_MAX_ATTEMPTS = 3;
-
+const MAX_ATTEMPTS = 3;
+const CLAIM_MS = 60_000;
 class DeliveryError extends Error {}
 
-async function resolveClerkRecipient(userId) {
-  if (!process.env.CLERK_SECRET_KEY) {
-    const localMock = ['development', 'test'].includes(process.env.NODE_ENV) &&
-      (!process.env.RESEND_API_KEY || !process.env.NOTIFICATION_FROM_EMAIL);
-    if (localMock) return 'local-preview@example.invalid';
-    throw new DeliveryError('Email recipient lookup is not configured.');
+export async function sendRenewalEmail({ userId, message, idempotencyKey }) {
+  const { NODE_ENV, CLERK_SECRET_KEY, RESEND_API_KEY, NOTIFICATION_FROM_EMAIL } = process.env;
+  if (!RESEND_API_KEY && ['development', 'test'].includes(NODE_ENV)) {
+    console.info('[renewals] Mock email accepted');
+    return;
   }
-  const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
-  const user = await clerk.users.getUser(userId);
-  const address = user.emailAddresses.find((item) => item.id === user.primaryEmailAddressId);
-  if (!address || address.verification?.status !== 'verified') {
-    throw new DeliveryError('No verified primary email address.');
+  if (!CLERK_SECRET_KEY || !RESEND_API_KEY || !NOTIFICATION_FROM_EMAIL) {
+    throw new DeliveryError('Email delivery is not configured');
   }
-  return address.emailAddress;
+
+  // Resolve the account owner, even when a subscription was entered without Gmail.
+  const account = await fetch('https://api.clerk.com/v1/users/' + encodeURIComponent(userId), {
+    headers: { Authorization: 'Bearer ' + CLERK_SECRET_KEY },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!account.ok) throw new DeliveryError('Account lookup failed: HTTP ' + account.status);
+  const user = await account.json();
+  const recipient = user.email_addresses.find(address =>
+    address.id === user.primary_email_address_id && address.verification?.status === 'verified');
+  if (!recipient?.email_address) throw new DeliveryError('No verified primary email');
+
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + RESEND_API_KEY,
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
+    body: JSON.stringify({
+      from: NOTIFICATION_FROM_EMAIL,
+      to: [recipient.email_address],
+      subject: 'Upcoming subscription renewal',
+      text: message,
+    }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new DeliveryError('Email delivery failed: HTTP ' + response.status);
 }
 
-// The provider receives a stable key for retries of the same delivery.
-export function createEmailTransport({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
-  if (!env.RESEND_API_KEY || !env.NOTIFICATION_FROM_EMAIL) {
-    if (env.NODE_ENV === 'development' || env.NODE_ENV === 'test') {
-      return async () => {}; // Local mock; never print recipient details.
-    }
-    return async () => { throw new DeliveryError('Email transport is not configured.'); };
-  }
-  return async ({ to, subject, text, idempotencyKey }) => {
-    const response = await fetchImpl('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + env.RESEND_API_KEY,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': idempotencyKey,
-      },
-      body: JSON.stringify({ from: env.NOTIFICATION_FROM_EMAIL, to: [to], subject, text }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) throw new DeliveryError('Email provider returned HTTP ' + response.status + '.');
-  };
-}
+export async function dispatchNotification(subscription, channel, emailTransport = sendRenewalEmail) {
+  const { _id: subscriptionId, userId, renewalDate, name, amount, currency } = subscription;
+  const key = { userId, subscriptionId, renewalDate, channel };
+  const now = new Date();
+  const expired = new Date(now.getTime() - CLAIM_MS);
+  const message = `${name} renews on ${renewalDate.toISOString().slice(0, 10)} for ${currency} ${amount}.`;
 
-export async function dispatchNotification({
-  userId, subscription, channel, maxAttempts = DEFAULT_MAX_ATTEMPTS,
-  resolveRecipient = resolveClerkRecipient, emailTransport,
-}) {
-  if (!['email', 'in-app'].includes(channel)) throw new Error('Unsupported notification channel.');
-  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10) {
-    throw new Error('maxAttempts must be between 1 and 10.');
-  }
-  const renewalDate = new Date(subscription.renewalDate);
-  const key = { userId, subscriptionId: subscription._id, renewalDate, channel };
-  const name = String(subscription.name).replace(/[\r\n]/g, ' ').slice(0, 120);
-  const title = 'Renewal reminder: ' + name;
-  const message = name + ' renews on ' + renewalDate.toISOString().slice(0, 10) + '.';
-
+  // In-app delivery is the insert itself. For email, claim one attempt before doing I/O.
+  const inApp = channel === 'in-app';
   let log;
   try {
-    log = await NotificationLog.findOneAndUpdate(key, { $setOnInsert: { ...key, title, message } }, {
-      upsert: true, new: true, setDefaultsOnInsert: true,
-    });
+    log = await NotificationLog.findOneAndUpdate({
+      ...key,
+      attempts: { $lt: MAX_ATTEMPTS },
+      $or: [
+        { status: 'FAILED' },
+        { status: 'PENDING', claimedAt: null },
+        { status: 'PENDING', claimedAt: { $lte: expired } },
+      ],
+    }, {
+      $setOnInsert: { message },
+      $set: inApp
+        ? { status: 'SENT', sentAt: now, lastError: null }
+        : { status: 'PENDING', claimedAt: now },
+      $inc: { attempts: 1 },
+    }, { upsert: true, new: true });
   } catch (error) {
+    // The unique cycle index rejects an upsert for a sent, busy or exhausted row.
     if (error.code !== 11000) throw error;
-    log = await NotificationLog.findOne(key);
-    if (!log) throw error;
+    return 'skipped';
   }
+  if (inApp) return 'sent';
 
-  // Claim a single delivery atomically. An expired lease can be recovered on the next run.
-  const leaseToken = randomUUID();
-  const clock = new Date();
-  await NotificationLog.updateOne({
-    _id: log._id, status: 'PENDING', attempts: { $gte: maxAttempts }, leaseUntil: { $lte: clock },
-  }, {
-    $set: { status: 'FAILED', lastError: 'Delivery outcome unknown after an expired claim.' },
-    $unset: { leaseToken: 1, leaseUntil: 1 },
-  });
-  const claimed = await NotificationLog.findOneAndUpdate({
-    _id: log._id,
-    status: { $in: ['PENDING', 'FAILED'] },
-    attempts: { $lt: maxAttempts },
-    $or: [{ leaseUntil: null }, { leaseUntil: { $lte: clock } }],
-  }, {
-    $set: { status: 'PENDING', leaseToken, leaseUntil: new Date(clock.getTime() + LEASE_MS), lastError: null },
-    $inc: { attempts: 1 },
-  }, { new: true });
-  if (!claimed) return 'skipped';
-
+  // A worker returning after its lease expires cannot overwrite a newer attempt.
+  const claim = { _id: log._id, status: 'PENDING', attempts: log.attempts };
+  let lastError = null;
   try {
-    if (channel === 'email') {
-      const to = await resolveRecipient(userId);
-      await (emailTransport || createEmailTransport())({
-        to, subject: claimed.title, text: claimed.message, idempotencyKey: 'renewal-' + claimed._id,
-      });
-    }
-    const saved = await NotificationLog.updateOne({ _id: claimed._id, leaseToken }, {
-      $set: { status: 'SENT', sentAt: new Date(), lastError: null },
-      $unset: { leaseToken: 1, leaseUntil: 1 },
-    });
-    return saved.modifiedCount ? 'sent' : 'skipped';
+    await emailTransport({ userId, message: log.message, idempotencyKey: String(log._id) });
   } catch (error) {
-    await NotificationLog.updateOne({ _id: claimed._id, leaseToken }, {
-      $set: { status: 'FAILED', lastError: error instanceof DeliveryError ? error.message : 'Delivery failed.' },
-      $unset: { leaseToken: 1, leaseUntil: 1 },
-    });
-    return 'failed';
+    // Provider response bodies and arbitrary transport errors can contain secrets.
+    lastError = error instanceof DeliveryError ? error.message : 'Email transport failed';
   }
+  const result = await NotificationLog.updateOne(claim, {
+    $set: {
+      status: lastError ? 'FAILED' : 'SENT',
+      lastError,
+      sentAt: lastError ? null : new Date(),
+    },
+    $unset: { claimedAt: 1 },
+  });
+  if (!result.modifiedCount) return 'skipped';
+  return lastError ? 'failed' : 'sent';
+}
+
+export async function closeExpiredAttempts() {
+  await NotificationLog.updateMany({
+    status: 'PENDING',
+    attempts: { $gte: MAX_ATTEMPTS },
+    claimedAt: { $lte: new Date(Date.now() - CLAIM_MS) },
+  }, {
+    $set: { status: 'FAILED', lastError: 'Final delivery attempt expired' },
+    $unset: { claimedAt: 1 },
+  });
 }

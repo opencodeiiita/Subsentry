@@ -3,7 +3,9 @@
 import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
+import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 import DashboardLayout from '../components/DashboardLayout';
+import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
@@ -53,12 +55,14 @@ export default function SettingsPage() {
 }
 
 function SettingsContent() {
-  const { getToken } = useAuth();
+  const { getToken, userId } = useAuth();
+  const [reviewVersion, refreshReview] = useState(0);
   const gmailState = useSearchParams().get('gmail');
   const [tokenWarning, setTokenWarning] = useState(false);
   const [status, setStatus] = useState<GmailStatus | null>(null);
   const [emails, setEmails] = useState<EmailPreview[]>([]);
   const [verifiedEmails, setVerifiedEmails] = useState<string[]>([]);
+  const [candidateRefresh, setCandidateRefresh] = useState(0);
   const [parsedCount, setParsedCount] = useState<number | null>(null);
   const [saveResult, setSaveResult] = useState<{
     saved: number;
@@ -83,6 +87,7 @@ function SettingsContent() {
       setTokenWarning(true);
       setStatus({ connected: false });
       setEmails([]);
+      setVerifiedEmails([]);
       setParsedCount(null);
       setSaveResult(null);
       return true;
@@ -92,6 +97,7 @@ function SettingsContent() {
   }, []);
 
   const [statusVersion, refreshStatus] = useState(0);
+  const [candidatesRefreshKey, setCandidatesRefreshKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -306,6 +312,7 @@ function SettingsContent() {
 
       setStatus({ connected: false });
       setEmails([]);
+      setVerifiedEmails([]);
       setParsedCount(null);
       setSaveResult(null);
     } catch (err) {
@@ -394,14 +401,17 @@ function SettingsContent() {
     setVerifiedEmails([]);
   };
 
-  const saveSubscriptions = async () => {
+  const stageSelected = async () => {
+    if (!verifiedEmails.length) return;
     setError(null);
     setBusy('save');
     try {
       const token = await getToken?.();
       if (!token) {
-        throw new Error('Sign in to save subscriptions.');
+        throw new Error('Sign in to queue candidates.');
       }
+
+      const payload = verifiedEmails.length > 0 ? { messageIds: verifiedEmails } : {};
 
       const res = await fetch(`${API_BASE_URL}/api/gmail/save?limit=50`, {
         method: 'POST',
@@ -409,21 +419,24 @@ function SettingsContent() {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ selectedMessageIds: verifiedEmails }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Failed to save subscriptions');
+        throw new Error(data?.error || 'Failed to queue candidates');
       }
 
+      refreshReview(version => version + 1);
+      setVerifiedEmails([]);
       setSaveResult({
         saved: data.saved ?? 0,
         skipped: data.skipped ?? 0,
         errors: data.errors ?? 0,
       });
+      setCandidateRefresh((value) => value + 1);
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Failed to save subscriptions';
+        err instanceof Error ? err.message : 'Failed to queue candidates';
       setError(message);
       handleInvalidToken(message);
     } finally {
@@ -512,28 +525,28 @@ function SettingsContent() {
             Email Ingestion
           </h2>
           <p className="text-sm text-gray-400 mt-1">
-            Fetch, parse, and save subscription candidates from Gmail.
+            Fetch emails, then select the messages to review. Nothing is added until you approve it.
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
               onClick={fetchEmails}
-              disabled={busy === 'fetch' || !status?.connected}
+              disabled={!!busy || !status?.connected}
             >
               {busy === 'fetch' ? 'Fetching...' : 'Fetch Emails'}
             </button>
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
               onClick={parseEmails}
-              disabled={busy === 'parse' || !status?.connected}
+              disabled={!!busy || !status?.connected}
             >
               {busy === 'parse' ? 'Parsing...' : 'Parse Emails'}
             </button>
             <button
               className="px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-semibold disabled:opacity-60"
               onClick={saveSubscriptions}
-              disabled={busy === 'save' || !status?.connected}
+              disabled={busy === 'save' || !status?.connected || verifiedEmails.length === 0}
             >
               {busy === 'save' ? 'Saving...' : 'Save Subscriptions'}
             </button>
@@ -542,14 +555,25 @@ function SettingsContent() {
           <div className="mt-4 text-sm text-gray-300 space-y-1">
             <div>Fetched emails: {emails.length}</div>
             <div>Parsed candidates: {parsedCount ?? '-'}</div>
+            {verifiedEmails.length > 0 && (
+              <div className="text-emerald-300">
+                Selected verified emails: {verifiedEmails.length} (will save only checked emails)
+              </div>
+            )}
             {saveResult && (
               <div>
-                Saved: {saveResult.saved} · Skipped: {saveResult.skipped} ·
+                Added to review: {saveResult.saved} · Skipped: {saveResult.skipped} ·
                 Errors: {saveResult.errors}
               </div>
             )}
           </div>
         </div>
+
+        <CandidateReviewList
+          apiBaseUrl={API_BASE_URL}
+          getToken={getToken}
+          refreshKey={candidatesRefreshKey}
+        />
 
         <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
           <h2 className="text-lg font-semibold text-white">
@@ -650,6 +674,14 @@ function SettingsContent() {
             </div>
           )}
         </div>
+
+        {status?.connected && (
+          <CandidateReviewList
+            apiBase={API_BASE_URL}
+            getToken={getToken}
+            refreshKey={candidateRefresh}
+          />
+        )}
 
         {emails.length > 0 && (
           <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
