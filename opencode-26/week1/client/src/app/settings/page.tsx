@@ -14,7 +14,19 @@ type GmailStatus = {
   email?: string;
   connectedAt?: string;
   message?: string;
+  status?: string;
+  needsReconnect?: boolean;
 };
+
+type SyncProgress = {
+  scannedCount: number;
+  newCandidatesCount: number;
+  skippedDuplicatesCount: number;
+  nextPageToken: string | null;
+  daysBack?: number;
+};
+
+const DAYS_BACK_OPTIONS = [30, 90, 180, 365];
 
 type EmailPreview = {
   messageId: string;
@@ -68,6 +80,10 @@ function SettingsContent() {
     skipped: number;
     errors: number;
   } | null>(null);
+  const [daysBack, setDaysBack] = useState<number>(90);
+  const [syncProgress, setSyncProgress] = useState<SyncProgress | null>(null);
+  const [reconnectRequired, setReconnectRequired] = useState(false);
+  const [reconnectMessage, setReconnectMessage] = useState<string | null>(null);
   const [alertRules, setAlertRules] = useState<AlertRules | null>(null);
   const [upcomingAlerts, setUpcomingAlerts] = useState<UpcomingRenewal[]>([]);
   const [alertsMessage, setAlertsMessage] = useState<string | null>(null);
@@ -81,19 +97,30 @@ function SettingsContent() {
       normalized.includes('token is invalid') ||
       normalized.includes('invalid encrypted token') ||
       normalized.includes('unsupported state');
+    const isRevoked =
+      normalized.includes('revoked') ||
+      normalized.includes('reconnect') ||
+      normalized.includes('invalid credentials') ||
+      normalized.includes('invalid_grant') ||
+      normalized.includes('reauth');
 
-    if (isInvalid) {
+    if (isInvalid || isRevoked) {
       setTokenWarning(true);
+      setReconnectRequired(true);
+      setReconnectMessage(
+        message || 'Gmail access was revoked or expired. Please reconnect Gmail.'
+      );
       setStatus({ connected: false });
       setEmails([]);
       setVerifiedEmails([]);
       setParsedCount(null);
       setSaveResult(null);
+      setSyncProgress(null);
       return true;
     }
 
     return false;
-  }, []);
+  }, [setSyncProgress]);
 
   const [statusVersion, refreshStatus] = useState(0);
   const [candidatesRefreshKey, setCandidatesRefreshKey] = useState(0);
@@ -128,7 +155,26 @@ function SettingsContent() {
           email: data.email,
           connectedAt: data.connectedAt,
           message: data.message,
+          status: data.status,
+          needsReconnect: data.needsReconnect,
         });
+
+        if (data.connected) {
+          setReconnectRequired(false);
+          setReconnectMessage(null);
+          setTokenWarning(false);
+        } else if (
+          data.needsReconnect ||
+          data.reconnectRequired ||
+          data.status === 'REVOKED' ||
+          data.code === 'GMAIL_REAUTH_REQUIRED'
+        ) {
+          setReconnectRequired(true);
+          setReconnectMessage(
+            data.message ||
+              'Gmail access was revoked. Please reconnect Gmail to resume syncing.'
+          );
+        }
       } catch (err) {
         if (signal.aborted) return;
         const message =
@@ -314,6 +360,9 @@ function SettingsContent() {
       setVerifiedEmails([]);
       setParsedCount(null);
       setSaveResult(null);
+      setSyncProgress(null);
+      setReconnectRequired(false);
+      setReconnectMessage(null);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to disconnect Gmail';
@@ -333,9 +382,12 @@ function SettingsContent() {
         throw new Error('Sign in to fetch emails.');
       }
 
-      const res = await fetch(`${API_BASE_URL}/api/gmail/emails?limit=20`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await fetch(
+        `${API_BASE_URL}/api/gmail/emails?limit=20&daysBack=${daysBack}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data?.error || 'Failed to fetch emails');
@@ -353,6 +405,102 @@ function SettingsContent() {
     }
   };
 
+  const runGmailSync = async ({
+    pageToken = null,
+    append = false,
+  }: {
+    pageToken?: string | null;
+    append?: boolean;
+  } = {}) => {
+    setError(null);
+    setBusy(append ? 'sync-more' : 'sync');
+    try {
+      const token = await getToken?.();
+      if (!token) {
+        throw new Error('Sign in to sync Gmail.');
+      }
+
+      const payload: { daysBack: number; maxResults: number; pageToken?: string } = {
+        daysBack,
+        maxResults: 20,
+      };
+      if (pageToken) {
+        payload.pageToken = pageToken;
+      }
+
+      const res = await fetch(`${API_BASE_URL}/api/gmail/sync`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      const needsReconnect =
+        res.status === 401 ||
+        data?.needsReconnect === true ||
+        data?.reconnectRequired === true ||
+        data?.code === 'GMAIL_REAUTH_REQUIRED' ||
+        data?.status === 'REVOKED';
+
+      if (needsReconnect) {
+        const message =
+          data?.message ||
+          data?.error ||
+          'Gmail access was revoked or expired. Please reconnect Gmail to continue syncing.';
+        setReconnectRequired(true);
+        setReconnectMessage(message);
+        setTokenWarning(true);
+        setStatus({ connected: false, message });
+        setSyncProgress(null);
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error(data?.error || data?.message || 'Failed to sync Gmail');
+      }
+
+      const nextProgress: SyncProgress = {
+        scannedCount: Number(data?.scannedCount ?? 0),
+        newCandidatesCount: Number(data?.newCandidatesCount ?? 0),
+        skippedDuplicatesCount: Number(data?.skippedDuplicatesCount ?? 0),
+        nextPageToken:
+          typeof data?.nextPageToken === 'string' && data.nextPageToken
+            ? data.nextPageToken
+            : null,
+        daysBack: typeof data?.daysBack === 'number' ? data.daysBack : daysBack,
+      };
+
+      setReconnectRequired(false);
+      setReconnectMessage(null);
+      setTokenWarning(false);
+      setSyncProgress((previous) => {
+        if (!append || !previous) {
+          return nextProgress;
+        }
+        return {
+          ...nextProgress,
+          scannedCount: previous.scannedCount + nextProgress.scannedCount,
+          newCandidatesCount:
+            previous.newCandidatesCount + nextProgress.newCandidatesCount,
+          skippedDuplicatesCount:
+            previous.skippedDuplicatesCount + nextProgress.skippedDuplicatesCount,
+        };
+      });
+      setCandidateRefresh((value) => value + 1);
+      refreshReview((version) => version + 1);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to sync Gmail';
+      setError(message);
+      handleInvalidToken(message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const parseEmails = async () => {
     setError(null);
     setBusy('parse');
@@ -362,14 +510,17 @@ function SettingsContent() {
         throw new Error('Sign in to parse emails.');
       }
 
-      const res = await fetch(`${API_BASE_URL}/api/gmail/parse?limit=50`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({}),
-      });
+      const res = await fetch(
+        `${API_BASE_URL}/api/gmail/parse?limit=50&daysBack=${daysBack}`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({}),
+        }
+      );
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data?.error || 'Failed to parse emails');
@@ -443,9 +594,11 @@ function SettingsContent() {
     }
   };
 
-  const gmailNotice = tokenWarning
-    ? { message: 'Gmail token invalid or expired. Please disconnect and reconnect Gmail.', tone: 'warning' }
-    : gmailNotices.get(gmailState ?? '');
+  const gmailNotice = reconnectRequired
+    ? null
+    : tokenWarning
+      ? { message: 'Gmail token invalid or expired. Please reconnect Gmail.', tone: 'warning' }
+      : gmailNotices.get(gmailState ?? '');
 
   return (
     <DashboardLayout title="Settings" subtitle="Gmail ingestion controls">
@@ -467,6 +620,33 @@ function SettingsContent() {
         {error && (
           <div className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
             {error}
+          </div>
+        )}
+
+        {reconnectRequired && (
+          <div
+            role="alert"
+            data-testid="gmail-reconnect-prompt"
+            className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="font-semibold text-amber-200">
+                  Gmail reconnection required
+                </div>
+                <p className="mt-1 text-amber-100/90">
+                  {reconnectMessage ||
+                    'Gmail access was revoked or expired. Reconnect Gmail to continue syncing.'}
+                </p>
+              </div>
+              <button
+                onClick={connectGmail}
+                disabled={busy === 'connect'}
+                className="px-4 py-2 rounded-lg bg-amber-400 text-black text-sm font-semibold disabled:opacity-60"
+              >
+                {busy === 'connect' ? 'Reconnecting...' : 'Reconnect Gmail'}
+              </button>
+            </div>
           </div>
         )}
 
@@ -549,6 +729,113 @@ function SettingsContent() {
             >
               {busy === 'save' ? 'Saving...' : 'Save Subscriptions'}
             </button>
+          </div>
+
+          <div className="mt-5 rounded-xl border border-white/10 bg-[#0f1319] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Gmail Sync Controls</h3>
+                <p className="text-xs text-gray-400 mt-1">
+                  Scan a bounded date range with cursor pagination and duplicate skipping.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <label htmlFor="gmail-days-back" className="text-sm text-gray-300">
+                Date range
+              </label>
+              <select
+                id="gmail-days-back"
+                value={daysBack}
+                onChange={(e) => {
+                  setDaysBack(Number(e.target.value));
+                  setSyncProgress(null);
+                }}
+                disabled={!!busy}
+                className="px-3 py-2 rounded-lg border border-white/10 bg-[#0b0f14] text-sm text-white disabled:opacity-50"
+              >
+                {DAYS_BACK_OPTIONS.map((days) => (
+                  <option key={days} value={days}>
+                    Last {days} days
+                  </option>
+                ))}
+              </select>
+
+              <button
+                className="px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-semibold disabled:opacity-60"
+                onClick={() => {
+                  void runGmailSync();
+                }}
+                disabled={!!busy || !status?.connected}
+              >
+                {busy === 'sync' ? 'Syncing...' : 'Sync Gmail'}
+              </button>
+
+              <button
+                className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
+                onClick={() => {
+                  if (syncProgress?.nextPageToken) {
+                    void runGmailSync({
+                      pageToken: syncProgress.nextPageToken,
+                      append: true,
+                    });
+                  }
+                }}
+                disabled={
+                  !!busy || !status?.connected || !syncProgress?.nextPageToken
+                }
+              >
+                {busy === 'sync-more' ? 'Loading more...' : 'Load More / Resume'}
+              </button>
+            </div>
+
+            {syncProgress && (
+              <div
+                className="mt-4 rounded-xl border border-white/10 bg-[#0b0f14] p-4"
+                data-testid="sync-progress"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-medium text-white">Sync progress</div>
+                  <div className="text-xs text-gray-400">
+                    {syncProgress.daysBack
+                      ? `Last ${syncProgress.daysBack} days`
+                      : 'Selected date range'}
+                  </div>
+                </div>
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border border-white/10 bg-[#0f1319] px-3 py-2">
+                    <div className="text-xs uppercase tracking-wide text-gray-500">
+                      Scanned
+                    </div>
+                    <div className="mt-1 text-lg font-semibold text-white">
+                      {syncProgress.scannedCount}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#0f1319] px-3 py-2">
+                    <div className="text-xs uppercase tracking-wide text-gray-500">
+                      New candidates
+                    </div>
+                    <div className="mt-1 text-lg font-semibold text-emerald-300">
+                      {syncProgress.newCandidatesCount}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#0f1319] px-3 py-2">
+                    <div className="text-xs uppercase tracking-wide text-gray-500">
+                      Skipped duplicates
+                    </div>
+                    <div className="mt-1 text-lg font-semibold text-amber-300">
+                      {syncProgress.skippedDuplicatesCount}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-3 text-xs text-gray-400">
+                  {syncProgress.nextPageToken
+                    ? 'More messages are available. Use Load More / Resume to continue.'
+                    : 'Reached the end of the selected date range.'}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="mt-4 text-sm text-gray-300 space-y-1">

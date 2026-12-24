@@ -33,6 +33,20 @@ const gmailTokenSchema = new Schema(
             type: Date,
             default: Date.now,
         },
+        status: {
+            type: String,
+            enum: ['CONNECTED', 'REVOKED'],
+            default: 'CONNECTED',
+            index: true,
+        },
+        revokedAt: {
+            type: Date,
+            default: null,
+        },
+        lastError: {
+            type: String,
+            default: null,
+        },
     },
     { timestamps: true }
 );
