@@ -4,6 +4,7 @@ import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
+import GmailSync from '../../components/gmail/GmailSync';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -11,6 +12,7 @@ const API_BASE_URL =
 
 type GmailStatus = {
   connected: boolean;
+  needsReconnect?: boolean;
   email?: string;
   connectedAt?: string;
   message?: string;
@@ -55,7 +57,6 @@ export default function SettingsPage() {
 
 function SettingsContent() {
   const { getToken, userId } = useAuth();
-  const [reviewVersion, refreshReview] = useState(0);
   const gmailState = useSearchParams().get('gmail');
   const [tokenWarning, setTokenWarning] = useState(false);
   const [status, setStatus] = useState<GmailStatus | null>(null);
@@ -75,28 +76,33 @@ function SettingsContent() {
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
 
+  const requireReconnect = useCallback(() => {
+    setTokenWarning(true);
+    setError(null);
+    setStatus((current) => ({ connected: false, needsReconnect: true, email: current?.email }));
+    setEmails([]);
+    setVerifiedEmails([]);
+    setParsedCount(null);
+    setSaveResult(null);
+  }, []);
+
   const handleInvalidToken = useCallback((message: string) => {
     const normalized = message.toLowerCase();
     const isInvalid =
+      normalized.includes('reconnect gmail') ||
       normalized.includes('token is invalid') ||
       normalized.includes('invalid encrypted token') ||
       normalized.includes('unsupported state');
 
     if (isInvalid) {
-      setTokenWarning(true);
-      setStatus({ connected: false });
-      setEmails([]);
-      setVerifiedEmails([]);
-      setParsedCount(null);
-      setSaveResult(null);
+      requireReconnect();
       return true;
     }
 
     return false;
-  }, []);
+  }, [requireReconnect]);
 
   const [statusVersion, refreshStatus] = useState(0);
-  const [candidatesRefreshKey, setCandidatesRefreshKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -125,10 +131,12 @@ function SettingsContent() {
 
         setStatus({
           connected: Boolean(data.connected),
+          needsReconnect: Boolean(data.needsReconnect),
           email: data.email,
           connectedAt: data.connectedAt,
           message: data.message,
         });
+        setTokenWarning(Boolean(data.needsReconnect));
       } catch (err) {
         if (signal.aborted) return;
         const message =
@@ -310,6 +318,7 @@ function SettingsContent() {
       }
 
       setStatus({ connected: false });
+      setTokenWarning(false);
       setEmails([]);
       setVerifiedEmails([]);
       setParsedCount(null);
@@ -410,8 +419,6 @@ function SettingsContent() {
         throw new Error('Sign in to queue candidates.');
       }
 
-      const payload = verifiedEmails.length > 0 ? { messageIds: verifiedEmails } : {};
-
       const res = await fetch(`${API_BASE_URL}/api/gmail/save?limit=50`, {
         method: 'POST',
         headers: {
@@ -425,7 +432,6 @@ function SettingsContent() {
         throw new Error(data?.error || 'Failed to queue candidates');
       }
 
-      refreshReview(version => version + 1);
       setVerifiedEmails([]);
       setSaveResult({
         saved: data.saved ?? 0,
@@ -444,7 +450,7 @@ function SettingsContent() {
   };
 
   const gmailNotice = tokenWarning
-    ? { message: 'Gmail token invalid or expired. Please disconnect and reconnect Gmail.', tone: 'warning' }
+    ? { message: 'Your Gmail access has expired or was revoked. Reconnect Gmail to keep scanning.', tone: 'warning' }
     : gmailNotices.get(gmailState ?? '');
 
   return (
@@ -482,13 +488,13 @@ function SettingsContent() {
               onClick={connectGmail}
               disabled={busy === 'connect'}
             >
-              {busy === 'connect' ? 'Connecting...' : 'Connect Gmail'}
+              {busy === 'connect' ? 'Connecting...' : tokenWarning ? 'Reconnect Gmail' : 'Connect Gmail'}
             </button>
 
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
               onClick={disconnectGmail}
-              disabled={busy === 'disconnect' || !status?.connected}
+              disabled={busy === 'disconnect' || !(status?.connected || status?.needsReconnect)}
             >
               {busy === 'disconnect' ? 'Disconnecting...' : 'Disconnect'}
             </button>
@@ -508,7 +514,7 @@ function SettingsContent() {
           <div className="mt-4 text-sm text-gray-300">
             Status:{' '}
             <span className="font-semibold">
-              {status?.connected ? 'Connected' : 'Not connected'}
+              {status?.connected ? 'Connected' : tokenWarning ? 'Reconnect needed' : 'Not connected'}
             </span>
             {status?.email && (
               <span className="text-gray-400"> · {status.email}</span>
@@ -518,6 +524,17 @@ function SettingsContent() {
             )}
           </div>
         </div>
+
+        {status?.connected && (
+          <GmailSync
+            key={`${userId}:${status.email}`}
+            storageKey={`subsentry:gmail-sync:${userId}:${status.email}`}
+            apiBase={API_BASE_URL}
+            getToken={getToken}
+            onSynced={() => setCandidateRefresh((value) => value + 1)}
+            onReconnect={requireReconnect}
+          />
+        )}
 
         <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
           <h2 className="text-lg font-semibold text-white">
@@ -571,7 +588,7 @@ function SettingsContent() {
         <CandidateReviewList
           apiBase={API_BASE_URL}
           getToken={getToken}
-          refreshKey={candidatesRefreshKey}
+          refreshKey={candidateRefresh}
         />
 
         <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
@@ -673,14 +690,6 @@ function SettingsContent() {
             </div>
           )}
         </div>
-
-        {status?.connected && (
-          <CandidateReviewList
-            apiBase={API_BASE_URL}
-            getToken={getToken}
-            refreshKey={candidateRefresh}
-          />
-        )}
 
         {emails.length > 0 && (
           <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">

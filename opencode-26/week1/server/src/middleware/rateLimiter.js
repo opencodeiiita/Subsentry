@@ -43,7 +43,7 @@ export const gmailAuthLimiter = createLimiter({
   message: 'Too many Gmail connection attempts. Please wait before trying again.',
 });
 
-/** Gmail scans and saves (/emails, /parse, /save): each one calls Google and does heavy work. */
+/** Gmail scans and saves (/emails, /sync, /parse, /save): each one calls Google and does heavy work. */
 export const gmailScanLimiter = createLimiter({
   windowMs: 15 * MINUTE,
   limit: limitFrom('RATE_LIMIT_GMAIL_SCAN_MAX', 20),

@@ -6,6 +6,7 @@ import {
     encryptToken,
     reencryptIfNeeded,
 } from '../config/gmail.config.js';
+import { GmailReconnectError, gmailStatus, isRevoked, isTransient, withBackoff } from './gmailRetry.js';
 
 /**
  * Email Fetcher Service
@@ -22,12 +23,26 @@ const SUBSCRIPTION_KEYWORDS = [
     'billing',
 ];
 
+const METADATA_BATCH_SIZE = 10;
+
 /**
  * Build Gmail search query from keywords
  * Uses OR to match any keyword
  */
-const buildSearchQuery = (keywords = SUBSCRIPTION_KEYWORDS) => {
-    return keywords.map(k => `(${k})`).join(' OR ');
+const buildSearchQuery = (keywords = SUBSCRIPTION_KEYWORDS, daysBack = null) => {
+    const query = keywords.map(k => `(${k})`).join(' OR ');
+    return daysBack ? `(${query}) newer_than:${daysBack}d` : query;
+};
+
+// Keep the record so the account still shows as needing a reconnect after a reload.
+// Matching on the refresh token avoids flagging a connection the user has just renewed.
+export const markNeedsReconnect = ({ _id, refreshToken }) =>
+    GmailToken.updateOne({ _id, refreshToken }, { needsReconnect: true });
+
+const rejectConnection = async (connection, error) => {
+    if (!isRevoked(error)) throw error;
+    await markNeedsReconnect(connection);
+    throw new GmailReconnectError();
 };
 
 /**
@@ -43,20 +58,15 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         throw new Error('Gmail not connected');
     }
 
-    const invalidateToken = async (reason) => {
-        await GmailToken.deleteOne({ userId });
-        throw new Error(reason || 'Stored Gmail token is invalid. Please reconnect Gmail.');
-    };
+    if (gmailToken.needsReconnect) throw new GmailReconnectError();
+    const connection = { _id: gmailToken._id, refreshToken: gmailToken.refreshToken };
 
     // Save both tokens together after refreshing or reading the access token.
     try {
         const refresh = reencryptIfNeeded(gmailToken.refreshToken);
         if (refresh.rotated) gmailToken.refreshToken = refresh.encryptedToken;
     } catch (error) {
-        if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
-            return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
-        }
-        throw error;
+        return rejectConnection(connection, error);
     }
 
     // Check if token is expired (with 5 minute buffer)
@@ -75,12 +85,9 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         let newTokens;
         try {
             // Refresh the token
-            newTokens = await refreshAccessToken(gmailToken.refreshToken);
+            newTokens = await withBackoff(() => refreshAccessToken(gmailToken.refreshToken));
         } catch (error) {
-            if (error?.message?.includes('Invalid encrypted token') || error?.message?.includes('Unsupported state')) {
-                return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
-            }
-            throw error;
+            return rejectConnection(connection, error);
         }
 
         // Update stored token
@@ -101,16 +108,28 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         if (result.rotated) gmailToken.accessToken = result.encryptedToken;
         if (gmailToken.isModified()) await gmailToken.save();
     } catch (error) {
-        if (
-            error?.message?.includes('Invalid encrypted token') ||
-            error?.message?.includes('Unsupported state') ||
-            error?.message?.includes('Failed to decrypt token')
-        ) {
-            return invalidateToken('Stored Gmail token is invalid. Please reconnect Gmail.');
-        }
-        throw error;
+        return rejectConnection(connection, error);
     }
     return { accessToken, gmailToken };
+};
+
+const fetchMetadata = async (accessToken, messages) => {
+    const emails = [];
+    let failedCount = 0;
+
+    for (let i = 0; i < messages.length; i += METADATA_BATCH_SIZE) {
+        const batch = messages.slice(i, i + METADATA_BATCH_SIZE);
+        const results = await Promise.allSettled(
+            batch.map(({ id }) => withBackoff(() => getEmailMetadata(accessToken, id)))
+        );
+        for (const { status, value, reason } of results) {
+            if (status === 'fulfilled') emails.push(value);
+            else if (isTransient(reason) || gmailStatus(reason) === 401) throw reason;
+            else failedCount += 1;
+        }
+    }
+
+    return { emails, failedCount };
 };
 
 /**
@@ -120,70 +139,48 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
  * @param {number} options.maxResults - Max emails to return (default 20)
  * @param {string} options.pageToken - Pagination token
  * @param {string[]} options.keywords - Custom keywords (optional)
+ * @param {number} options.daysBack - Only look at emails from the last N days (optional)
+ * @param {Function} options.findProcessedIds - Returns the message IDs that can be skipped (optional)
  */
 export const fetchTransactionalEmails = async (userId, options = {}) => {
     const {
         maxResults = 20,
         pageToken = null,
-        keywords = SUBSCRIPTION_KEYWORDS
+        keywords = SUBSCRIPTION_KEYWORDS,
+        daysBack = null,
+        findProcessedIds = async () => [],
     } = options;
 
-    // Helper function to perform the search
-    const performSearch = async (forceRefresh = false) => {
-        const { accessToken } = await getValidAccessToken(userId, forceRefresh);
-        const query = buildSearchQuery(keywords);
-        return { accessToken, searchResult: await searchEmails(accessToken, query, maxResults, pageToken) };
-    };
+    const query = buildSearchQuery(keywords, daysBack);
 
-    let accessToken;
-    let searchResult;
-
-    try {
-        // First attempt
-        const result = await performSearch(false);
-        accessToken = result.accessToken;
-        searchResult = result.searchResult;
-    } catch (error) {
-        // If Invalid Credentials, force refresh and retry
-        if (error.message?.includes('Invalid Credentials')) {
-            console.log('[Gmail] Invalid credentials, forcing token refresh and retrying...');
-            const result = await performSearch(true);
-            accessToken = result.accessToken;
-            searchResult = result.searchResult;
-        } else {
-            throw error;
+    const fetchPage = async (forceRefresh = false) => {
+        const { accessToken, gmailToken } = await getValidAccessToken(userId, forceRefresh);
+        try {
+            const page = await withBackoff(() => searchEmails(accessToken, query, maxResults, pageToken));
+            const messages = page.messages ?? [];
+            const processed = new Set(messages.length ? await findProcessedIds(messages.map(({ id }) => id)) : []);
+            const { emails, failedCount } = await fetchMetadata(
+                accessToken,
+                messages.filter(({ id }) => !processed.has(id))
+            );
+            return {
+                emails,
+                nextPageToken: page.nextPageToken ?? null,
+                totalEstimate: page.resultSizeEstimate ?? 0,
+                scannedCount: messages.length,
+                processedCount: processed.size,
+                failedCount,
+            };
+        } catch (error) {
+            if (gmailStatus(error) !== 401) throw error;
+            if (!forceRefresh) return fetchPage(true);
+            await markNeedsReconnect(gmailToken);
+            throw new GmailReconnectError();
         }
-    }
-
-    if (!searchResult.messages || searchResult.messages.length === 0) {
-        return {
-            emails: [],
-            nextPageToken: null,
-            totalEstimate: 0,
-            message: 'No subscription-related emails found',
-        };
-    }
-
-    // Fetch metadata for each email
-    const emails = await Promise.all(
-        searchResult.messages.map(async (msg) => {
-            try {
-                return await getEmailMetadata(accessToken, msg.id);
-            } catch (error) {
-                // Skip emails that fail to fetch
-                return null;
-            }
-        })
-    );
-
-    // Filter out failed fetches
-    const validEmails = emails.filter(email => email !== null);
-
-    return {
-        emails: validEmails,
-        nextPageToken: searchResult.nextPageToken,
-        totalEstimate: searchResult.resultSizeEstimate,
     };
+
+    const result = await fetchPage();
+    return result.scannedCount ? result : { ...result, message: 'No subscription-related emails found' };
 };
 
 export { SUBSCRIPTION_KEYWORDS, buildSearchQuery };
