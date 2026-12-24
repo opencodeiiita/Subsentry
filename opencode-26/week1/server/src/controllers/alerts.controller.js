@@ -2,7 +2,6 @@ import mongoose from 'mongoose';
 import { AlertRule } from '../models/AlertRule.js';
 import { NotificationLog } from '../models/NotificationLog.js';
 import { Subscription } from '../models/Subscription.js';
-import { NotificationLog } from '../models/NotificationLog.js';
 import { SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
 
 /**
