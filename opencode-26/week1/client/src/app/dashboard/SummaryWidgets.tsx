@@ -1,7 +1,7 @@
 'use client';
 
 import { Card } from '@/components/ui/card';
-import { convertCurrency, formatCurrency } from '@/lib/utils';
+import { formatCurrency } from '@/lib/utils';
 import { Calendar, CreditCard, TrendingUp, Zap } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -53,16 +53,17 @@ function useCountUp(target: number, duration = 1000) {
 const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWidgetsProps) => {
   const metrics = useMemo(() => {
     const activeSubscriptions = subscriptions.filter((s) => s.status === 'active');
+
+    // Backend analytics is the source of truth for converted totals. This
+    // fallback only sums subscriptions already denominated in displayCurrency
+    // and never applies client-side exchange rates.
     const monthlySpend = activeSubscriptions.reduce((sum, sub) => {
-      const amountInDisplay = convertCurrency(
-        sub.amount,
-        sub.currency || 'USD',
-        displayCurrency
-      );
-      if (sub.billingCycle === 'monthly') return sum + amountInDisplay;
-      if (sub.billingCycle === 'yearly') return sum + amountInDisplay / 12;
-      if (sub.billingCycle === 'weekly') return sum + amountInDisplay * 4.33;
-      return sum + amountInDisplay;
+      const currency = (sub.currency || 'USD').toUpperCase();
+      if (currency !== displayCurrency.toUpperCase()) return sum;
+      if (sub.billingCycle === 'monthly') return sum + sub.amount;
+      if (sub.billingCycle === 'yearly') return sum + sub.amount / 12;
+      if (sub.billingCycle === 'weekly') return sum + sub.amount * 4.33;
+      return sum + sub.amount;
     }, 0);
 
     const yearlySpend = monthlySpend * 12;
@@ -72,12 +73,8 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWi
     return { monthlySpend, yearlySpend, activeCount, trialCount };
   }, [subscriptions, displayCurrency]);
 
-  const monthlySpend = analytics?.monthlySpend !== undefined
-    ? convertCurrency(analytics.monthlySpend, 'USD', displayCurrency)
-    : metrics.monthlySpend;
-  const yearlySpend = analytics?.yearlySpend !== undefined
-    ? convertCurrency(analytics.yearlySpend, 'USD', displayCurrency)
-    : metrics.yearlySpend;
+  const monthlySpend = analytics?.monthlySpend ?? metrics.monthlySpend;
+  const yearlySpend = analytics?.yearlySpend ?? metrics.yearlySpend;
   const activeCount = analytics?.activeCount ?? metrics.activeCount;
   const trialCount = analytics?.trialCount ?? metrics.trialCount;
 

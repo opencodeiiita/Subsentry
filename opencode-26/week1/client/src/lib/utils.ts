@@ -7,18 +7,22 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export function formatCurrency(amount: number, currency: string = 'USD'): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: currency,
-  }).format(amount);
-}
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const code = (typeof currency === 'string' && currency.trim()
+    ? currency.trim().toUpperCase()
+    : 'USD');
 
-const EXCHANGE_RATES: Record<string, number> = {
-  USD: 1,
-  INR: 83,
-  EUR: 0.92,
-  GBP: 0.78,
-};
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: code,
+    }).format(safeAmount);
+  } catch {
+    // Intl throws for unknown currency codes; fall back to a readable label
+    // instead of crashing or displaying NaN.
+    return `${code} ${safeAmount.toFixed(2)}`;
+  }
+}
 
 export const CURRENCY_OPTIONS = [
   { value: 'USD', label: 'USD ($)' },
@@ -27,16 +31,16 @@ export const CURRENCY_OPTIONS = [
   { value: 'GBP', label: 'GBP (Pound)' },
 ];
 
-export function convertCurrency(
-  amount: number,
-  fromCurrency: string = 'USD',
-  toCurrency: string = 'USD'
-): number {
-  if (fromCurrency === toCurrency) return amount;
-  const fromRate = EXCHANGE_RATES[fromCurrency] ?? 1;
-  const toRate = EXCHANGE_RATES[toCurrency] ?? 1;
-  const usdAmount = amount / fromRate;
-  return usdAmount * toRate;
+export function formatRateDate(rateTimestamp?: string | null): string | null {
+  if (!rateTimestamp) return null;
+  const date = new Date(rateTimestamp);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
 }
 
 export function formatDate(date: string | Date): string {
