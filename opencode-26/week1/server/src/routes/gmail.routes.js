@@ -6,6 +6,7 @@ import {
     getStatus,
     disconnect,
     fetchEmails,
+    syncEmails,
     parseEmailsEndpoint,
     saveSubscriptions,
     getCandidates,
@@ -42,6 +43,10 @@ router.post('/disconnect', disconnect);
 
 // Fetch transactional emails
 router.get('/emails', fetchEmails);
+
+// Incremental sync with date range, pagination, progress & safe retries
+router.get('/sync', syncEmails);
+router.post('/sync', syncEmails);
 
 // Parse emails for subscription data
 router.post('/parse', parseEmailsEndpoint);

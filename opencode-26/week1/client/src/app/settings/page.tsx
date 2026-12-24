@@ -39,6 +39,31 @@ type UpcomingRenewal = {
   currency?: string;
 };
 
+type SyncProgress = {
+  daysBack: number;
+  maxResults: number;
+  nextPageToken: string | null;
+  resumeToken: string | null;
+  totalEstimate: number;
+  scannedCount: number;
+  newCandidatesCount: number;
+  skippedDuplicatesCount: number;
+  lowConfidenceCount: number;
+  errorsCount: number;
+  pagesLoaded: number;
+  lastError: string | null;
+  retryAfter: number | null;
+};
+
+const SYNC_RANGE_OPTIONS = [
+  { value: 30, label: 'Last 30 days' },
+  { value: 90, label: 'Last 90 days' },
+  { value: 180, label: 'Last 180 days' },
+  { value: 365, label: 'Last 365 days' },
+];
+
+const SYNC_BATCH_OPTIONS = [10, 20, 50];
+
 const gmailNotices = new Map([
   ['success', { message: 'Gmail connected successfully.', tone: 'success' }],
   ['denied', { message: 'Gmail access was denied.', tone: 'error' }],
@@ -74,21 +99,28 @@ function SettingsContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
+  const [daysBack, setDaysBack] = useState(90);
+  const [syncLimit, setSyncLimit] = useState(20);
+  const [syncProgress, setSyncProgress] = useState<SyncProgress | null>(null);
 
-  const handleInvalidToken = useCallback((message: string) => {
+  const handleInvalidToken = useCallback((message: string, needsReconnect = false) => {
     const normalized = message.toLowerCase();
     const isInvalid =
+      needsReconnect ||
       normalized.includes('token is invalid') ||
       normalized.includes('invalid encrypted token') ||
-      normalized.includes('unsupported state');
+      normalized.includes('unsupported state') ||
+      normalized.includes('revoked') ||
+      normalized.includes('please reconnect');
 
     if (isInvalid) {
       setTokenWarning(true);
-      setStatus({ connected: false });
+      setStatus({ connected: false, message: 'Gmail access was revoked or expired. Please reconnect.' });
       setEmails([]);
       setVerifiedEmails([]);
       setParsedCount(null);
       setSaveResult(null);
+      setSyncProgress(null);
       return true;
     }
 
@@ -324,6 +356,102 @@ function SettingsContent() {
     }
   };
 
+  const syncGmail = async (pageToken: string | null = null) => {
+    const isResume = Boolean(pageToken);
+    setError(null);
+    setBusy(isResume ? 'sync-more' : 'sync');
+    try {
+      const token = await getToken?.();
+      if (!token) {
+        throw new Error('Sign in to sync Gmail.');
+      }
+
+      const res = await fetch(`${API_BASE_URL}/api/gmail/sync`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          daysBack,
+          maxResults: syncLimit,
+          ...(pageToken ? { pageToken } : {}),
+        }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        const message = data?.error || 'Failed to sync Gmail messages';
+        if (res.status === 401 || data?.needsReconnect || data?.code === 'GMAIL_TOKEN_REVOKED') {
+          handleInvalidToken(message, true);
+          setError(message);
+          return;
+        }
+
+        if (res.status === 429) {
+          setSyncProgress((prev) => ({
+            daysBack,
+            maxResults: syncLimit,
+            nextPageToken: prev?.nextPageToken ?? pageToken,
+            resumeToken: pageToken ?? prev?.nextPageToken ?? null,
+            totalEstimate: prev?.totalEstimate ?? 0,
+            scannedCount: prev?.scannedCount ?? 0,
+            newCandidatesCount: prev?.newCandidatesCount ?? 0,
+            skippedDuplicatesCount: prev?.skippedDuplicatesCount ?? 0,
+            lowConfidenceCount: prev?.lowConfidenceCount ?? 0,
+            errorsCount: prev?.errorsCount ?? 0,
+            pagesLoaded: prev?.pagesLoaded ?? 0,
+            lastError: message,
+            retryAfter: data?.retryAfter ?? 60,
+          }));
+        }
+
+        throw new Error(message);
+      }
+
+      const nextEmails: EmailPreview[] = Array.isArray(data.emails) ? data.emails : [];
+      setEmails((prev) => {
+        if (!isResume) return nextEmails;
+        const seen = new Set(prev.map((item) => item.messageId));
+        return [...prev, ...nextEmails.filter((item) => !seen.has(item.messageId))];
+      });
+
+      setSyncProgress((prev) => ({
+        daysBack: data.daysBack ?? daysBack,
+        maxResults: data.maxResults ?? syncLimit,
+        nextPageToken: data.nextPageToken ?? null,
+        resumeToken: null,
+        totalEstimate: Math.max(
+          data.totalEstimate ?? 0,
+          (isResume ? prev?.scannedCount ?? 0 : 0) + (data.scannedCount ?? 0)
+        ),
+        scannedCount: (isResume ? prev?.scannedCount ?? 0 : 0) + (data.scannedCount ?? 0),
+        newCandidatesCount:
+          (isResume ? prev?.newCandidatesCount ?? 0 : 0) + (data.newCandidatesCount ?? 0),
+        skippedDuplicatesCount:
+          (isResume ? prev?.skippedDuplicatesCount ?? 0 : 0) +
+          (data.skippedDuplicatesCount ?? 0),
+        lowConfidenceCount:
+          (isResume ? prev?.lowConfidenceCount ?? 0 : 0) + (data.lowConfidenceCount ?? 0),
+        errorsCount: (isResume ? prev?.errorsCount ?? 0 : 0) + (data.errorsCount ?? 0),
+        pagesLoaded: (isResume ? prev?.pagesLoaded ?? 0 : 0) + 1,
+        lastError: null,
+        retryAfter: null,
+      }));
+
+      refreshReview((version) => version + 1);
+      setCandidatesRefreshKey((value) => value + 1);
+      setCandidateRefresh((value) => value + 1);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to sync Gmail messages';
+      setError(message);
+      handleInvalidToken(message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const fetchEmails = async () => {
     setError(null);
     setBusy('fetch');
@@ -524,10 +652,129 @@ function SettingsContent() {
             Email Ingestion
           </h2>
           <p className="text-sm text-gray-400 mt-1">
-            Fetch emails, then select the messages to review. Nothing is added until you approve it.
+            Sync incrementally by date range with safe retries, or fetch emails manually to review. Nothing is added until you approve it.
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
+            <label className="text-xs text-gray-400" htmlFor="gmail-sync-range">
+              Range
+            </label>
+            <select
+              id="gmail-sync-range"
+              value={daysBack}
+              onChange={(e) => setDaysBack(Number(e.target.value))}
+              disabled={Boolean(busy) || !status?.connected}
+              className="px-3 py-2 rounded-lg border border-white/15 bg-[#0f1319] text-sm text-white disabled:opacity-50"
+            >
+              {SYNC_RANGE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+
+            <label className="text-xs text-gray-400" htmlFor="gmail-sync-batch">
+              Batch
+            </label>
+            <select
+              id="gmail-sync-batch"
+              value={syncLimit}
+              onChange={(e) => setSyncLimit(Number(e.target.value))}
+              disabled={Boolean(busy) || !status?.connected}
+              className="px-3 py-2 rounded-lg border border-white/15 bg-[#0f1319] text-sm text-white disabled:opacity-50"
+            >
+              {SYNC_BATCH_OPTIONS.map((size) => (
+                <option key={size} value={size}>
+                  {size} emails
+                </option>
+              ))}
+            </select>
+
+            <button
+              className="px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-semibold disabled:opacity-60"
+              onClick={() => void syncGmail(null)}
+              disabled={Boolean(busy) || !status?.connected}
+            >
+              {busy === 'sync' ? 'Syncing...' : 'Sync Emails'}
+            </button>
+
+            {(syncProgress?.nextPageToken || syncProgress?.resumeToken) && (
+              <button
+                className="px-4 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 text-sm font-medium disabled:opacity-60"
+                onClick={() =>
+                  void syncGmail(syncProgress.resumeToken ?? syncProgress.nextPageToken)
+                }
+                disabled={Boolean(busy) || !status?.connected}
+              >
+                {busy === 'sync-more'
+                  ? 'Loading more...'
+                  : syncProgress.lastError
+                    ? 'Resume Sync'
+                    : 'Load More'}
+              </button>
+            )}
+          </div>
+
+          {syncProgress && (
+            <div className="mt-4 rounded-xl border border-white/10 bg-[#0f1319] p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-300">
+                <span>
+                  Synced page{syncProgress.pagesLoaded === 1 ? '' : 's'}:{' '}
+                  <strong className="text-white">{syncProgress.pagesLoaded}</strong> · Window:{' '}
+                  <strong className="text-white">Last {syncProgress.daysBack} days</strong>
+                </span>
+                <span>
+                  {syncProgress.scannedCount}
+                  {syncProgress.totalEstimate > 0 ? ` / ~${syncProgress.totalEstimate}` : ''}{' '}
+                  scanned
+                </span>
+              </div>
+
+              {syncProgress.totalEstimate > 0 && (
+                <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-300"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round((syncProgress.scannedCount / syncProgress.totalEstimate) * 100)
+                      )}%`,
+                    }}
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-3 text-xs text-gray-300">
+                <span>
+                  New candidates:{' '}
+                  <strong className="text-emerald-300">{syncProgress.newCandidatesCount}</strong>
+                </span>
+                <span>
+                  Skipped duplicates:{' '}
+                  <strong className="text-gray-200">{syncProgress.skippedDuplicatesCount}</strong>
+                </span>
+                <span>
+                  Low confidence:{' '}
+                  <strong className="text-gray-400">{syncProgress.lowConfidenceCount}</strong>
+                </span>
+                {syncProgress.errorsCount > 0 && (
+                  <span>
+                    Errors:{' '}
+                    <strong className="text-red-300">{syncProgress.errorsCount}</strong>
+                  </span>
+                )}
+              </div>
+
+              {syncProgress.lastError && (
+                <div className="text-xs text-amber-200">
+                  {syncProgress.lastError}
+                  {syncProgress.retryAfter ? ` (Retry in ~${syncProgress.retryAfter}s)` : ''}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="mt-4 pt-4 border-t border-white/10 flex flex-wrap items-center gap-3">
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
               onClick={fetchEmails}
@@ -543,11 +790,11 @@ function SettingsContent() {
               {busy === 'parse' ? 'Parsing...' : 'Parse Emails'}
             </button>
             <button
-              className="px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-semibold disabled:opacity-60"
+              className="px-4 py-2 rounded-lg border border-emerald-500/40 text-emerald-200 text-sm font-semibold disabled:opacity-60"
               onClick={stageSelected}
               disabled={busy === 'save' || !status?.connected || verifiedEmails.length === 0}
             >
-              {busy === 'save' ? 'Saving...' : 'Save Subscriptions'}
+              {busy === 'save' ? 'Saving...' : 'Stage Selected'}
             </button>
           </div>
 

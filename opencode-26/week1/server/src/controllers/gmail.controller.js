@@ -9,7 +9,13 @@ import {
     decryptToken,
     generateState,
 } from '../config/gmail.config.js';
-import { fetchTransactionalEmails } from '../services/emailFetcher.js';
+import {
+    fetchTransactionalEmails,
+    GmailAuthRevokedError,
+    GmailRateLimitError,
+    isRevokedTokenError,
+    normalizeDaysBack,
+} from '../services/emailFetcher.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
 import {
     approveCandidate, CandidateReviewError, listCandidates, rejectCandidate,
@@ -315,15 +321,19 @@ export const fetchEmails = async (req, res) => {
         }
 
         // Parse query parameters
-        const maxResults = Math.min(parseInt(req.query.limit) || 20, 100);
-        const pageToken = req.query.pageToken || null;
+        const maxResults = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
+        const pageToken = typeof req.query.pageToken === 'string' && req.query.pageToken.trim()
+            ? req.query.pageToken.trim()
+            : null;
+        const daysBack = normalizeDaysBack(req.query.daysBack);
         const keywords = req.query.keywords
-            ? req.query.keywords.split(',').map(k => k.trim())
+            ? req.query.keywords.split(',').map(k => k.trim()).filter(Boolean)
             : undefined;
 
         const result = await fetchTransactionalEmails(req.user.id, {
             maxResults,
             pageToken,
+            daysBack,
             keywords,
         });
 
@@ -332,6 +342,22 @@ export const fetchEmails = async (req, res) => {
             ...result,
         });
     } catch (error) {
+        if (error?.status === 400) {
+            return res.status(400).json({
+                success: false,
+                error: error.message,
+            });
+        }
+
+        if (error instanceof GmailAuthRevokedError || isRevokedTokenError(error)) {
+            return res.status(401).json({
+                success: false,
+                code: 'GMAIL_TOKEN_REVOKED',
+                needsReconnect: true,
+                error: error.message || 'Gmail access was revoked or expired. Please reconnect your Gmail account.',
+            });
+        }
+
         // Handle specific error cases
         if (error.message === 'Gmail not connected') {
             return res.status(400).json({
@@ -341,17 +367,120 @@ export const fetchEmails = async (req, res) => {
         }
 
         // Handle rate limiting
-        if (error.code === 429 || error.message?.includes('Rate Limit')) {
+        if (error instanceof GmailRateLimitError || error.code === 429 || error.message?.includes('Rate Limit')) {
             return res.status(429).json({
                 success: false,
+                code: 'GMAIL_RATE_LIMITED',
                 error: 'Rate limit exceeded. Please try again later.',
-                retryAfter: 60,
+                retryAfter: error.retryAfter || 60,
             });
         }
 
         res.status(500).json({
             success: false,
             error: 'Failed to fetch emails',
+        });
+    }
+};
+
+/**
+ * Sync emails incrementally by date range and cursor pagination.
+ * Stages parsed candidates idempotently and returns progress metadata.
+ * GET / POST /api/gmail/sync
+ */
+export const syncEmails = async (req, res) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+            });
+        }
+
+        const source = req.method === 'POST' ? { ...req.query, ...(req.body || {}) } : req.query;
+
+        const maxResults = Math.min(Math.max(parseInt(source.maxResults ?? source.limit, 10) || 20, 1), 100);
+        const pageToken = typeof source.pageToken === 'string' && source.pageToken.trim()
+            ? source.pageToken.trim()
+            : null;
+        const daysBack = normalizeDaysBack(source.daysBack);
+        const keywords = Array.isArray(source.keywords)
+            ? source.keywords
+            : typeof source.keywords === 'string' && source.keywords.trim()
+                ? source.keywords.split(',').map((k) => k.trim()).filter(Boolean)
+                : undefined;
+
+        const fetchResult = await fetchTransactionalEmails(req.user.id, {
+            maxResults,
+            pageToken,
+            daysBack,
+            keywords,
+        });
+
+        const emails = Array.isArray(fetchResult.emails) ? fetchResult.emails : [];
+        let stageResult = { saved: 0, skipped: 0, lowConfidence: 0, errors: 0 };
+
+        if (emails.length > 0) {
+            const parsed = parseEmailsService(emails);
+            // Keep renewalDate null until the user confirms it during candidate review
+            for (const item of parsed) {
+                if (item.extractedData) item.extractedData.renewalDate = null;
+            }
+            stageResult = await saveCandidates(parsed, req.user.id);
+        }
+
+        return res.json({
+            success: true,
+            daysBack: fetchResult.daysBack,
+            maxResults,
+            nextPageToken: fetchResult.nextPageToken || null,
+            hasMore: Boolean(fetchResult.nextPageToken),
+            totalEstimate: fetchResult.totalEstimate || 0,
+            scannedCount: fetchResult.scannedCount ?? emails.length,
+            newCandidatesCount: stageResult.saved ?? 0,
+            skippedDuplicatesCount: stageResult.skipped ?? 0,
+            lowConfidenceCount: stageResult.lowConfidence ?? 0,
+            errorsCount: stageResult.errors ?? 0,
+            failedMetadataCount: fetchResult.failedCount ?? 0,
+            emails,
+        });
+    } catch (error) {
+        if (error?.status === 400) {
+            return res.status(400).json({
+                success: false,
+                error: error.message,
+            });
+        }
+
+        if (error instanceof GmailAuthRevokedError || isRevokedTokenError(error)) {
+            return res.status(401).json({
+                success: false,
+                code: 'GMAIL_TOKEN_REVOKED',
+                needsReconnect: true,
+                error: error.message || 'Gmail access was revoked or expired. Please reconnect your Gmail account.',
+            });
+        }
+
+        if (error.message === 'Gmail not connected') {
+            return res.status(400).json({
+                success: false,
+                error: 'Gmail not connected. Please connect your Gmail first.',
+            });
+        }
+
+        if (error instanceof GmailRateLimitError || error.code === 429 || error.message?.includes('Rate Limit')) {
+            return res.status(429).json({
+                success: false,
+                code: 'GMAIL_RATE_LIMITED',
+                error: 'Gmail rate limit reached. Please retry or resume from the last page.',
+                retryAfter: error.retryAfter || 60,
+            });
+        }
+
+        console.error('[Gmail Sync] ERROR:', error.message);
+        return res.status(500).json({
+            success: false,
+            error: 'Failed to sync Gmail messages',
         });
     }
 };

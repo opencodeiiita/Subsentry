@@ -10,7 +10,6 @@ import {
     SUBSCRIPTION_STATUS,
     SUBSCRIPTION_CATEGORIES,
 } from '../constants/subscription.constants.js';
-import { validateSubscriptionInput } from '../validators/subscription.validator.js';
 
 /**
  * Subscription Saver Service
