@@ -6,37 +6,128 @@ export function cn(...inputs: ClassValue[]) {
   return clsx(inputs);
 }
 
-export function formatCurrency(amount: number, currency: string = 'USD'): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: currency,
-  }).format(amount);
-}
+export const FX_RATE_TIMESTAMP = '2026-12-23T00:00:00.000Z';
 
-const EXCHANGE_RATES: Record<string, number> = {
+const DEFAULT_EXCHANGE_RATES: Record<string, number> = {
   USD: 1,
   INR: 83,
   EUR: 0.92,
   GBP: 0.78,
+  CAD: 1.38,
+  AUD: 1.54,
+  JPY: 155,
+  SGD: 1.34,
 };
 
 export const CURRENCY_OPTIONS = [
   { value: 'USD', label: 'USD ($)' },
-  { value: 'INR', label: 'INR (Rs)' },
-  { value: 'EUR', label: 'EUR (Euro)' },
-  { value: 'GBP', label: 'GBP (Pound)' },
+  { value: 'INR', label: 'INR (₹)' },
+  { value: 'EUR', label: 'EUR (€)' },
+  { value: 'GBP', label: 'GBP (£)' },
+  { value: 'CAD', label: 'CAD (C$)' },
+  { value: 'AUD', label: 'AUD (A$)' },
+  { value: 'JPY', label: 'JPY (¥)' },
+  { value: 'SGD', label: 'SGD (S$)' },
 ];
+
+export function normalizeCurrencyCode(
+  currency: string | undefined | null,
+  rates: Record<string, number> = DEFAULT_EXCHANGE_RATES
+): { code: string; isSupported: boolean } {
+  const code = typeof currency === 'string' && currency.trim()
+    ? currency.trim().toUpperCase()
+    : 'USD';
+  const isSupported =
+    Object.prototype.hasOwnProperty.call(rates, code) && rates[code] > 0;
+  return { code, isSupported };
+}
+
+export function formatCurrency(amount: number, currency: string = 'USD'): string {
+  const safeAmount = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+  const code = typeof currency === 'string' && currency.trim()
+    ? currency.trim().toUpperCase()
+    : 'USD';
+
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: code,
+    }).format(safeAmount);
+  } catch {
+    return `${code} ${safeAmount.toFixed(2)}`;
+  }
+}
+
+export function convertCurrencyWithMeta(
+  amount: number,
+  fromCurrency: string = 'USD',
+  toCurrency: string = 'USD',
+  rates: Record<string, number> = DEFAULT_EXCHANGE_RATES
+): {
+  amount: number;
+  converted: boolean;
+  isSupported: boolean;
+  fromCurrency: string;
+  toCurrency: string;
+  warning: string | null;
+} {
+  const safeAmount = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+  const from = normalizeCurrencyCode(fromCurrency, rates);
+  const to = normalizeCurrencyCode(toCurrency, rates);
+
+  if (from.code === to.code && from.isSupported && to.isSupported) {
+    return {
+      amount: safeAmount,
+      converted: false,
+      isSupported: true,
+      fromCurrency: from.code,
+      toCurrency: to.code,
+      warning: null,
+    };
+  }
+
+  if (!from.isSupported || !to.isSupported) {
+    const missing = !from.isSupported ? from.code : to.code;
+    return {
+      amount: safeAmount,
+      converted: false,
+      isSupported: false,
+      fromCurrency: from.code,
+      toCurrency: to.code,
+      warning: `Unsupported currency: ${missing}`,
+    };
+  }
+
+  const usdAmount = safeAmount / rates[from.code];
+  return {
+    amount: usdAmount * rates[to.code],
+    converted: true,
+    isSupported: true,
+    fromCurrency: from.code,
+    toCurrency: to.code,
+    warning: null,
+  };
+}
 
 export function convertCurrency(
   amount: number,
   fromCurrency: string = 'USD',
-  toCurrency: string = 'USD'
+  toCurrency: string = 'USD',
+  rates?: Record<string, number>
 ): number {
-  if (fromCurrency === toCurrency) return amount;
-  const fromRate = EXCHANGE_RATES[fromCurrency] ?? 1;
-  const toRate = EXCHANGE_RATES[toCurrency] ?? 1;
-  const usdAmount = amount / fromRate;
-  return usdAmount * toRate;
+  return convertCurrencyWithMeta(amount, fromCurrency, toCurrency, rates).amount;
+}
+
+export function formatRateDate(isoDate?: string | null): string {
+  if (!isoDate) return 'Unknown date';
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return 'Unknown date';
+  return parsed.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
 }
 
 export function formatDate(date: string | Date): string {

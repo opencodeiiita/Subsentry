@@ -5,13 +5,13 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   CURRENCY_OPTIONS,
-  convertCurrency,
   formatCurrency,
+  formatRateDate,
   getCategoryColor,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { MotionConfig } from 'framer-motion';
-import { Activity, BarChart3, TrendingUp } from 'lucide-react';
+import { Activity, AlertTriangle, BarChart3, Globe2, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
@@ -24,12 +24,42 @@ type Overview = {
   yearlySpend: number;
   activeCount: number;
   trialCount: number;
+  currency?: string;
+  hasMixedCurrencies?: boolean;
+  isEstimated?: boolean;
+  rateTimestamp?: string;
+  rateSource?: string;
+  unsupportedCurrencies?: string[];
+};
+
+type CurrencyBucket = {
+  currency: string;
+  monthlyTotal: number;
+  yearlyTotal: number;
+  convertedMonthlyTotal: number;
+  convertedYearlyTotal: number;
+  count: number;
+  isSupported: boolean;
+};
+
+type FxMetadata = {
+  baseCurrency: string;
+  displayCurrency: string;
+  requestedDisplayCurrency?: string;
+  unsupportedDisplayCurrency?: string | null;
+  unsupportedCurrencies?: string[];
+  hasMixedCurrencies: boolean;
+  isEstimated: boolean;
+  source: string;
+  rateTimestamp: string;
 };
 
 type CategoryBreakdown = {
   category: string;
+  count?: number;
   spend: number;
   percentage: number;
+  hasMixedCurrencies?: boolean;
 };
 
 type TrendPoint = {
@@ -40,75 +70,93 @@ type TrendPoint = {
 export default function AnalyticsPage() {
   const { getToken } = useAuth();
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [byCurrency, setByCurrency] = useState<CurrencyBucket[]>([]);
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
   const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
+  const [fx, setFx] = useState<FxMetadata | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
+
     const fetchAnalytics = async () => {
       setError(null);
       setIsLoading(true);
       try {
         const token = await getToken?.();
+        if (controller.signal.aborted) return;
         if (!token) {
           setError('Authentication required');
           return;
         }
 
-        const res = await fetch(`${API_BASE_URL}/api/analytics/overview`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const res = await fetch(
+          `${API_BASE_URL}/api/analytics/overview?displayCurrency=${encodeURIComponent(displayCurrency)}`,
+          {
+            signal: controller.signal,
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
         const data = await res.json();
+        if (controller.signal.aborted) return;
         if (!res.ok) {
           throw new Error(data?.message || 'Failed to fetch analytics');
         }
 
         setOverview(data.overview ?? null);
+        setByCurrency(Array.isArray(data.byCurrency) ? data.byCurrency : []);
         setCategories(Array.isArray(data.categories) ? data.categories : []);
         setTrendSeries(Array.isArray(data.trendSeries) ? data.trendSeries : []);
+        setFx(data.fx ?? null);
       } catch (err) {
+        if (controller.signal.aborted) return;
         const message =
           err instanceof Error ? err.message : 'Failed to fetch analytics';
         setError(message);
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
       }
     };
 
-    fetchAnalytics();
-  }, [getToken]);
+    void fetchAnalytics();
+    return () => controller.abort();
+  }, [getToken, displayCurrency]);
 
-  const convertedOverview = useMemo(() => {
-    if (!overview) return null;
-    return {
-      ...overview,
-      monthlySpend: convertCurrency(
-        overview.monthlySpend ?? 0,
-        'USD',
-        displayCurrency
-      ),
-      yearlySpend: convertCurrency(
-        overview.yearlySpend ?? 0,
-        'USD',
-        displayCurrency
-      ),
-    };
-  }, [overview, displayCurrency]);
+  const activeCurrency = overview?.currency || fx?.displayCurrency || displayCurrency;
+  const showEstimatedBadge = Boolean(
+    overview?.hasMixedCurrencies && (overview?.isEstimated || fx?.isEstimated)
+  );
+  const unsupportedCurrencies = overview?.unsupportedCurrencies ?? fx?.unsupportedCurrencies ?? [];
 
   const maxTrend = useMemo(() => {
     return trendSeries.reduce((max, point) => Math.max(max, point.amount), 0);
   }, [trendSeries]);
 
-  // The API returns six zero-valued months even when there are no subscriptions.
   const hasTrend = trendSeries.length > 0 && (categories.length > 0 || maxTrend > 0);
-
   const isEmpty = !isLoading && !error && categories.length === 0 && !hasTrend;
 
   return (
     <DashboardLayout title="Analytics" subtitle="Spend trends and category insights">
-      <div className="flex items-center justify-end mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {showEstimatedBadge && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-200">
+              <Globe2 className="w-3.5 h-3.5" />
+              Estimated conversion · {activeCurrency} · Rates as of{' '}
+              {formatRateDate(overview?.rateTimestamp || fx?.rateTimestamp)}
+            </span>
+          )}
+          {!showEstimatedBadge && !isLoading && byCurrency.length > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200">
+              Native {activeCurrency} totals
+            </span>
+          )}
+        </div>
+
         <select
           aria-label="Display currency"
           value={displayCurrency}
@@ -123,6 +171,16 @@ export default function AnalyticsPage() {
         </select>
       </div>
 
+      {unsupportedCurrencies.length > 0 && (
+        <div className="mb-4 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+          <span>
+            Some subscriptions use unsupported currency codes (
+            {unsupportedCurrencies.join(', ')}). Their raw numeric amounts were preserved without conversion.
+          </span>
+        </div>
+      )}
+
       {error && (
         <div role="alert" className="mb-6 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
           {error}
@@ -133,6 +191,7 @@ export default function AnalyticsPage() {
         {isLoading && 'Loading analytics...'}
         {isEmpty && 'No analytics data yet.'}
       </span>
+
       {!error && (
         <MotionConfig reducedMotion="user">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
@@ -144,13 +203,19 @@ export default function AnalyticsPage() {
               <div className="text-2xl font-semibold text-white mt-3">
                 {isLoading ? (
                   <Skeleton className="h-8 w-28" />
-                ) : convertedOverview ? (
-                  formatCurrency(convertedOverview.monthlySpend, displayCurrency)
+                ) : overview ? (
+                  formatCurrency(overview.monthlySpend, activeCurrency)
                 ) : (
                   '--'
                 )}
               </div>
+              {!isLoading && overview?.hasMixedCurrencies && (
+                <div className="mt-1 text-[11px] text-amber-300/90">
+                  Converted to {activeCurrency}
+                </div>
+              )}
             </Card>
+
             <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
               <div className="flex items-center justify-between text-sm text-gray-400">
                 Yearly Spend
@@ -159,13 +224,19 @@ export default function AnalyticsPage() {
               <div className="text-2xl font-semibold text-white mt-3">
                 {isLoading ? (
                   <Skeleton className="h-8 w-28" />
-                ) : convertedOverview ? (
-                  formatCurrency(convertedOverview.yearlySpend, displayCurrency)
+                ) : overview ? (
+                  formatCurrency(overview.yearlySpend, activeCurrency)
                 ) : (
                   '--'
                 )}
               </div>
+              {!isLoading && overview?.hasMixedCurrencies && (
+                <div className="mt-1 text-[11px] text-amber-300/90">
+                  Converted to {activeCurrency}
+                </div>
+              )}
             </Card>
+
             <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
               <div className="flex items-center justify-between text-sm text-gray-400">
                 Active Subscriptions
@@ -175,10 +246,11 @@ export default function AnalyticsPage() {
                 {isLoading ? (
                   <Skeleton className="h-8 w-12" />
                 ) : (
-                  convertedOverview?.activeCount ?? '--'
+                  overview?.activeCount ?? '--'
                 )}
               </div>
             </Card>
+
             <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
               <div className="flex items-center justify-between text-sm text-gray-400">
                 Trials
@@ -188,11 +260,62 @@ export default function AnalyticsPage() {
                 {isLoading ? (
                   <Skeleton className="h-8 w-12" />
                 ) : (
-                  convertedOverview?.trialCount ?? '--'
+                  overview?.trialCount ?? '--'
                 )}
               </div>
             </Card>
           </div>
+
+          {!isLoading && byCurrency.length > 0 && (
+            <Card className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] mb-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h3 className="text-lg font-semibold text-white">
+                  Totals by Native Currency
+                </h3>
+                <span className="text-xs text-gray-400">
+                  Exact original totals preserved without cross-currency rounding loss
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {byCurrency.map((bucket) => (
+                  <div
+                    key={bucket.currency}
+                    className={`rounded-xl border p-4 ${
+                      bucket.isSupported
+                        ? 'border-[#262626] bg-[#141414]'
+                        : 'border-amber-500/40 bg-amber-500/10'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-white">
+                        {bucket.currency}
+                      </span>
+                      <span className="text-xs text-gray-400">
+                        {bucket.count} sub{bucket.count === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <div className="mt-2 text-lg font-semibold text-white">
+                      {formatCurrency(bucket.monthlyTotal, bucket.currency)}
+                      <span className="text-xs font-normal text-gray-400"> /mo</span>
+                    </div>
+                    <div className="text-xs text-gray-400 mt-0.5">
+                      {formatCurrency(bucket.yearlyTotal, bucket.currency)} /yr
+                    </div>
+                    {bucket.currency !== activeCurrency && bucket.isSupported && (
+                      <div className="mt-2 text-[11px] text-amber-300/90">
+                        ≈ {formatCurrency(bucket.convertedMonthlyTotal, activeCurrency)} /mo
+                      </div>
+                    )}
+                    {!bucket.isSupported && (
+                      <div className="mt-2 text-[11px] text-amber-300">
+                        Unsupported rate — raw value kept
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {!isLoading && categories.length === 0 ? (
@@ -213,7 +336,7 @@ export default function AnalyticsPage() {
             ) : (
               <Card className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
                 <h3 className="text-lg font-semibold text-white mb-4">
-                  Top Categories
+                  Top Categories ({activeCurrency})
                 </h3>
                 {isLoading ? (
                   <div className="min-h-40 space-y-4" aria-hidden="true">
@@ -236,12 +359,16 @@ export default function AnalyticsPage() {
                       return (
                         <div key={cat.category} className="space-y-2">
                           <div className="flex items-center justify-between text-sm text-gray-300">
-                            <span className="capitalize">{cat.category}</span>
-                            <span className="text-gray-400">
-                              {formatCurrency(
-                                convertCurrency(cat.spend, 'USD', displayCurrency),
-                                displayCurrency
+                            <span className="capitalize flex items-center gap-2">
+                              {cat.category}
+                              {cat.hasMixedCurrencies && (
+                                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                  mixed
+                                </span>
                               )}
+                            </span>
+                            <span className="text-gray-400">
+                              {formatCurrency(cat.spend, activeCurrency)}
                             </span>
                           </div>
                           <div className="h-2 w-full rounded-full bg-[#1b1b1b] overflow-hidden">
@@ -271,7 +398,7 @@ export default function AnalyticsPage() {
             ) : (
               <Card className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
                 <h3 className="text-lg font-semibold text-white mb-4">
-                  Spend Trend (Last 6 Months)
+                  Spend Trend (Last 6 Months · {activeCurrency})
                 </h3>
                 {isLoading ? (
                   <div aria-hidden="true" className="flex h-40 items-end gap-4">
@@ -297,10 +424,7 @@ export default function AnalyticsPage() {
                           />
                           <div className="text-xs text-gray-400">{point.month}</div>
                           <div className="text-[11px] text-gray-500">
-                            {formatCurrency(
-                              convertCurrency(point.amount, 'USD', displayCurrency),
-                              displayCurrency
-                            )}
+                            {formatCurrency(point.amount, activeCurrency)}
                           </div>
                         </div>
                       );

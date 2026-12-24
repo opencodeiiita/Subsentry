@@ -21,7 +21,11 @@ interface SummaryWidgetsProps {
     yearlySpend?: number;
     activeCount?: number;
     trialCount?: number;
+    currency?: string;
+    hasMixedCurrencies?: boolean;
+    isEstimated?: boolean;
   };
+  fxRates?: Record<string, number>;
 }
 
 // CountUp hook
@@ -50,18 +54,24 @@ function useCountUp(target: number, duration = 1000) {
   return value;
 }
 
-const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWidgetsProps) => {
+const SummaryWidgets = ({
+  subscriptions,
+  displayCurrency,
+  analytics,
+  fxRates,
+}: SummaryWidgetsProps) => {
   const metrics = useMemo(() => {
     const activeSubscriptions = subscriptions.filter((s) => s.status === 'active');
     const monthlySpend = activeSubscriptions.reduce((sum, sub) => {
       const amountInDisplay = convertCurrency(
         sub.amount,
         sub.currency || 'USD',
-        displayCurrency
+        displayCurrency,
+        fxRates
       );
       if (sub.billingCycle === 'monthly') return sum + amountInDisplay;
       if (sub.billingCycle === 'yearly') return sum + amountInDisplay / 12;
-      if (sub.billingCycle === 'weekly') return sum + amountInDisplay * 4.33;
+      if (sub.billingCycle === 'weekly') return sum + amountInDisplay * 4;
       return sum + amountInDisplay;
     }, 0);
 
@@ -70,13 +80,18 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWi
     const trialCount = subscriptions.filter((s) => s.isTrial).length;
 
     return { monthlySpend, yearlySpend, activeCount, trialCount };
-  }, [subscriptions, displayCurrency]);
+  }, [subscriptions, displayCurrency, fxRates]);
 
+  const analyticsCurrency = analytics?.currency || 'USD';
   const monthlySpend = analytics?.monthlySpend !== undefined
-    ? convertCurrency(analytics.monthlySpend, 'USD', displayCurrency)
+    ? analyticsCurrency.toUpperCase() === displayCurrency.toUpperCase()
+      ? analytics.monthlySpend
+      : convertCurrency(analytics.monthlySpend, analyticsCurrency, displayCurrency, fxRates)
     : metrics.monthlySpend;
   const yearlySpend = analytics?.yearlySpend !== undefined
-    ? convertCurrency(analytics.yearlySpend, 'USD', displayCurrency)
+    ? analyticsCurrency.toUpperCase() === displayCurrency.toUpperCase()
+      ? analytics.yearlySpend
+      : convertCurrency(analytics.yearlySpend, analyticsCurrency, displayCurrency, fxRates)
     : metrics.yearlySpend;
   const activeCount = analytics?.activeCount ?? metrics.activeCount;
   const trialCount = analytics?.trialCount ?? metrics.trialCount;

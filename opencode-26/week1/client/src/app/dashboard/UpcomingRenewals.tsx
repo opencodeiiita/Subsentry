@@ -18,6 +18,7 @@ interface Subscription {
 interface UpcomingRenewalsProps {
   subscriptions: Subscription[];
   displayCurrency: string;
+  fxRates?: Record<string, number>;
 }
 
 const getUrgency = (days: number) => {
@@ -29,6 +30,7 @@ const getUrgency = (days: number) => {
 const UpcomingRenewals: React.FC<UpcomingRenewalsProps> = ({
   subscriptions,
   displayCurrency,
+  fxRates,
 }) => {
   const upcoming = subscriptions
     .filter((sub) => {
@@ -97,15 +99,22 @@ const UpcomingRenewals: React.FC<UpcomingRenewalsProps> = ({
               </div>
               <div className="flex flex-col items-end">
                 <span className="font-semibold text-white text-lg">
-                  {formatCurrency(
-                    convertCurrency(
-                      sub.amount,
-                      sub.currency || 'USD',
-                      displayCurrency
-                    ),
-                    displayCurrency
-                  )}
+                  {formatCurrency(sub.amount, sub.currency || 'USD')}
                 </span>
+                {(sub.currency || 'USD').toUpperCase() !== displayCurrency.toUpperCase() && (
+                  <span className="text-[11px] text-amber-300/90">
+                    ≈{' '}
+                    {formatCurrency(
+                      convertCurrency(
+                        sub.amount,
+                        sub.currency || 'USD',
+                        displayCurrency,
+                        fxRates
+                      ),
+                      displayCurrency
+                    )}
+                  </span>
+                )}
                 <span
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold mt-2
                     ${

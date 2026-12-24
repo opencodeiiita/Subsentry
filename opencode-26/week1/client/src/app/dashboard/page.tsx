@@ -10,6 +10,7 @@ import {
   CURRENCY_OPTIONS,
   formatCurrency,
   formatDate,
+  formatRateDate,
   getCategoryColor,
   getDaysUntilRenewal,
   isUrgentRenewal,
@@ -19,6 +20,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CreditCard,
+  Globe2,
   Plus,
   TrendingUp,
 } from 'lucide-react';
@@ -41,12 +43,20 @@ export default function Dashboard() {
     yearlySpend?: number;
     activeCount?: number;
     trialCount?: number;
+    currency?: string;
+    hasMixedCurrencies?: boolean;
+    isEstimated?: boolean;
+    rateTimestamp?: string;
   } | null>(null);
+  const [fxRates, setFxRates] = useState<Record<string, number> | undefined>(undefined);
 
   useEffect(() => {
+    const controller = new AbortController();
+
     const fetchData = async () => {
       try {
         const token = await getToken?.();
+        if (controller.signal.aborted) return;
 
         const headers: Record<string, string> = {};
         if (token) {
@@ -54,10 +64,17 @@ export default function Dashboard() {
         }
 
         const [subscriptionsRes, analyticsRes] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/subscriptions`, { headers }),
-          fetch(`${API_BASE_URL}/api/analytics/overview`, { headers }),
+          fetch(`${API_BASE_URL}/api/subscriptions`, {
+            headers,
+            signal: controller.signal,
+          }),
+          fetch(
+            `${API_BASE_URL}/api/analytics/overview?displayCurrency=${encodeURIComponent(displayCurrency)}`,
+            { headers, signal: controller.signal }
+          ),
         ]);
 
+        if (controller.signal.aborted) return;
         if (!subscriptionsRes.ok) {
           throw new Error(`API error: ${subscriptionsRes.status}`);
         }
@@ -68,16 +85,23 @@ export default function Dashboard() {
         if (analyticsRes.ok) {
           const analyticsPayload = await analyticsRes.json();
           setAnalytics(analyticsPayload?.overview ?? null);
+          if (analyticsPayload?.fx?.rates) {
+            setFxRates(analyticsPayload.fx.rates);
+          }
         }
       } catch (err) {
+        if (controller.signal.aborted) return;
         console.error('Failed to fetch subscriptions', err);
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
       }
     };
 
-    fetchData();
-  }, [getToken]);
+    void fetchData();
+    return () => controller.abort();
+  }, [getToken, displayCurrency]);
 
   // Calculate stats
   const activeSubscriptions = subscriptions.filter(
@@ -180,8 +204,18 @@ export default function Dashboard() {
       </div>
 
       {/* Dashboard Summary Widgets */}
-      <div className="flex items-center justify-end mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          {analytics?.hasMixedCurrencies && analytics?.isEstimated && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-200">
+              <Globe2 className="w-3.5 h-3.5" />
+              Estimated conversion · {analytics.currency || displayCurrency} · Rates as of{' '}
+              {formatRateDate(analytics.rateTimestamp)}
+            </span>
+          )}
+        </div>
         <select
+          aria-label="Display currency"
           value={displayCurrency}
           onChange={(e) => setDisplayCurrency(e.target.value)}
           className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
@@ -197,12 +231,14 @@ export default function Dashboard() {
         subscriptions={subscriptions}
         displayCurrency={displayCurrency}
         analytics={analytics ?? undefined}
+        fxRates={fxRates}
       />
 
       {/* Upcoming Renewals Section */}
       <UpcomingRenewals
         subscriptions={subscriptions}
         displayCurrency={displayCurrency}
+        fxRates={fxRates}
       />
 
       {/* Main Content Grid */}
@@ -291,15 +327,22 @@ export default function Dashboard() {
                     </div>
                     <div className="text-right hidden sm:block">
                       <div className="font-semibold text-white">
-                        {formatCurrency(
-                          convertCurrency(
-                            sub.amount,
-                            sub.currency || 'USD',
-                            displayCurrency
-                          ),
-                          displayCurrency
-                        )}
+                        {formatCurrency(sub.amount, sub.currency || 'USD')}
                       </div>
+                      {(sub.currency || 'USD').toUpperCase() !== displayCurrency.toUpperCase() && (
+                        <div className="text-[11px] text-amber-300/90">
+                          ≈{' '}
+                          {formatCurrency(
+                            convertCurrency(
+                              sub.amount,
+                              sub.currency || 'USD',
+                              displayCurrency,
+                              fxRates
+                            ),
+                            displayCurrency
+                          )}
+                        </div>
+                      )}
                       <div className="text-xs text-gray-500">
                         /{sub.billingCycle === 'yearly' ? 'year' : 'mo'}
                       </div>
@@ -391,7 +434,8 @@ export default function Dashboard() {
                         convertCurrency(
                           s.amount,
                           s.currency || 'USD',
-                          displayCurrency
+                          displayCurrency,
+                          fxRates
                         ),
                       0
                     ),
