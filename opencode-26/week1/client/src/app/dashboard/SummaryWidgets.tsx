@@ -1,27 +1,14 @@
 'use client';
 
 import { Card } from '@/components/ui/card';
-import { convertCurrency, formatCurrency } from '@/lib/utils';
+import { AnalyticsOverview } from '@/lib/api';
+import { formatCurrency } from '@/lib/utils';
 import { Calendar, CreditCard, TrendingUp, Zap } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-
-interface Subscription {
-  amount: number;
-  currency?: string;
-  billingCycle: 'monthly' | 'yearly' | string;
-  status: string;
-  isTrial?: boolean;
-}
+import { useEffect, useState } from 'react';
 
 interface SummaryWidgetsProps {
-  subscriptions: Subscription[];
-  displayCurrency: string;
-  analytics?: {
-    monthlySpend?: number;
-    yearlySpend?: number;
-    activeCount?: number;
-    trialCount?: number;
-  };
+  subscriptions: { status: string; isTrial?: boolean }[];
+  analytics: AnalyticsOverview | null;
 }
 
 // CountUp hook
@@ -50,46 +37,24 @@ function useCountUp(target: number, duration = 1000) {
   return value;
 }
 
-const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWidgetsProps) => {
-  const metrics = useMemo(() => {
-    const activeSubscriptions = subscriptions.filter((s) => s.status === 'active');
-    const monthlySpend = activeSubscriptions.reduce((sum, sub) => {
-      const amountInDisplay = convertCurrency(
-        sub.amount,
-        sub.currency || 'USD',
-        displayCurrency
-      );
-      if (sub.billingCycle === 'monthly') return sum + amountInDisplay;
-      if (sub.billingCycle === 'yearly') return sum + amountInDisplay / 12;
-      if (sub.billingCycle === 'weekly') return sum + amountInDisplay * 4.33;
-      return sum + amountInDisplay;
-    }, 0);
+const SummaryWidgets = ({ subscriptions, analytics }: SummaryWidgetsProps) => {
+  const overview = analytics?.overview;
+  const activeCount =
+    overview?.activeCount ?? subscriptions.filter((s) => s.status === 'active').length;
+  const trialCount = overview?.trialCount ?? subscriptions.filter((s) => s.isTrial).length;
 
-    const yearlySpend = monthlySpend * 12;
-    const activeCount = activeSubscriptions.length;
-    const trialCount = subscriptions.filter((s) => s.isTrial).length;
-
-    return { monthlySpend, yearlySpend, activeCount, trialCount };
-  }, [subscriptions, displayCurrency]);
-
-  const monthlySpend = analytics?.monthlySpend !== undefined
-    ? convertCurrency(analytics.monthlySpend, 'USD', displayCurrency)
-    : metrics.monthlySpend;
-  const yearlySpend = analytics?.yearlySpend !== undefined
-    ? convertCurrency(analytics.yearlySpend, 'USD', displayCurrency)
-    : metrics.yearlySpend;
-  const activeCount = analytics?.activeCount ?? metrics.activeCount;
-  const trialCount = analytics?.trialCount ?? metrics.trialCount;
-
-  const animatedMonthly = useCountUp(Math.round(monthlySpend));
-  const animatedYearly = useCountUp(Math.round(yearlySpend));
+  const animatedMonthly = useCountUp(overview?.monthlySpend ?? 0);
+  const animatedYearly = useCountUp(overview?.yearlySpend ?? 0);
   const animatedActive = useCountUp(activeCount);
   const animatedTrial = useCountUp(trialCount);
+
+  const formatTotal = (value: number) =>
+    analytics ? formatCurrency(value, analytics.displayCurrency) : '--';
 
   const widgetData = [
     {
       label: 'Monthly Spend',
-      value: formatCurrency(animatedMonthly, displayCurrency),
+      value: formatTotal(animatedMonthly),
       icon: <TrendingUp className="w-6 h-6 text-blue-400" />,
       highlight: true,
       bg: 'bg-gradient-to-br from-[#101c2c] to-[#0a0f1a]',
@@ -97,7 +62,7 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics }: SummaryWi
     },
     {
       label: 'Yearly Spend',
-      value: formatCurrency(animatedYearly, displayCurrency),
+      value: formatTotal(animatedYearly),
       icon: <Calendar className="w-6 h-6 text-purple-400" />,
       highlight: false,
       bg: 'bg-gradient-to-br from-[#1a102c] to-[#120a1a]',

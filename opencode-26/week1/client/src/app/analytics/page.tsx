@@ -3,103 +3,57 @@
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  CURRENCY_OPTIONS,
-  convertCurrency,
-  formatCurrency,
-  getCategoryColor,
-} from '@/lib/utils';
+import { AnalyticsOverview, getAnalyticsOverview } from '@/lib/api';
+import { CURRENCY_OPTIONS, formatCurrency, getCategoryColor } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { MotionConfig } from 'framer-motion';
 import { Activity, BarChart3, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import CurrencyNote from '../components/CurrencyNote';
 import DashboardLayout from '../components/DashboardLayout';
-
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
-
-type Overview = {
-  monthlySpend: number;
-  yearlySpend: number;
-  activeCount: number;
-  trialCount: number;
-};
-
-type CategoryBreakdown = {
-  category: string;
-  spend: number;
-  percentage: number;
-};
-
-type TrendPoint = {
-  month: string;
-  amount: number;
-};
 
 export default function AnalyticsPage() {
   const { getToken } = useAuth();
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
-  const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
+  const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let ignore = false;
+
     const fetchAnalytics = async () => {
-      setError(null);
-      setIsLoading(true);
       try {
         const token = await getToken?.();
-        if (!token) {
-          setError('Authentication required');
-          return;
-        }
-
-        const res = await fetch(`${API_BASE_URL}/api/analytics/overview`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data?.message || 'Failed to fetch analytics');
-        }
-
-        setOverview(data.overview ?? null);
-        setCategories(Array.isArray(data.categories) ? data.categories : []);
-        setTrendSeries(Array.isArray(data.trendSeries) ? data.trendSeries : []);
+        if (!token) throw new Error('Authentication required');
+        const data = await getAnalyticsOverview(token, displayCurrency);
+        if (ignore) return;
+        setAnalytics(data);
+        setError(null);
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to fetch analytics';
-        setError(message);
+        if (ignore) return;
+        setError(err instanceof Error ? err.message : 'Failed to fetch analytics');
       } finally {
-        setIsLoading(false);
+        if (!ignore) setIsLoading(false);
       }
     };
 
     fetchAnalytics();
-  }, [getToken]);
-
-  const convertedOverview = useMemo(() => {
-    if (!overview) return null;
-    return {
-      ...overview,
-      monthlySpend: convertCurrency(
-        overview.monthlySpend ?? 0,
-        'USD',
-        displayCurrency
-      ),
-      yearlySpend: convertCurrency(
-        overview.yearlySpend ?? 0,
-        'USD',
-        displayCurrency
-      ),
+    return () => {
+      ignore = true;
     };
-  }, [overview, displayCurrency]);
+  }, [getToken, displayCurrency]);
 
-  const maxTrend = useMemo(() => {
-    return trendSeries.reduce((max, point) => Math.max(max, point.amount), 0);
-  }, [trendSeries]);
+  const overview = analytics?.overview;
+  const categories = analytics?.categories ?? [];
+  const trendSeries = analytics?.trendSeries ?? [];
+  const byCurrency = analytics?.byCurrency ?? [];
+  const maxTrend = Math.max(0, ...trendSeries.map((point) => point.amount));
+
+  // Uses the currency of the loaded data, so old totals keep their own symbol while new ones load.
+  const formatTotal = (amount: number) =>
+    formatCurrency(amount, analytics?.displayCurrency ?? displayCurrency);
 
   // The API returns six zero-valued months even when there are no subscriptions.
   const hasTrend = trendSeries.length > 0 && (categories.length > 0 || maxTrend > 0);
@@ -108,7 +62,8 @@ export default function AnalyticsPage() {
 
   return (
     <DashboardLayout title="Analytics" subtitle="Spend trends and category insights">
-      <div className="flex items-center justify-end mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div aria-live="polite">{analytics && !error && <CurrencyNote analytics={analytics} />}</div>
         <select
           aria-label="Display currency"
           value={displayCurrency}
@@ -144,8 +99,8 @@ export default function AnalyticsPage() {
               <div className="text-2xl font-semibold text-white mt-3">
                 {isLoading ? (
                   <Skeleton className="h-8 w-28" />
-                ) : convertedOverview ? (
-                  formatCurrency(convertedOverview.monthlySpend, displayCurrency)
+                ) : overview ? (
+                  formatTotal(overview.monthlySpend)
                 ) : (
                   '--'
                 )}
@@ -159,8 +114,8 @@ export default function AnalyticsPage() {
               <div className="text-2xl font-semibold text-white mt-3">
                 {isLoading ? (
                   <Skeleton className="h-8 w-28" />
-                ) : convertedOverview ? (
-                  formatCurrency(convertedOverview.yearlySpend, displayCurrency)
+                ) : overview ? (
+                  formatTotal(overview.yearlySpend)
                 ) : (
                   '--'
                 )}
@@ -175,7 +130,7 @@ export default function AnalyticsPage() {
                 {isLoading ? (
                   <Skeleton className="h-8 w-12" />
                 ) : (
-                  convertedOverview?.activeCount ?? '--'
+                  overview?.activeCount ?? '--'
                 )}
               </div>
             </Card>
@@ -188,11 +143,41 @@ export default function AnalyticsPage() {
                 {isLoading ? (
                   <Skeleton className="h-8 w-12" />
                 ) : (
-                  convertedOverview?.trialCount ?? '--'
+                  overview?.trialCount ?? '--'
                 )}
               </div>
             </Card>
           </div>
+
+          {byCurrency.length > 0 && (
+            <Card className="p-6 mb-8 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
+              <h3 className="text-lg font-semibold text-white">Original currencies</h3>
+              <p className="mt-1 mb-4 text-sm text-gray-400">
+                Totals in the currency each subscription is billed in, before any conversion.
+              </p>
+              <ul className="divide-y divide-[#1a1a1a]">
+                {byCurrency.map((entry) => (
+                  <li
+                    key={entry.currency}
+                    className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 py-3 text-sm"
+                  >
+                    <span className="text-gray-300">
+                      {entry.currency}
+                      <span className="ml-2 text-gray-500">
+                        {entry.count} subscription{entry.count === 1 ? '' : 's'}
+                      </span>
+                    </span>
+                    <span className="text-white">
+                      {formatCurrency(entry.monthlyTotal, entry.currency)}/month
+                      <span className="ml-3 text-gray-400">
+                        {formatCurrency(entry.yearlyTotal, entry.currency)}/year
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {!isLoading && categories.length === 0 ? (
@@ -238,10 +223,7 @@ export default function AnalyticsPage() {
                           <div className="flex items-center justify-between text-sm text-gray-300">
                             <span className="capitalize">{cat.category}</span>
                             <span className="text-gray-400">
-                              {formatCurrency(
-                                convertCurrency(cat.spend, 'USD', displayCurrency),
-                                displayCurrency
-                              )}
+                              {formatTotal(cat.spend)}
                             </span>
                           </div>
                           <div className="h-2 w-full rounded-full bg-[#1b1b1b] overflow-hidden">
@@ -297,10 +279,7 @@ export default function AnalyticsPage() {
                           />
                           <div className="text-xs text-gray-400">{point.month}</div>
                           <div className="text-[11px] text-gray-500">
-                            {formatCurrency(
-                              convertCurrency(point.amount, 'USD', displayCurrency),
-                              displayCurrency
-                            )}
+                            {formatTotal(point.amount)}
                           </div>
                         </div>
                       );

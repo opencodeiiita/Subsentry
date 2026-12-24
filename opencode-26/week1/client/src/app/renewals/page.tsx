@@ -4,8 +4,6 @@ import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  CURRENCY_OPTIONS,
-  convertCurrency,
   formatCurrency,
   formatDate,
   getDaysUntilRenewal,
@@ -36,7 +34,6 @@ export default function RenewalsPage() {
   const [upcoming, setUpcoming] = useState<UpcomingRenewal[]>([]);
   const [windowDays, setWindowDays] = useState<number>(3);
   const [message, setMessage] = useState<string | null>(null);
-  const [displayCurrency, setDisplayCurrency] = useState('USD');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -100,17 +97,6 @@ export default function RenewalsPage() {
           </Link>
         </div>
         <div className="flex items-center gap-3">
-          <select
-            value={displayCurrency}
-            onChange={(e) => setDisplayCurrency(e.target.value)}
-            className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
-          >
-            {CURRENCY_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
           <button
             onClick={() => {
               setIsLoading(true);
@@ -202,14 +188,7 @@ export default function RenewalsPage() {
                   </div>
                   <div className="text-right">
                     <div className="text-lg font-semibold text-white">
-                      {formatCurrency(
-                        convertCurrency(
-                          sub.amount,
-                          sub.currency || 'USD',
-                          displayCurrency
-                        ),
-                        displayCurrency
-                      )}
+                      {formatCurrency(sub.amount, sub.currency)}
                     </div>
                     <div className={`text-xs ${urgent ? 'text-amber-300' : 'text-gray-400'}`}>
                       {days === 0 ? 'Renews today' : `Renews in ${days} days`}

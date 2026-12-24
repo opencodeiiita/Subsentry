@@ -2,11 +2,10 @@
 
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Subscription } from '@/lib/api';
+import { AnalyticsOverview, getAnalyticsOverview, Subscription } from '@/lib/api';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
 import {
   cn,
-  convertCurrency,
   CURRENCY_OPTIONS,
   formatCurrency,
   formatDate,
@@ -24,6 +23,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import CurrencyNote from '../components/CurrencyNote';
 import DashboardLayout from '../components/DashboardLayout';
 import SummaryWidgets from './SummaryWidgets';
 import UpcomingRenewals from './UpcomingRenewals';
@@ -36,12 +36,8 @@ export default function Dashboard() {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
-  const [analytics, setAnalytics] = useState<{
-    monthlySpend?: number;
-    yearlySpend?: number;
-    activeCount?: number;
-    trialCount?: number;
-  } | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [analyticsError, setAnalyticsError] = useState(false);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -53,10 +49,7 @@ export default function Dashboard() {
           headers.Authorization = `Bearer ${token}`;
         }
 
-        const [subscriptionsRes, analyticsRes] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/subscriptions`, { headers }),
-          fetch(`${API_BASE_URL}/api/analytics/overview`, { headers }),
-        ]);
+        const subscriptionsRes = await fetch(`${API_BASE_URL}/api/subscriptions`, { headers });
 
         if (!subscriptionsRes.ok) {
           throw new Error(`API error: ${subscriptionsRes.status}`);
@@ -64,11 +57,6 @@ export default function Dashboard() {
 
         const data = await subscriptionsRes.json();
         setSubscriptions(Array.isArray(data.data) ? data.data : []);
-
-        if (analyticsRes.ok) {
-          const analyticsPayload = await analyticsRes.json();
-          setAnalytics(analyticsPayload?.overview ?? null);
-        }
       } catch (err) {
         console.error('Failed to fetch subscriptions', err);
       } finally {
@@ -78,6 +66,30 @@ export default function Dashboard() {
 
     fetchData();
   }, [getToken]);
+
+  useEffect(() => {
+    let ignore = false;
+
+    const fetchAnalytics = async () => {
+      try {
+        const token = await getToken?.();
+        if (!token) throw new Error('Authentication required');
+        const data = await getAnalyticsOverview(token, displayCurrency);
+        if (ignore) return;
+        setAnalytics(data);
+        setAnalyticsError(false);
+      } catch (err) {
+        if (ignore) return;
+        console.error('Failed to fetch analytics', err);
+        setAnalyticsError(true);
+      }
+    };
+
+    fetchAnalytics();
+    return () => {
+      ignore = true;
+    };
+  }, [getToken, displayCurrency]);
 
   // Calculate stats
   const activeSubscriptions = subscriptions.filter(
@@ -89,6 +101,8 @@ export default function Dashboard() {
   const trialsEnding = subscriptions.filter(
     (s) => s.isTrial && s.trialEndsAt && getDaysUntilRenewal(s.trialEndsAt) <= 7
   );
+
+  const topCategory = analytics?.categories[0];
 
   // Get recent subscriptions sorted by renewal date
   const recentSubscriptions = [...subscriptions]
@@ -180,8 +194,16 @@ export default function Dashboard() {
       </div>
 
       {/* Dashboard Summary Widgets */}
-      <div className="flex items-center justify-end mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div aria-live="polite">
+          {analyticsError ? (
+            <span className="text-xs text-red-300">Could not update the totals.</span>
+          ) : (
+            analytics && <CurrencyNote analytics={analytics} />
+          )}
+        </div>
         <select
+          aria-label="Display currency"
           value={displayCurrency}
           onChange={(e) => setDisplayCurrency(e.target.value)}
           className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
@@ -193,17 +215,10 @@ export default function Dashboard() {
           ))}
         </select>
       </div>
-      <SummaryWidgets
-        subscriptions={subscriptions}
-        displayCurrency={displayCurrency}
-        analytics={analytics ?? undefined}
-      />
+      <SummaryWidgets subscriptions={subscriptions} analytics={analytics} />
 
       {/* Upcoming Renewals Section */}
-      <UpcomingRenewals
-        subscriptions={subscriptions}
-        displayCurrency={displayCurrency}
-      />
+      <UpcomingRenewals subscriptions={subscriptions} />
 
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -291,14 +306,7 @@ export default function Dashboard() {
                     </div>
                     <div className="text-right hidden sm:block">
                       <div className="font-semibold text-white">
-                        {formatCurrency(
-                          convertCurrency(
-                            sub.amount,
-                            sub.currency || 'USD',
-                            displayCurrency
-                          ),
-                          displayCurrency
-                        )}
+                        {formatCurrency(sub.amount, sub.currency)}
                       </div>
                       <div className="text-xs text-gray-500">
                         /{sub.billingCycle === 'yearly' ? 'year' : 'mo'}
@@ -377,28 +385,20 @@ export default function Dashboard() {
               <h3 className="font-semibold text-white">Spending Insight</h3>
             </div>
             <p className="text-sm text-gray-400 mb-4">
-              Your productivity tools account for{' '}
-              <span className="text-white font-medium">
-                {formatCurrency(
-                  subscriptions
-                    .filter(
-                      (s) =>
-                        s.category === 'productivity' && s.status === 'active'
-                    )
-                    .reduce(
-                      (sum, s) =>
-                        sum +
-                        convertCurrency(
-                          s.amount,
-                          s.currency || 'USD',
-                          displayCurrency
-                        ),
-                      0
-                    ),
-                  displayCurrency
-                )}
-              </span>{' '}
-              of your monthly spend.
+              {analytics && topCategory ? (
+                <>
+                  Your top category,{' '}
+                  <span className="capitalize">{topCategory.category}</span>, accounts for{' '}
+                  <span className="text-white font-medium">
+                    {formatCurrency(topCategory.spend, analytics.displayCurrency)}
+                  </span>{' '}
+                  ({topCategory.percentage}%) of your monthly spend.
+                </>
+              ) : analytics ? (
+                'Add a subscription to see where your money goes.'
+              ) : (
+                'Spending totals are not available yet.'
+              )}
             </p>
             <div className="flex flex-wrap gap-2">
               {Array.from(
