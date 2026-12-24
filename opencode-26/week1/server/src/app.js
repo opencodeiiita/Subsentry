@@ -31,6 +31,7 @@ const corsOptions = {
     return callback(new Error('Not allowed by CORS'));
   },
   credentials: true,
+  exposedHeaders: ['Retry-After'],
 };
 
 export function createApp() {
@@ -50,7 +51,10 @@ export function createApp() {
 
   app.use('/api', apiLimiter);
   app.use(['/api/gmail/auth', '/api/gmail/callback'], gmailAuthLimiter);
-  app.use(['/api/gmail/emails', '/api/gmail/parse', '/api/gmail/save'], gmailScanLimiter);
+  app.use(
+    ['/api/gmail/emails', '/api/gmail/parse', '/api/gmail/save', '/api/gmail/sync'],
+    gmailScanLimiter,
+  );
 
   app.use('/api/subscriptions', forwardAsyncErrors(subscriptionRoutes));
   app.use('/api/gmail', forwardAsyncErrors(gmailRoutes));

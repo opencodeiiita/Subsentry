@@ -4,6 +4,8 @@ import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
+import GmailSyncPanel, { clearSyncProgress } from '../../components/gmail/GmailSyncPanel';
+import { ApiError, toApiError } from '../../lib/api';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -14,6 +16,7 @@ type GmailStatus = {
   email?: string;
   connectedAt?: string;
   message?: string;
+  reconnectRequired?: boolean;
 };
 
 type EmailPreview = {
@@ -54,10 +57,8 @@ export default function SettingsPage() {
 }
 
 function SettingsContent() {
-  const { getToken, userId } = useAuth();
-  const [reviewVersion, refreshReview] = useState(0);
+  const { getToken } = useAuth();
   const gmailState = useSearchParams().get('gmail');
-  const [tokenWarning, setTokenWarning] = useState(false);
   const [status, setStatus] = useState<GmailStatus | null>(null);
   const [emails, setEmails] = useState<EmailPreview[]>([]);
   const [verifiedEmails, setVerifiedEmails] = useState<string[]>([]);
@@ -75,28 +76,22 @@ function SettingsContent() {
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
 
-  const handleInvalidToken = useCallback((message: string) => {
-    const normalized = message.toLowerCase();
-    const isInvalid =
-      normalized.includes('token is invalid') ||
-      normalized.includes('invalid encrypted token') ||
-      normalized.includes('unsupported state');
-
-    if (isInvalid) {
-      setTokenWarning(true);
-      setStatus({ connected: false });
-      setEmails([]);
-      setVerifiedEmails([]);
-      setParsedCount(null);
-      setSaveResult(null);
-      return true;
-    }
-
-    return false;
+  const handleReconnect = useCallback((err: unknown) => {
+    if (!(err instanceof ApiError) || !err.reconnectRequired) return;
+    setError(null);
+    setStatus((prev) => ({
+      connected: false,
+      reconnectRequired: true,
+      email: prev?.email,
+      message: err.message,
+    }));
+    setEmails([]);
+    setVerifiedEmails([]);
+    setParsedCount(null);
+    setSaveResult(null);
   }, []);
 
   const [statusVersion, refreshStatus] = useState(0);
-  const [candidatesRefreshKey, setCandidatesRefreshKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -120,7 +115,7 @@ function SettingsContent() {
         const data = await res.json();
         if (signal.aborted) return;
         if (!res.ok) {
-          throw new Error(data?.error || 'Failed to fetch Gmail status');
+          throw toApiError(res, data, 'Failed to fetch Gmail status');
         }
 
         setStatus({
@@ -128,13 +123,14 @@ function SettingsContent() {
           email: data.email,
           connectedAt: data.connectedAt,
           message: data.message,
+          reconnectRequired: Boolean(data.reconnectRequired),
         });
       } catch (err) {
         if (signal.aborted) return;
         const message =
           err instanceof Error ? err.message : 'Failed to fetch Gmail status';
         setError(message);
-        handleInvalidToken(message);
+        handleReconnect(err);
       } finally {
         if (!signal.aborted) setBusy(null);
       }
@@ -142,7 +138,7 @@ function SettingsContent() {
 
     void fetchStatus();
     return () => controller.abort();
-  }, [getToken, statusVersion, handleInvalidToken]);
+  }, [getToken, statusVersion, handleReconnect]);
 
   const [alertRulesVersion, refreshAlertRules] = useState(0);
 
@@ -277,7 +273,7 @@ function SettingsContent() {
       const data = await res.json();
 
       if (!res.ok || !data?.authUrl) {
-        throw new Error(data?.error || 'Failed to start OAuth flow');
+        throw toApiError(res, data, 'Failed to start OAuth flow');
       }
 
       window.location.href = data.authUrl;
@@ -285,7 +281,7 @@ function SettingsContent() {
       const message =
         err instanceof Error ? err.message : 'Failed to connect Gmail';
       setError(message);
-      handleInvalidToken(message);
+      handleReconnect(err);
     } finally {
       setBusy(null);
     }
@@ -306,9 +302,10 @@ function SettingsContent() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Failed to disconnect Gmail');
+        throw toApiError(res, data, 'Failed to disconnect Gmail');
       }
 
+      clearSyncProgress(status?.email);
       setStatus({ connected: false });
       setEmails([]);
       setVerifiedEmails([]);
@@ -318,7 +315,7 @@ function SettingsContent() {
       const message =
         err instanceof Error ? err.message : 'Failed to disconnect Gmail';
       setError(message);
-      handleInvalidToken(message);
+      handleReconnect(err);
     } finally {
       setBusy(null);
     }
@@ -338,7 +335,7 @@ function SettingsContent() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Failed to fetch emails');
+        throw toApiError(res, data, 'Failed to fetch emails');
       }
 
       setEmails(Array.isArray(data.emails) ? data.emails : []);
@@ -347,7 +344,7 @@ function SettingsContent() {
       const message =
         err instanceof Error ? err.message : 'Failed to fetch emails';
       setError(message);
-      handleInvalidToken(message);
+      handleReconnect(err);
     } finally {
       setBusy(null);
     }
@@ -372,7 +369,7 @@ function SettingsContent() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Failed to parse emails');
+        throw toApiError(res, data, 'Failed to parse emails');
       }
 
       setParsedCount(Array.isArray(data.parsed) ? data.parsed.length : 0);
@@ -380,7 +377,7 @@ function SettingsContent() {
       const message =
         err instanceof Error ? err.message : 'Failed to parse emails';
       setError(message);
-      handleInvalidToken(message);
+      handleReconnect(err);
     } finally {
       setBusy(null);
     }
@@ -410,8 +407,6 @@ function SettingsContent() {
         throw new Error('Sign in to queue candidates.');
       }
 
-      const payload = verifiedEmails.length > 0 ? { messageIds: verifiedEmails } : {};
-
       const res = await fetch(`${API_BASE_URL}/api/gmail/save?limit=50`, {
         method: 'POST',
         headers: {
@@ -422,10 +417,9 @@ function SettingsContent() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Failed to queue candidates');
+        throw toApiError(res, data, 'Failed to queue candidates');
       }
 
-      refreshReview(version => version + 1);
       setVerifiedEmails([]);
       setSaveResult({
         saved: data.saved ?? 0,
@@ -437,14 +431,14 @@ function SettingsContent() {
       const message =
         err instanceof Error ? err.message : 'Failed to queue candidates';
       setError(message);
-      handleInvalidToken(message);
+      handleReconnect(err);
     } finally {
       setBusy(null);
     }
   };
 
-  const gmailNotice = tokenWarning
-    ? { message: 'Gmail token invalid or expired. Please disconnect and reconnect Gmail.', tone: 'warning' }
+  const gmailNotice = status?.reconnectRequired
+    ? { message: status.message || 'Please reconnect Gmail.', tone: 'warning' }
     : gmailNotices.get(gmailState ?? '');
 
   return (
@@ -452,6 +446,7 @@ function SettingsContent() {
       <div className="space-y-6">
         {gmailNotice && (
           <div
+            role="status"
             className={
               gmailNotice.tone === 'success'
                 ? 'rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200'
@@ -461,6 +456,16 @@ function SettingsContent() {
             }
           >
             {gmailNotice.message}
+            {status?.reconnectRequired && (
+              <button
+                type="button"
+                className="ml-3 rounded-lg bg-amber-300 px-3 py-1.5 font-semibold text-black disabled:opacity-60"
+                onClick={connectGmail}
+                disabled={busy === 'connect'}
+              >
+                {busy === 'connect' ? 'Connecting...' : 'Reconnect Gmail'}
+              </button>
+            )}
           </div>
         )}
 
@@ -488,7 +493,7 @@ function SettingsContent() {
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
               onClick={disconnectGmail}
-              disabled={busy === 'disconnect' || !status?.connected}
+              disabled={busy === 'disconnect' || !(status?.connected || status?.reconnectRequired)}
             >
               {busy === 'disconnect' ? 'Disconnecting...' : 'Disconnect'}
             </button>
@@ -513,16 +518,32 @@ function SettingsContent() {
             {status?.email && (
               <span className="text-gray-400"> · {status.email}</span>
             )}
-            {status?.message && (
+            {status?.message && !status.reconnectRequired && (
               <span className="text-gray-400"> · {status.message}</span>
             )}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
-          <h2 className="text-lg font-semibold text-white">
-            Email Ingestion
-          </h2>
+        <GmailSyncPanel
+          key={status?.email ?? 'none'}
+          apiBase={API_BASE_URL}
+          getToken={getToken}
+          connected={Boolean(status?.connected)}
+          email={status?.email}
+          onNewCandidates={() => setCandidateRefresh((value) => value + 1)}
+          onReconnectRequired={handleReconnect}
+        />
+
+        <CandidateReviewList
+          apiBase={API_BASE_URL}
+          getToken={getToken}
+          refreshKey={candidateRefresh}
+        />
+
+        <details className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
+          <summary className="cursor-pointer text-lg font-semibold text-white">
+            Pick emails by hand
+          </summary>
           <p className="text-sm text-gray-400 mt-1">
             Fetch emails, then select the messages to review. Nothing is added until you approve it.
           </p>
@@ -566,13 +587,7 @@ function SettingsContent() {
               </div>
             )}
           </div>
-        </div>
-
-        <CandidateReviewList
-          apiBase={API_BASE_URL}
-          getToken={getToken}
-          refreshKey={candidatesRefreshKey}
-        />
+        </details>
 
         <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
           <h2 className="text-lg font-semibold text-white">
@@ -673,14 +688,6 @@ function SettingsContent() {
             </div>
           )}
         </div>
-
-        {status?.connected && (
-          <CandidateReviewList
-            apiBase={API_BASE_URL}
-            getToken={getToken}
-            refreshKey={candidateRefresh}
-          />
-        )}
 
         {emails.length > 0 && (
           <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">

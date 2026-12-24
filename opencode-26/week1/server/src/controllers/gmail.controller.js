@@ -1,19 +1,21 @@
 import { GmailToken } from '../models/GmailToken.js';
+import { IgnoredEmail } from '../models/IgnoredEmail.js';
 import { OAuthState, OAUTH_STATE_TTL_MS } from '../models/OAuthState.js';
 import {
     generateAuthUrl,
     exchangeCodeForTokens,
     getUserEmail,
-    refreshAccessToken,
     encryptToken,
-    decryptToken,
     generateState,
 } from '../config/gmail.config.js';
-import { fetchTransactionalEmails } from '../services/emailFetcher.js';
+import {
+    fetchTransactionalEmails, getValidAccessToken, rememberIgnoredEmails,
+} from '../services/emailFetcher.js';
+import { GmailError } from '../services/gmailErrors.js';
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
 import {
     approveCandidate, CandidateReviewError, listCandidates, rejectCandidate,
-    saveEmailSubscriptions, saveCandidates,
+    looksLikeSubscription, saveCandidates,
 } from '../services/subscriptionSaver.js';
 
 const DEFAULT_CLIENT_URL = 'http://localhost:3000';
@@ -172,7 +174,8 @@ export const handleCallback = async (req, res) => {
         const email = await getUserEmail(tokens.access_token);
 
         // Calculate expiry time
-        const expiresAt = new Date(Date.now() + (tokens.expiry_date || 3600 * 1000));
+        // expiry_date is already a timestamp, not duration
+        const expiresAt = new Date(tokens.expiry_date || Date.now() + 3600 * 1000);
 
         // Encrypt tokens before storage
         const encryptedAccessToken = encryptToken(tokens.access_token);
@@ -222,7 +225,7 @@ export const getStatus = async (req, res) => {
             });
         }
 
-        const gmailToken = await GmailToken.findOne({ userId: req.user.id });
+        const gmailToken = await GmailToken.findOne({ userId: req.user.id }).lean();
 
         if (!gmailToken) {
             return res.json({
@@ -231,26 +234,20 @@ export const getStatus = async (req, res) => {
             });
         }
 
-        // Check if token is expired and try to refresh
-        const isExpired = new Date() > new Date(gmailToken.expiresAt);
-
-        if (isExpired) {
-            try {
-                const newTokens = await refreshAccessToken(gmailToken.refreshToken);
-
-                // Update stored tokens
-                gmailToken.accessToken = encryptToken(newTokens.access_token);
-                gmailToken.expiresAt = new Date(newTokens.expiry_date || Date.now() + 3600 * 1000);
-                await gmailToken.save();
-            } catch (refreshError) {
-                // Refresh failed, user needs to reconnect
-                await GmailToken.deleteOne({ userId: req.user.id });
+        try {
+            await getValidAccessToken(req.user.id);
+        } catch (error) {
+            if (!(error instanceof GmailError)) throw error;
+            if (error.code === 'GMAIL_RECONNECT_REQUIRED') {
                 return res.json({
                     success: true,
                     connected: false,
-                    message: 'Token expired, please reconnect',
+                    reconnectRequired: true,
+                    email: gmailToken.email,
+                    message: error.message,
                 });
             }
+            // Gmail can't be reached right now. That says nothing about the connection, so keep it.
         }
 
         res.json({
@@ -281,6 +278,7 @@ export const disconnect = async (req, res) => {
         }
 
         const result = await GmailToken.deleteOne({ userId: req.user.id });
+        await IgnoredEmail.deleteMany({ userId: req.user.id });
 
         if (result.deletedCount === 0) {
             return res.status(404).json({
@@ -299,6 +297,32 @@ export const disconnect = async (req, res) => {
             error: 'Failed to disconnect Gmail',
         });
     }
+};
+
+/** Send a Gmail failure in the same shape from every endpoint that reads the mailbox. */
+const sendGmailError = (res, error, fallbackMessage) => {
+    if (!(error instanceof GmailError)) {
+        console.error(`[Gmail] ${fallbackMessage}:`, error.stack);
+        return res.status(500).json({ success: false, error: fallbackMessage });
+    }
+    if (error.retryAfter) res.set('Retry-After', String(error.retryAfter));
+    return res.status(error.status).json({
+        success: false,
+        error: error.message,
+        code: error.code,
+        ...(error.code === 'GMAIL_RECONNECT_REQUIRED' && { reconnectRequired: true }),
+        ...(error.retryAfter && { retryAfter: error.retryAfter }),
+    });
+};
+
+/** Parse emails for the review queue. */
+const parseForReview = (emails) => {
+    const parsed = parseEmailsService(emails);
+    // The current parser guesses the renewal from the message date or today's date.
+    for (const email of parsed) {
+        if (email.extractedData) email.extractedData.renewalDate = null;
+    }
+    return parsed;
 };
 
 /**
@@ -321,7 +345,7 @@ export const fetchEmails = async (req, res) => {
             ? req.query.keywords.split(',').map(k => k.trim())
             : undefined;
 
-        const result = await fetchTransactionalEmails(req.user.id, {
+        const { emails, nextPageToken, totalEstimate } = await fetchTransactionalEmails(req.user.id, {
             maxResults,
             pageToken,
             keywords,
@@ -329,30 +353,13 @@ export const fetchEmails = async (req, res) => {
 
         res.json({
             success: true,
-            ...result,
+            emails,
+            nextPageToken,
+            totalEstimate,
+            ...(emails.length === 0 && { message: 'No subscription-related emails found' }),
         });
     } catch (error) {
-        // Handle specific error cases
-        if (error.message === 'Gmail not connected') {
-            return res.status(400).json({
-                success: false,
-                error: 'Gmail not connected. Please connect your Gmail first.',
-            });
-        }
-
-        // Handle rate limiting
-        if (error.code === 429 || error.message?.includes('Rate Limit')) {
-            return res.status(429).json({
-                success: false,
-                error: 'Rate limit exceeded. Please try again later.',
-                retryAfter: 60,
-            });
-        }
-
-        res.status(500).json({
-            success: false,
-            error: 'Failed to fetch emails',
-        });
+        sendGmailError(res, error, 'Failed to fetch emails');
     }
 };
 
@@ -412,20 +419,7 @@ export const parseEmailsEndpoint = async (req, res) => {
             nextPageToken: fetchResult.nextPageToken,
         });
     } catch (error) {
-        console.error('[Parse Emails] ERROR:', error.message);
-        console.error('[Parse Emails] Stack:', error.stack);
-
-        if (error.message === 'Gmail not connected') {
-            return res.status(400).json({
-                success: false,
-                error: 'Gmail not connected. Please connect your Gmail first.',
-            });
-        }
-
-        res.status(500).json({
-            success: false,
-            error: 'Failed to parse emails',
-        });
+        sendGmailError(res, error, 'Failed to parse emails');
     }
 };
 
@@ -467,11 +461,7 @@ export const saveSubscriptions = async (req, res) => {
                     message: 'No emails to process',
                 });
             }
-            parsed = parseEmailsService(filterSelected(emails));
-            // The current parser guesses the renewal from the message date or today's date.
-            for (const email of parsed) {
-                if (email.extractedData) email.extractedData.renewalDate = null;
-            }
+            parsed = parseForReview(filterSelected(emails));
         }
         const result = await saveCandidates(parsed, req.user.id);
 
@@ -480,19 +470,66 @@ export const saveSubscriptions = async (req, res) => {
             ...result,
         });
     } catch (error) {
-        console.error('[Save Subscriptions] ERROR:', error.message);
+        sendGmailError(res, error, 'Failed to stage Gmail candidates');
+    }
+};
 
-        if (error.message === 'Gmail not connected') {
-            return res.status(400).json({
+// Accepts 30 and '30', since GET sends text. Anything else that isn't a positive whole number gives 0.
+const readCount = (value, fallback) => {
+    if (value === undefined || value === null) return fallback;
+    return /^\d+$/.test(String(value)) ? Number(value) : 0;
+};
+
+const readSyncOptions = ({ daysBack, maxResults, pageToken }) => {
+    const reject = (message) => { throw new GmailError('INVALID_SYNC_OPTIONS', { message }); };
+
+    const days = readCount(daysBack, 30);
+    if (days < 1 || days > 365) reject('daysBack must be a whole number from 1 to 365.');
+
+    const pageSize = readCount(maxResults, 50);
+    if (pageSize < 1) reject('maxResults must be a whole number of at least 1.');
+
+    if (typeof (pageToken ?? '') !== 'string') reject('pageToken must be a string.');
+
+    // Larger pages are cut to 100, the same as the other scan endpoints
+    return { daysBack: days, maxResults: Math.min(pageSize, 100), pageToken: pageToken || null };
+};
+
+/**
+ * Scan one page of the mailbox and stage new subscriptions for review
+ * GET or POST /api/gmail/sync
+ */
+export const syncEmails = async (req, res) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({
                 success: false,
-                error: 'Gmail not connected. Please connect your Gmail first.',
+                error: 'Authentication required',
             });
         }
 
-        res.status(500).json({
-            success: false,
-            error: 'Failed to stage Gmail candidates',
+        const options = readSyncOptions({ ...req.query, ...req.body });
+        const page = await fetchTransactionalEmails(req.user.id, { ...options, incremental: true });
+
+        const parsed = parseForReview(page.emails);
+        const result = await saveCandidates(parsed, req.user.id);
+        const ignored = parsed.filter((email) => email.parsed && !looksLikeSubscription(email));
+        await rememberIgnoredEmails(req.user.id, ignored.map((email) => email.messageId));
+
+        // Every scanned email is counted in exactly one of the four counts after scannedCount.
+        res.json({
+            success: true,
+            daysBack: options.daysBack,
+            nextPageToken: page.nextPageToken,
+            totalCount: page.totalCount,
+            scannedCount: page.scannedCount,
+            newCandidatesCount: result.saved,
+            skippedDuplicatesCount: page.alreadyProcessedCount + result.skipped,
+            ignoredCount: result.lowConfidence + page.deletedCount,
+            errorCount: result.errors + page.unreadableCount,
         });
+    } catch (error) {
+        sendGmailError(res, error, 'Failed to sync Gmail');
     }
 };
 

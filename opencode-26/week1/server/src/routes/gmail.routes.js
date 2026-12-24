@@ -8,6 +8,7 @@ import {
     fetchEmails,
     parseEmailsEndpoint,
     saveSubscriptions,
+    syncEmails,
     getCandidates,
     approve,
     reject,
@@ -26,6 +27,7 @@ const router = Router();
  * GET  /api/gmail/emails     - Fetch transactional emails
  * POST /api/gmail/parse      - Parse emails for subscription data
  * POST /api/gmail/save       - Stage parsed emails for review
+ * GET|POST /api/gmail/sync   - Scan one page of a date range and stage new emails
  */
 
 // Start OAuth flow - returns auth URL
@@ -48,6 +50,10 @@ router.post('/parse', parseEmailsEndpoint);
 
 // Stage parsed emails for review
 router.post('/save', saveSubscriptions);
+
+// Scan the mailbox page by page
+router.route('/sync').get(syncEmails).post(syncEmails);
+
 router.get('/candidates', getCandidates);
 router.post('/candidates/batch-approve', batchApprove);
 router.post('/candidates/:id/approve', approve);
