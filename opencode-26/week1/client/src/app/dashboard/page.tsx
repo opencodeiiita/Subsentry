@@ -14,7 +14,7 @@ import {
   formatFxRateDate,
   getCategoryColor,
   getDaysUntilRenewal,
-  isSupportedClientCurrency,
+  isSupportedCurrency,
   isUrgentRenewal,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
@@ -135,88 +135,9 @@ export default function Dashboard() {
     };
   }, [getToken, displayCurrency]);
 
-  useEffect(() => {
-    let ignore = false;
-
-    const fetchAnalytics = async () => {
-      try {
-        const token = await getToken?.();
-        if (!token) throw new Error('Authentication required');
-        const data = await getAnalyticsOverview(token, displayCurrency);
-        if (ignore) return;
-        setAnalytics(data);
-        setAnalyticsError(false);
-      } catch (err) {
-        if (ignore) return;
-        console.error('Failed to fetch analytics', err);
-        setAnalyticsError(true);
-      }
-    };
-
-    fetchAnalytics();
-    return () => {
-      ignore = true;
-    };
-  }, [getToken, displayCurrency]);
-
-  useEffect(() => {
-    let isCancelled = false;
-
-    const fetchAnalytics = async () => {
-      try {
-        const token = await getToken?.();
-        const headers: Record<string, string> = {};
-        if (token) {
-          headers.Authorization = `Bearer ${token}`;
-        }
-
-        const analyticsRes = await fetch(
-          `${API_BASE_URL}/api/analytics/overview?displayCurrency=${encodeURIComponent(displayCurrency)}`,
-          { headers }
-        );
-
-        if (analyticsRes.ok && !isCancelled) {
-          const analyticsPayload = await analyticsRes.json();
-          setAnalytics(
-            analyticsPayload?.overview
-              ? {
-                  ...analyticsPayload.overview,
-                  displayCurrency: analyticsPayload.displayCurrency,
-                  isEstimated: analyticsPayload.isEstimated,
-                  hasMixedCurrencies: analyticsPayload.hasMixedCurrencies,
-                  rateTimestamp: analyticsPayload.rateTimestamp,
-                  unsupportedCount: analyticsPayload.unsupportedCount,
-                  unsupportedCurrencies: analyticsPayload.unsupportedCurrencies,
-                }
-              : null
-          );
-          setByCurrency(
-            Array.isArray(analyticsPayload?.byCurrency)
-              ? analyticsPayload.byCurrency
-              : []
-          );
-          setAnalyticsCategories(
-            Array.isArray(analyticsPayload?.categories)
-              ? analyticsPayload.categories
-              : []
-          );
-        }
-      } catch (err) {
-        console.error('Failed to fetch analytics overview', err);
-      }
-    };
-
-    fetchAnalytics();
-    return () => {
-      isCancelled = true;
-    };
-  }, [getToken, displayCurrency]);
-
   const urgentRenewals = subscriptions.filter(
     (s) => s.status === 'active' && isUrgentRenewal(s.renewalDate)
   );
-
-  const topCategory = analytics?.categories[0];
 
   // Get recent subscriptions sorted by renewal date
   const recentSubscriptions = [...subscriptions]
@@ -228,29 +149,6 @@ export default function Dashboard() {
     .slice(0, 5);
 
   const activeCurrency = analytics?.displayCurrency || displayCurrency;
-  const formattedRateDate = formatRateDate(analytics?.rateTimestamp);
-  const unsupportedCurrencies = analytics?.unsupportedCurrencies ?? [];
-
-  const productivityFromBackend = analyticsCategories.find(
-    (c) => c.category === 'productivity'
-  );
-  const productivityMonthlySpend =
-    productivityFromBackend !== undefined
-      ? productivityFromBackend.spend
-      : subscriptions
-          .filter((s) => s.category === 'productivity' && s.status === 'active')
-          .reduce((sum, s) => {
-            const nativeCurrency = s.currency || 'USD';
-            if (!isSupportedClientCurrency(nativeCurrency)) return sum;
-            const converted = convertCurrency(
-              s.amount,
-              nativeCurrency,
-              activeCurrency
-            );
-            if (s.billingCycle === 'yearly') return sum + converted / 12;
-            if (s.billingCycle === 'weekly') return sum + converted * 4;
-            return sum + converted;
-          }, 0);
 
   if (isLoading) {
     return (

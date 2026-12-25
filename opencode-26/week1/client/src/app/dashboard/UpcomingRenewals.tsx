@@ -17,6 +17,7 @@ interface Subscription {
 
 interface UpcomingRenewalsProps {
   subscriptions: Subscription[];
+  displayCurrency?: string;
 }
 
 const getUrgency = (days: number) => {
@@ -27,6 +28,7 @@ const getUrgency = (days: number) => {
 
 const UpcomingRenewals: React.FC<UpcomingRenewalsProps> = ({
   subscriptions,
+  displayCurrency = 'USD',
 }) => {
   const upcoming = subscriptions
     .filter((sub) => {
@@ -60,10 +62,6 @@ const UpcomingRenewals: React.FC<UpcomingRenewalsProps> = ({
           const urgency = getUrgency(days);
           const icon = getServiceIcon(sub.name);
           const colors = getServiceColors(sub.name);
-          const nativeCurrency = (sub.currency || 'USD').trim().toUpperCase();
-          const showConvertedHint =
-            nativeCurrency !== displayCurrency &&
-            isSupportedClientCurrency(nativeCurrency);
           return (
             <Card
               key={sub.name + sub.renewalDate}

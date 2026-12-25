@@ -10,6 +10,16 @@ import {
 } from '../config/gmail.config.js';
 import { GmailReconnectError, gmailStatus, isRevoked, isTransient, withBackoff } from './gmailRetry.js';
 
+export class GmailFetchError extends Error {
+    constructor(message, { status = 500, code = 'GMAIL_FETCH_ERROR', reconnectRequired = false } = {}) {
+        super(message);
+        this.name = 'GmailFetchError';
+        this.status = status;
+        this.code = code;
+        this.reconnectRequired = reconnectRequired;
+    }
+}
+
 /**
  * Email Fetcher Service
  * Fetches subscription-related emails using bounded date-range queries,
@@ -32,11 +42,6 @@ const METADATA_BATCH_SIZE = 10;
  * Build Gmail search query from keywords
  * Uses OR to match any keyword, optionally limited to the last `daysBack` days
  */
-const buildSearchQuery = (keywords = SUBSCRIPTION_KEYWORDS, daysBack = null) => {
-    const query = keywords.map(k => `(${k})`).join(' OR ');
-    return daysBack ? `(${query}) newer_than:${daysBack}d` : query;
-};
-
 // Keep the record so the account still shows as needing a reconnect after a reload.
 // Matching on the refresh token avoids flagging a connection the user has just renewed.
 export const markNeedsReconnect = ({ _id, refreshToken }) =>
@@ -97,6 +102,8 @@ export const withRetry = async (
     }
 };
 
+const MAX_SYNC_DAYS_BACK = 365;
+
 /**
  * Normalizes and validates daysBack input. Returns null when omitted.
  */
@@ -117,7 +124,8 @@ export const normalizeDaysBack = (daysBack) => {
 /**
  * Build Gmail search query from keywords and optional lookback window (daysBack).
  */
-const buildSearchQuery = (keywords = SUBSCRIPTION_KEYWORDS, { daysBack = null } = {}) => {
+const buildSearchQuery = (keywords = SUBSCRIPTION_KEYWORDS, options = null) => {
+    const daysBack = options && typeof options === 'object' ? options.daysBack : options;
     const cleanKeywords = (Array.isArray(keywords) && keywords.length > 0 ? keywords : SUBSCRIPTION_KEYWORDS)
         .map((k) => String(k).trim())
         .filter(Boolean);

@@ -5,6 +5,7 @@ import {
     generateAuthUrl,
     exchangeCodeForTokens,
     getUserEmail,
+    refreshAccessToken,
     encryptToken,
     generateState,
 } from '../config/gmail.config.js';
@@ -264,7 +265,7 @@ export const getStatus = async (req, res) => {
             });
         }
 
-        const gmailToken = await GmailToken.findOne({ userId: req.user.id }).lean();
+        const gmailToken = await GmailToken.findOne({ userId: req.user.id });
 
         if (!gmailToken) {
             return res.json({
@@ -600,10 +601,6 @@ export const saveSubscriptions = async (req, res) => {
             ...result,
         });
     } catch (error) {
-        sendGmailError(res, error, 'Failed to stage Gmail candidates');
-    }
-};
-
         sendGmailError(res, error, 'Failed to stage Gmail candidates');
     }
 };

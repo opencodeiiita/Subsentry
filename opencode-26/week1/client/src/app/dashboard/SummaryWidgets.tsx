@@ -1,10 +1,10 @@
 'use client';
 
 import { Card } from '@/components/ui/card';
-import { AnalyticsOverview } from '@/lib/api';
-import { formatCurrency } from '@/lib/utils';
+import { AnalyticsOverview, Subscription } from '@/lib/api';
+import { convertCurrency, formatCurrency, isSupportedCurrency } from '@/lib/utils';
 import { Calendar, CreditCard, TrendingUp, Zap } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 interface SummaryWidgetsProps {
   subscriptions: Subscription[];
@@ -50,7 +50,7 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics, rates }: Su
     const activeSubscriptions = subscriptions.filter((s) => s.status === 'active');
     const monthlySpend = activeSubscriptions.reduce((sum, sub) => {
       const nativeCurrency = sub.currency || 'USD';
-      if (!isSupportedClientCurrency(nativeCurrency)) return sum;
+      if (!isSupportedCurrency(nativeCurrency)) return sum;
       const amountInDisplay = convertCurrency(
         sub.amount,
         sub.currency || 'USD',
@@ -92,7 +92,15 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics, rates }: Su
   const formatTotal = (value: number) =>
     analytics ? formatCurrency(value, analytics.displayCurrency) : '--';
 
-  const widgetData = [
+  const widgetData: Array<{
+    label: string;
+    value: string | number | null;
+    subLabel?: string | null;
+    icon: React.ReactNode;
+    highlight: boolean;
+    bg: string;
+    ring: string;
+  }> = [
     {
       label: 'Monthly Spend',
       value: formatTotal(animatedMonthly),

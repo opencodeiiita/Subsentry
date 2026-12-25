@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 import GmailSync from '../../components/gmail/GmailSync';
+import { clearSyncProgress } from '../../components/gmail/GmailSyncPanel';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -55,7 +56,29 @@ type UpcomingRenewal = {
   currency?: string;
 };
 
-const gmailNotices = new Map([
+type ApiError = Error & {
+  status?: number;
+  reconnectRequired?: boolean;
+};
+
+function toApiError(
+  res: Response,
+  data: { error?: string; message?: string; reconnectRequired?: boolean } | null | undefined,
+  fallback: string
+): ApiError {
+  const err = new Error(data?.error || data?.message || fallback) as ApiError;
+  err.status = res.status;
+  err.reconnectRequired = Boolean(data?.reconnectRequired);
+  return err;
+}
+
+type GmailNotice = {
+  message: string;
+  tone: 'success' | 'error' | 'warning';
+  showReconnect?: boolean;
+};
+
+const gmailNotices = new Map<string, GmailNotice>([
   ['success', { message: 'Gmail connected successfully.', tone: 'success' }],
   ['denied', { message: 'Gmail access was denied.', tone: 'error' }],
   ['error', { message: 'Gmail connection failed. Try again.', tone: 'error' }],
@@ -72,7 +95,7 @@ export default function SettingsPage() {
 function SettingsContent() {
   const { getToken, userId } = useAuth();
   const gmailState = useSearchParams().get('gmail');
-  const [tokenWarning, setTokenWarning] = useState<string | null>(null);
+  const [tokenWarning, setTokenWarning] = useState<boolean>(false);
   const [status, setStatus] = useState<GmailStatus | null>(null);
   const [emails, setEmails] = useState<EmailPreview[]>([]);
   const [verifiedEmails, setVerifiedEmails] = useState<string[]>([]);
@@ -113,9 +136,10 @@ function SettingsContent() {
     setSaveResult(null);
   }, []);
 
-  const handleInvalidToken = useCallback((message: string) => {
+  const handleInvalidToken = useCallback((message: string, force = false) => {
     const normalized = message.toLowerCase();
     const isInvalid =
+      force ||
       normalized.includes('reconnect gmail') ||
       normalized.includes('token is invalid') ||
       normalized.includes('invalid encrypted token') ||
@@ -128,6 +152,20 @@ function SettingsContent() {
 
     return false;
   }, [requireReconnect]);
+
+  const handleReconnect = useCallback(
+    (err: unknown) => {
+      const apiErr = err as ApiError | null | undefined;
+      if (apiErr?.reconnectRequired || apiErr?.status === 401) {
+        requireReconnect();
+        return;
+      }
+      if (err instanceof Error) {
+        handleInvalidToken(err.message);
+      }
+    },
+    [handleInvalidToken, requireReconnect]
+  );
 
   const [statusVersion, refreshStatus] = useState(0);
 
@@ -589,8 +627,12 @@ function SettingsContent() {
     }
   };
 
-  const gmailNotice = tokenWarning
-    ? { message: 'Your Gmail access has expired or was revoked. Reconnect Gmail to keep scanning.', tone: 'warning' }
+  const gmailNotice: GmailNotice | undefined = tokenWarning
+    ? {
+        message: 'Your Gmail access has expired or was revoked. Reconnect Gmail to keep scanning.',
+        tone: 'warning',
+        showReconnect: true,
+      }
     : gmailNotices.get(gmailState ?? '');
 
   return (

@@ -53,21 +53,12 @@ type TrendPoint = {
   amount: number;
 };
 
-type CurrencyBreakdown = {
-  currency: string;
-  monthlyTotal: number;
-  yearlyTotal: number;
-  count: number;
-  isSupported: boolean;
-};
-
 export default function AnalyticsPage() {
   const { getToken } = useAuth();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
   const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
-  const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
   const [activeCurrency, setActiveCurrency] = useState('USD');
   const [rateTimestamp, setRateTimestamp] = useState<string | null>(null);
@@ -125,16 +116,7 @@ export default function AnalyticsPage() {
     };
   }, [getToken, displayCurrency]);
 
-  const overview = analytics?.overview;
-  const categories = analytics?.categories ?? [];
-  const trendSeries = analytics?.trendSeries ?? [];
-  const byCurrency = analytics?.byCurrency ?? [];
   const maxTrend = Math.max(0, ...trendSeries.map((point) => point.amount));
-
-  // Uses the currency of the loaded data, so old totals keep their own symbol while new ones load.
-  const formatTotal = (amount: number) =>
-    formatCurrency(amount, analytics?.displayCurrency ?? displayCurrency);
-
   const hasTrend = trendSeries.length > 0 && (categories.length > 0 || maxTrend > 0);
   const isEmpty = !isLoading && !error && categories.length === 0 && !hasTrend && byCurrency.length === 0;
   const formattedRateDate = formatFxRateDate(rateTimestamp);
