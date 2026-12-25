@@ -10,10 +10,11 @@ import { GmailReconnectError, gmailStatus, isRevoked, isTransient, withBackoff }
 
 /**
  * Email Fetcher Service
- * Fetches subscription-related emails using intelligent Gmail search queries
+ * Fetches subscription-related emails using bounded date-range queries,
+ * pagination cursors, exponential backoff for transient failures, and
+ * revoked-token cleanup.
  */
 
-// Keywords for finding subscription-related emails
 const SUBSCRIPTION_KEYWORDS = [
     'invoice',
     'subscription',
@@ -46,22 +47,88 @@ const rejectConnection = async (connection, error) => {
 };
 
 /**
- * Get valid access token for user, refreshing if needed
- * @param {string} userId - User ID
- * @param {boolean} forceRefresh - Force token refresh
- * @returns {Object} - { accessToken, gmailToken }
+ * Executes an async Gmail operation with bounded exponential backoff on 429 / 5xx errors.
  */
-const getValidAccessToken = async (userId, forceRefresh = false) => {
+export const withRetry = async (
+    operation,
+    {
+        maxRetries = 3,
+        baseDelayMs = 250,
+        maxDelayMs = 4000,
+        sleep = defaultSleep,
+    } = {}
+) => {
+    let attempt = 0;
+
+    while (true) {
+        try {
+            return await operation(attempt);
+        } catch (error) {
+            if (!isTransientGmailError(error) || attempt >= maxRetries) {
+                throw error;
+            }
+
+            const expDelay = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt));
+            const retryAfterMs = getRetryAfterMs(error);
+            const delayMs = retryAfterMs !== null ? Math.min(maxDelayMs, Math.max(expDelay, retryAfterMs)) : expDelay;
+
+            attempt += 1;
+            await sleep(delayMs, attempt, error);
+        }
+    }
+};
+
+/**
+ * Normalizes and validates daysBack input. Returns null when omitted.
+ */
+export const normalizeDaysBack = (daysBack) => {
+    if (daysBack === undefined || daysBack === null || daysBack === '') {
+        return null;
+    }
+    const parsed = Number.parseInt(String(daysBack), 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > MAX_SYNC_DAYS_BACK || String(daysBack).trim() !== String(parsed)) {
+        throw new GmailFetchError(
+            `daysBack must be an integer between 1 and ${MAX_SYNC_DAYS_BACK}`,
+            { status: 400, code: 'INVALID_DAYS_BACK' }
+        );
+    }
+    return parsed;
+};
+
+/**
+ * Build Gmail search query from keywords and optional lookback window (daysBack).
+ */
+const buildSearchQuery = (keywords = SUBSCRIPTION_KEYWORDS, { daysBack = null } = {}) => {
+    const cleanKeywords = (Array.isArray(keywords) && keywords.length > 0 ? keywords : SUBSCRIPTION_KEYWORDS)
+        .map((k) => String(k).trim())
+        .filter(Boolean);
+
+    const keywordClause = cleanKeywords.map((k) => `(${k})`).join(' OR ');
+    const normalizedDays = normalizeDaysBack(daysBack);
+
+    if (normalizedDays !== null) {
+        return `(${keywordClause}) newer_than:${normalizedDays}d`;
+    }
+    return keywordClause;
+};
+
+/**
+ * Get valid access token for user, refreshing if needed and clearing revoked tokens.
+ */
+const getValidAccessToken = async (userId, forceRefresh = false, retryOptions = {}) => {
     const gmailToken = await GmailToken.findOne({ userId });
 
     if (!gmailToken) {
-        throw new Error('Gmail not connected');
+        throw new GmailFetchError('Gmail not connected', {
+            status: 400,
+            code: 'GMAIL_NOT_CONNECTED',
+            reconnectRequired: true,
+        });
     }
 
     if (gmailToken.needsReconnect) throw new GmailReconnectError();
     const connection = { _id: gmailToken._id, refreshToken: gmailToken.refreshToken };
 
-    // Save both tokens together after refreshing or reading the access token.
     try {
         const refresh = reencryptIfNeeded(gmailToken.refreshToken);
         if (refresh.rotated) gmailToken.refreshToken = refresh.encryptedToken;
@@ -69,15 +136,14 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         return rejectConnection(connection, error);
     }
 
-    // Check if token is expired (with 5 minute buffer)
-    const bufferMs = 5 * 60 * 1000; // 5 minutes
+    const bufferMs = 5 * 60 * 1000;
     const isExpired = forceRefresh || new Date() > new Date(new Date(gmailToken.expiresAt).getTime() - bufferMs);
 
     console.log('[Gmail] Token check:', {
         expiresAt: gmailToken.expiresAt,
         isExpired,
         forceRefresh,
-        now: new Date().toISOString()
+        now: new Date().toISOString(),
     });
 
     if (isExpired || forceRefresh) {
@@ -90,9 +156,11 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
             return rejectConnection(connection, error);
         }
 
-        // Update stored token
+        if (!newTokens?.access_token) {
+            return invalidateToken('Gmail authorization expired or was revoked. Please reconnect Gmail.');
+        }
+
         gmailToken.accessToken = encryptToken(newTokens.access_token);
-        // Fix: expiry_date is already a timestamp, not duration
         gmailToken.expiresAt = new Date(newTokens.expiry_date || Date.now() + 3600 * 1000);
         await gmailToken.save();
 
@@ -100,7 +168,6 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
         return { accessToken: newTokens.access_token, gmailToken };
     }
 
-    // Decrypt and lazily re-encrypt if stored under a previous key or legacy format
     let accessToken;
     try {
         const result = reencryptIfNeeded(gmailToken.accessToken);
@@ -110,6 +177,7 @@ const getValidAccessToken = async (userId, forceRefresh = false) => {
     } catch (error) {
         return rejectConnection(connection, error);
     }
+
     return { accessToken, gmailToken };
 };
 
@@ -144,7 +212,7 @@ const fetchMetadata = async (accessToken, messages) => {
  */
 export const fetchTransactionalEmails = async (userId, options = {}) => {
     const {
-        maxResults = 20,
+        maxResults = DEFAULT_MAX_RESULTS,
         pageToken = null,
         keywords = SUBSCRIPTION_KEYWORDS,
         daysBack = null,

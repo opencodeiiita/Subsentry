@@ -350,6 +350,45 @@ export const disconnect = async (req, res) => {
     }
 };
 
+const handleGmailApiError = (res, error, fallbackMessage) => {
+    if (error instanceof GmailFetchError) {
+        const payload = {
+            success: false,
+            code: error.code,
+            error: error.message,
+        };
+        if (error.reconnectRequired) {
+            payload.reconnectRequired = true;
+        }
+        if (error.retryAfter) {
+            payload.retryAfter = error.retryAfter;
+        }
+        return res.status(error.status).json(payload);
+    }
+
+    if (error.message === 'Gmail not connected') {
+        return res.status(400).json({
+            success: false,
+            code: 'GMAIL_NOT_CONNECTED',
+            reconnectRequired: true,
+            error: 'Gmail not connected. Please connect your Gmail first.',
+        });
+    }
+
+    if (error.code === 429 || error.status === 429 || error.message?.includes('Rate Limit')) {
+        return res.status(429).json({
+            success: false,
+            code: 'GMAIL_RATE_LIMITED',
+            error: 'Rate limit exceeded. Please try again later.',
+            retryAfter: 60,
+        });
+    }
+
+    return res.status(500).json({
+        success: false,
+        error: fallbackMessage,
+    });
+};
 /**
  * Fetch transactional emails
  * GET /api/gmail/emails
@@ -364,8 +403,9 @@ export const fetchEmails = async (req, res) => {
         }
 
         // Parse query parameters
-        const maxResults = Math.min(parseInt(req.query.limit) || 20, 100);
+        const maxResults = Math.min(parseInt(req.query.maxResults || req.query.limit, 10) || 20, 100);
         const pageToken = req.query.pageToken || null;
+        const daysBack = req.query.daysBack;
         const keywords = req.query.keywords
             ? req.query.keywords.split(',').map(k => k.trim())
             : undefined;
@@ -373,6 +413,7 @@ export const fetchEmails = async (req, res) => {
         const result = await fetchTransactionalEmails(req.user.id, {
             maxResults,
             pageToken,
+            daysBack,
             keywords,
         });
 
