@@ -1,11 +1,6 @@
 import { Card } from '@/components/ui/card';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
-import {
-  convertCurrency,
-  formatCurrency,
-  getDaysUntilRenewal,
-  isSupportedClientCurrency,
-} from '@/lib/utils';
+import { convertCurrencyWithMeta, formatCurrency, getDaysUntilRenewal } from '@/lib/utils';
 import { format } from 'date-fns';
 import { AlertTriangle, Calendar } from 'lucide-react';
 import React from 'react';
@@ -22,7 +17,6 @@ interface Subscription {
 
 interface UpcomingRenewalsProps {
   subscriptions: Subscription[];
-  displayCurrency: string;
 }
 
 const getUrgency = (days: number) => {
@@ -33,7 +27,6 @@ const getUrgency = (days: number) => {
 
 const UpcomingRenewals: React.FC<UpcomingRenewalsProps> = ({
   subscriptions,
-  displayCurrency,
 }) => {
   const upcoming = subscriptions
     .filter((sub) => {
@@ -105,18 +98,26 @@ const UpcomingRenewals: React.FC<UpcomingRenewalsProps> = ({
                 </div>
               </div>
               <div className="flex flex-col items-end">
-                <span className="font-semibold text-white text-lg">
-                  {formatCurrency(sub.amount, nativeCurrency)}
-                </span>
-                {showConvertedHint && (
-                  <span className="text-[11px] text-gray-400">
-                    &approx;{' '}
-                    {formatCurrency(
-                      convertCurrency(sub.amount, nativeCurrency, displayCurrency),
-                      displayCurrency
-                    )}
-                  </span>
-                )}
+                {(() => {
+                  const nativeCurrency = (sub.currency || 'USD').toUpperCase();
+                  const converted = convertCurrencyWithMeta(
+                    sub.amount,
+                    nativeCurrency,
+                    displayCurrency
+                  );
+                  return (
+                    <>
+                      <span className="font-semibold text-white text-lg">
+                        {formatCurrency(sub.amount, nativeCurrency)}
+                      </span>
+                      {nativeCurrency !== displayCurrency && converted.isSupported && (
+                        <span className="text-[11px] text-amber-300/80">
+                          ≈ {formatCurrency(converted.amount, displayCurrency)} est.
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
                 <span
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold mt-2
                     ${

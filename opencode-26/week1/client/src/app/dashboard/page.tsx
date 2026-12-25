@@ -2,15 +2,16 @@
 
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Subscription } from '@/lib/api';
+import { AnalyticsOverview, getAnalyticsOverview, Subscription } from '@/lib/api';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
 import {
   cn,
-  convertCurrency,
+  convertCurrencyWithMeta,
   CURRENCY_OPTIONS,
+  DEFAULT_FX_RATES,
   formatCurrency,
   formatDate,
-  formatRateDate,
+  formatFxRateDate,
   getCategoryColor,
   getDaysUntilRenewal,
   isSupportedClientCurrency,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import CurrencyNote from '../components/CurrencyNote';
 import DashboardLayout from '../components/DashboardLayout';
 import SummaryWidgets from './SummaryWidgets';
 import UpcomingRenewals from './UpcomingRenewals';
@@ -35,31 +37,12 @@ import UpcomingRenewals from './UpcomingRenewals';
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
-type AnalyticsOverview = {
-  monthlySpend?: number;
-  yearlySpend?: number;
-  activeCount?: number;
-  trialCount?: number;
-  displayCurrency?: string;
-  isEstimated?: boolean;
-  hasMixedCurrencies?: boolean;
-  rateTimestamp?: string;
-  unsupportedCount?: number;
-  unsupportedCurrencies?: string[];
-};
-
 type CurrencyBreakdown = {
   currency: string;
   monthlyTotal: number;
   yearlyTotal: number;
   count: number;
-  isSupported?: boolean;
-};
-
-type CategoryItem = {
-  category: string;
-  spend: number;
-  percentage: number;
+  isSupported: boolean;
 };
 
 export default function Dashboard() {
@@ -67,12 +50,24 @@ export default function Dashboard() {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
-  const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [analytics, setAnalytics] = useState<{
+    monthlySpend?: number;
+    yearlySpend?: number;
+    activeCount?: number;
+    trialCount?: number;
+    displayCurrency?: string;
+  } | null>(null);
   const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);
-  const [analyticsCategories, setAnalyticsCategories] = useState<CategoryItem[]>([]);
+  const [rateTimestamp, setRateTimestamp] = useState<string | null>(null);
+  const [isEstimated, setIsEstimated] = useState(false);
+  const [hasMixedCurrencies, setHasMixedCurrencies] = useState(false);
+  const [unsupportedCurrencies, setUnsupportedCurrencies] = useState<string[]>([]);
+  const [fxRates, setFxRates] = useState<Record<string, number>>(DEFAULT_FX_RATES);
 
   useEffect(() => {
-    const fetchSubscriptions = async () => {
+    let cancelled = false;
+
+    const fetchData = async () => {
       try {
         const token = await getToken?.();
         const headers: Record<string, string> = {};
@@ -80,26 +75,89 @@ export default function Dashboard() {
           headers.Authorization = `Bearer ${token}`;
         }
 
-        const subscriptionsRes = await fetch(
-          `${API_BASE_URL}/api/subscriptions`,
-          { headers }
-        );
+        const [subscriptionsRes, analyticsRes] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/subscriptions`, { headers }),
+          fetch(
+            `${API_BASE_URL}/api/analytics/overview?displayCurrency=${encodeURIComponent(displayCurrency)}`,
+            { headers }
+          ),
+        ]);
 
         if (!subscriptionsRes.ok) {
           throw new Error(`API error: ${subscriptionsRes.status}`);
         }
 
         const data = await subscriptionsRes.json();
+        if (cancelled) return;
         setSubscriptions(Array.isArray(data.data) ? data.data : []);
+
+        if (analyticsRes.ok) {
+          const analyticsPayload = await analyticsRes.json();
+          if (cancelled) return;
+          setAnalytics(
+            analyticsPayload?.overview
+              ? {
+                  ...analyticsPayload.overview,
+                  displayCurrency:
+                    analyticsPayload.displayCurrency || displayCurrency,
+                }
+              : null
+          );
+          setByCurrency(
+            Array.isArray(analyticsPayload?.byCurrency)
+              ? analyticsPayload.byCurrency
+              : []
+          );
+          setRateTimestamp(analyticsPayload?.rateTimestamp ?? null);
+          setIsEstimated(Boolean(analyticsPayload?.isEstimated));
+          setHasMixedCurrencies(Boolean(analyticsPayload?.hasMixedCurrencies));
+          setUnsupportedCurrencies(
+            Array.isArray(analyticsPayload?.unsupportedCurrencies)
+              ? analyticsPayload.unsupportedCurrencies
+              : []
+          );
+          if (analyticsPayload?.rates && typeof analyticsPayload.rates === 'object') {
+            setFxRates(analyticsPayload.rates);
+          }
+        }
       } catch (err) {
-        console.error('Failed to fetch subscriptions', err);
+        if (!cancelled) {
+          console.error('Failed to fetch subscriptions', err);
+        }
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
-    fetchSubscriptions();
-  }, [getToken]);
+    fetchData();
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken, displayCurrency]);
+
+  useEffect(() => {
+    let ignore = false;
+
+    const fetchAnalytics = async () => {
+      try {
+        const token = await getToken?.();
+        if (!token) throw new Error('Authentication required');
+        const data = await getAnalyticsOverview(token, displayCurrency);
+        if (ignore) return;
+        setAnalytics(data);
+        setAnalyticsError(false);
+      } catch (err) {
+        if (ignore) return;
+        console.error('Failed to fetch analytics', err);
+        setAnalyticsError(true);
+      }
+    };
+
+    fetchAnalytics();
+    return () => {
+      ignore = true;
+    };
+  }, [getToken, displayCurrency]);
 
   useEffect(() => {
     let isCancelled = false;
@@ -157,6 +215,8 @@ export default function Dashboard() {
   const urgentRenewals = subscriptions.filter(
     (s) => s.status === 'active' && isUrgentRenewal(s.renewalDate)
   );
+
+  const topCategory = analytics?.categories[0];
 
   // Get recent subscriptions sorted by renewal date
   const recentSubscriptions = [...subscriptions]
@@ -272,19 +332,32 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Currency Controls & Conversion Status */}
+      {/* Dashboard Summary Widgets */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2a2a2a] bg-[#0f0f0f] px-3 py-1 text-xs font-medium text-gray-300">
-            <Coins className="w-3.5 h-3.5 text-blue-400" />
-            Summary in {activeCurrency}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2a2a2a] bg-[#0f0f0f] px-3 py-1 text-xs text-gray-300">
+            Active currency: <strong className="text-white">{analytics?.displayCurrency || displayCurrency}</strong>
           </span>
-          {analytics?.isEstimated && (
+          {(isEstimated || hasMixedCurrencies) && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
-              <Info className="w-3.5 h-3.5" />
               Estimated conversion
-              {formattedRateDate ? ` · Rates as of ${formattedRateDate}` : ''}
+              {formatFxRateDate(rateTimestamp)
+                ? ` · FX rates ${formatFxRateDate(rateTimestamp)}`
+                : ''}
             </span>
+          )}
+          {byCurrency.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {byCurrency.map((bucket) => (
+                <span
+                  key={bucket.currency}
+                  className="rounded-full border border-[#242424] bg-[#141414] px-2.5 py-1 text-xs text-gray-300"
+                >
+                  {formatCurrency(bucket.monthlyTotal, bucket.currency)}/mo ({bucket.count})
+                  {!bucket.isSupported ? ' · Unsupported' : ''}
+                </span>
+              ))}
+            </div>
           )}
         </div>
 
@@ -301,24 +374,22 @@ export default function Dashboard() {
           ))}
         </select>
       </div>
-
       {unsupportedCurrencies.length > 0 && (
         <div
-          role="status"
+          role="alert"
           className="mb-4 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
         >
-          <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-400" />
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
           <span>
-            Flagged unsupported currenc{unsupportedCurrencies.length > 1 ? 'ies' : 'y'}:{' '}
-            {unsupportedCurrencies.join(', ')} (excluded from converted totals; shown in original currency below).
+            Unsupported currency codes flagged ({unsupportedCurrencies.join(', ')}). Native amounts are shown on individual subscriptions.
           </span>
         </div>
       )}
-
       <SummaryWidgets
         subscriptions={subscriptions}
         displayCurrency={activeCurrency}
         analytics={analytics ?? undefined}
+        rates={fxRates}
       />
 
       {byCurrency.length > 1 && (
@@ -339,10 +410,7 @@ export default function Dashboard() {
       )}
 
       {/* Upcoming Renewals Section */}
-      <UpcomingRenewals
-        subscriptions={subscriptions}
-        displayCurrency={activeCurrency}
-      />
+      <UpcomingRenewals subscriptions={subscriptions} />
 
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -430,12 +498,35 @@ export default function Dashboard() {
                       </span>
                     </div>
                     <div className="text-right hidden sm:block">
-                      <div className="font-semibold text-white">
-                        {formatCurrency(sub.amount, nativeCurrency)}
-                      </div>
-                      <div className="text-xs text-gray-500">
-                        /{sub.billingCycle === 'yearly' ? 'year' : 'mo'} · {nativeCurrency}
-                      </div>
+                      {(() => {
+                        const nativeCurrency = (sub.currency || 'USD').toUpperCase();
+                        const converted = convertCurrencyWithMeta(
+                          sub.amount,
+                          nativeCurrency,
+                          displayCurrency,
+                          fxRates
+                        );
+                        return (
+                          <>
+                            <div className="font-semibold text-white">
+                              {formatCurrency(sub.amount, nativeCurrency)}
+                            </div>
+                            {nativeCurrency !== displayCurrency && converted.isSupported && (
+                              <div className="text-[11px] text-amber-300/80">
+                                ≈ {formatCurrency(converted.amount, displayCurrency)} est.
+                              </div>
+                            )}
+                            {!converted.isSupported && (
+                              <div className="text-[11px] text-amber-400">
+                                Unsupported FX
+                              </div>
+                            )}
+                            <div className="text-xs text-gray-500">
+                              /{sub.billingCycle === 'yearly' ? 'year' : 'mo'}
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
                     <div
                       className={cn(
@@ -512,7 +603,23 @@ export default function Dashboard() {
             <p className="text-sm text-gray-400 mb-4">
               Your productivity tools account for{' '}
               <span className="text-white font-medium">
-                {formatCurrency(productivityMonthlySpend, activeCurrency)}
+                {formatCurrency(
+                  subscriptions
+                    .filter(
+                      (s) =>
+                        s.category === 'productivity' && s.status === 'active'
+                    )
+                    .reduce((sum, s) => {
+                      const res = convertCurrencyWithMeta(
+                        s.amount,
+                        s.currency || 'USD',
+                        displayCurrency,
+                        fxRates
+                      );
+                      return res.isSupported ? sum + res.amount : sum;
+                    }, 0),
+                  displayCurrency
+                )}
               </span>{' '}
               of your monthly spend.
             </p>
