@@ -4,8 +4,10 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
+  AnalyticsOverview,
   Subscription,
   deleteSubscription,
+  getAnalyticsOverview,
   getSubscriptions,
   updateSubscription,
 } from '@/lib/api';
@@ -15,6 +17,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { CreditCard, ListFilter, Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
+import CurrencyNote from '../components/CurrencyNote';
 import DashboardLayout from '../components/DashboardLayout';
 import {
   FilterBar,
@@ -37,6 +40,7 @@ export default function SubscriptionsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
 
   // View state
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -82,6 +86,30 @@ export default function SubscriptionsPage() {
 
     fetchSubscriptions();
   }, [getToken]);
+
+  // Reload the totals whenever a subscription or the display currency changes
+  useEffect(() => {
+    if (subscriptions.length === 0) return;
+    let ignore = false;
+
+    const fetchTotals = async () => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const data = await getAnalyticsOverview(token, displayCurrency);
+        if (!ignore) setAnalytics(data);
+      } catch (err) {
+        if (ignore) return;
+        console.error('Failed to load totals', err);
+        setAnalytics(null);
+      }
+    };
+
+    fetchTotals();
+    return () => {
+      ignore = true;
+    };
+  }, [getToken, displayCurrency, subscriptions]);
 
   // Calculate active filters count
   const activeFiltersCount = [
@@ -206,8 +234,9 @@ export default function SubscriptionsPage() {
       {!isLoading && subscriptions.length > 0 && (
         <div className="mb-6">
           <div className="flex items-center justify-between gap-4 mb-3">
-            <div className="text-sm text-gray-400">Totals shown in</div>
+            <div aria-live="polite">{analytics && <CurrencyNote analytics={analytics} />}</div>
             <select
+              aria-label="Display currency"
               value={displayCurrency}
               onChange={(e) => setDisplayCurrency(e.target.value)}
               className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
@@ -219,7 +248,7 @@ export default function SubscriptionsPage() {
               ))}
             </select>
           </div>
-          <QuickStats subscriptions={subscriptions} displayCurrency={displayCurrency} />
+          <QuickStats subscriptions={subscriptions} analytics={analytics} />
         </div>
       )}
 

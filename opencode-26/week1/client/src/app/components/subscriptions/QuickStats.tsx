@@ -1,32 +1,21 @@
 'use client';
 
-import { Subscription } from '@/lib/api';
-import { convertCurrency, formatCurrency, isUrgentRenewal, getDaysUntilRenewal } from '@/lib/utils';
+import { AnalyticsOverview, Subscription } from '@/lib/api';
+import { formatCurrency, isUrgentRenewal, getDaysUntilRenewal } from '@/lib/utils';
 import { DollarSign, CreditCard, AlertTriangle, Clock } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { SpotlightCard, AnimatedCounter } from '@/components/ui/aceternity';
 
 interface QuickStatsProps {
   subscriptions: Subscription[];
-  displayCurrency: string;
+  analytics: AnalyticsOverview | null;
 }
 
-export default function QuickStats({ subscriptions, displayCurrency }: QuickStatsProps) {
+export default function QuickStats({ subscriptions, analytics }: QuickStatsProps) {
   const activeSubscriptions = subscriptions.filter(s => s.status === 'active');
 
-  const monthlyTotal = activeSubscriptions.reduce((sum, sub) => {
-    const amountInDisplay = convertCurrency(
-      sub.amount,
-      sub.currency || 'USD',
-      displayCurrency
-    );
-    if (sub.billingCycle === 'monthly') return sum + amountInDisplay;
-    if (sub.billingCycle === 'yearly') return sum + (amountInDisplay / 12);
-    if (sub.billingCycle === 'weekly') return sum + (amountInDisplay * 4.33);
-    return sum + amountInDisplay;
-  }, 0);
-
-  const yearlyTotal = monthlyTotal * 12;
+  const formatTotal = (amount?: number) =>
+    analytics && amount !== undefined ? formatCurrency(amount, analytics.displayCurrency) : '--';
 
   const urgentRenewals = subscriptions.filter(s => 
     s.status === 'active' && isUrgentRenewal(s.renewalDate)
@@ -39,13 +28,13 @@ export default function QuickStats({ subscriptions, displayCurrency }: QuickStat
   const stats = [
     {
       label: 'Monthly Spend',
-      value: monthlyTotal,
-      displayValue: formatCurrency(monthlyTotal, displayCurrency),
+      value: 0,
+      displayValue: formatTotal(analytics?.overview.monthlySpend),
       icon: DollarSign,
       iconBg: 'bg-blue-500/20',
       iconColor: 'text-blue-400',
       spotlightColor: 'rgba(59, 130, 246, 0.15)',
-      change: `${formatCurrency(yearlyTotal, displayCurrency)}/year`,
+      change: `${formatTotal(analytics?.overview.yearlySpend)}/year`,
       isMonetary: true,
     },
     {
@@ -113,9 +102,7 @@ export default function QuickStats({ subscriptions, displayCurrency }: QuickStat
               </div>
               <div className="text-2xl font-bold text-white mb-1">
                 {stat.isMonetary ? (
-                  <span>
-                    $<AnimatedCounter value={Math.round(stat.value)} duration={1} />
-                  </span>
+                  stat.displayValue
                 ) : (
                   <AnimatedCounter value={stat.value} duration={0.8} />
                 )}
