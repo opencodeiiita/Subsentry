@@ -1,251 +1,291 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportSPKI, generateKeyPair, SignJWT } from 'jose';
+import { setTimeout as sleep } from 'node:timers/promises';
 import request from 'supertest';
 import app from '../src/app.js';
-import { encryptToken } from '../src/config/gmail.config.js';
-import * as gmailConfig from '../src/config/gmail.config.js';
 import { GmailToken } from '../src/models/GmailToken.js';
 import { SubscriptionCandidate } from '../src/models/SubscriptionCandidate.js';
-import {
-    buildSearchQuery,
-    fetchTransactionalEmails,
-    withRetry,
-} from '../src/services/emailFetcher.js';
+import { encryptToken, getEmailMetadata, refreshAccessToken, searchEmails } from '../src/config/gmail.config.js';
 import { startDb, stopDb } from './helpers/testDb.js';
 
+vi.mock('node:timers/promises', async (importOriginal) => {
+  const setTimeout = vi.fn(async () => {});
+  return { ...(await importOriginal()), setTimeout, default: { setTimeout } };
+});
 vi.mock('../src/config/gmail.config.js', async (importOriginal) => ({
-    ...(await importOriginal()),
-    searchEmails: vi.fn(),
-    getEmailMetadata: vi.fn(),
-    refreshAccessToken: vi.fn(),
+  ...(await importOriginal()),
+  exchangeCodeForTokens: async () => ({ access_token: 'access-new', refresh_token: 'refresh-new' }),
+  getUserEmail: async () => 'reader@example.test',
+  refreshAccessToken: vi.fn(),
+  searchEmails: vi.fn(),
+  getEmailMetadata: vi.fn(),
 }));
 
-const USER_A = 'user_sync_alice';
-const tokens = {};
+const USER = 'user_reader';
+const OTHER = 'user_other';
+let token;
+
+const httpError = (status, extra = {}) =>
+  Object.assign(new Error(`HTTP ${status}`), { status, response: { status, headers: {}, data: {} }, ...extra });
+const revoked = () => httpError(400, { response: { status: 400, headers: {}, data: { error: 'invalid_grant' } } });
+
+const email = (id, sender = 'Netflix <info@netflix.com>') => ({
+  messageId: id,
+  subject: 'Your Netflix monthly subscription receipt',
+  sender,
+  snippet: 'Payment received. $15.49 billed monthly.',
+  timestamp: '2026-12-01T10:00:00Z',
+});
+const page = (ids, nextPageToken = null) => ({ messages: ids.map((id) => ({ id })), nextPageToken });
+const sync = (body = {}) =>
+  request(app).post('/api/gmail/sync').set('Authorization', `Bearer ${token}`).send(body);
+const status = () => request(app).get('/api/gmail/status').set('Authorization', `Bearer ${token}`);
+const connect = (fields = {}) => GmailToken.create({
+  userId: USER,
+  email: 'reader@example.test',
+  accessToken: encryptToken('access-old'),
+  refreshToken: encryptToken('refresh-old'),
+  expiresAt: new Date(Date.now() + 3_600_000),
+  ...fields,
+});
 
 beforeAll(async () => {
-    const { publicKey, privateKey } = await generateKeyPair('RS256');
-    vi.stubEnv('CLERK_JWT_KEY', await exportSPKI(publicKey));
-    vi.stubEnv('CLERK_SECRET_KEY', undefined);
-    vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'http://localhost:3000');
-    vi.stubEnv('CLERK_CLOCK_SKEW_MS', '5000');
-    vi.stubEnv('TOKEN_ENCRYPTION_KEY', 'ab'.repeat(32));
-    vi.stubEnv('TOKEN_ENCRYPTION_KEY_PREVIOUS', undefined);
-
-    await startDb();
-    await SubscriptionCandidate.syncIndexes();
-
-    const nowSec = Math.floor(Date.now() / 1000);
-    tokens[USER_A] = await new SignJWT({ azp: 'http://localhost:3000' })
-        .setProtectedHeader({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
-        .setIssuer('https://clerk.example.com')
-        .setSubject(USER_A)
-        .setIssuedAt(nowSec - 60)
-        .setExpirationTime(nowSec + 600)
-        .sign(privateKey);
+  const { publicKey, privateKey } = await generateKeyPair('RS256');
+  vi.stubEnv('CLERK_JWT_KEY', await exportSPKI(publicKey));
+  vi.stubEnv('CLERK_SECRET_KEY', undefined);
+  vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'http://localhost:3000');
+  vi.stubEnv('TOKEN_ENCRYPTION_KEY', 'ab'.repeat(32));
+  vi.stubEnv('TOKEN_ENCRYPTION_KEY_PREVIOUS', undefined);
+  await startDb();
+  await SubscriptionCandidate.init();
+  const now = Math.floor(Date.now() / 1000);
+  token = await new SignJWT({ azp: 'http://localhost:3000' })
+    .setProtectedHeader({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
+    .setIssuer('https://clerk.example.com')
+    .setSubject(USER)
+    .setIssuedAt(now - 60)
+    .setExpirationTime(now + 600)
+    .sign(privateKey);
 }, 120_000);
 
 afterAll(async () => {
-    vi.unstubAllEnvs();
-    await stopDb();
+  vi.unstubAllEnvs();
+  await stopDb();
 });
 
 beforeEach(async () => {
-    vi.clearAllMocks();
-    await Promise.all([
-        GmailToken.deleteMany({}),
-        SubscriptionCandidate.deleteMany({}),
-    ]);
-
-    await GmailToken.create({
-        userId: USER_A,
-        email: 'alice@example.com',
-        accessToken: encryptToken('access-token-alice'),
-        refreshToken: encryptToken('refresh-token-alice'),
-        expiresAt: new Date(Date.now() + 3_600_000),
-    });
+  vi.resetAllMocks();
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  getEmailMetadata.mockImplementation(async (_token, id) => email(id));
+  await Promise.all([GmailToken.deleteMany(), SubscriptionCandidate.deleteMany()]);
 });
 
-function emailMeta(messageId, { vendor = 'Netflix', amount = '$15.99', subject = 'Your Netflix receipt' } = {}) {
-    return {
-        messageId,
-        threadId: `thread-${messageId}`,
-        subject,
-        sender: `${vendor} <billing@${vendor.toLowerCase()}.com>`,
-        timestamp: new Date('2026-12-15T10:00:00.000Z').toISOString(),
-        snippet: `Monthly subscription payment of ${amount}`,
-    };
-}
+describe('Gmail sync paging and duplicates', () => {
+  it('searches the chosen range and returns the counts for that page', async () => {
+    await connect();
+    searchEmails.mockResolvedValueOnce(page(['m1', 'm2'], 'page-2'));
 
-describe('emailFetcher query builder and bounded exponential backoff', () => {
-    it('builds Gmail search queries with daysBack lookback window', () => {
-        const defaultQ = buildSearchQuery(['invoice', 'receipt']);
-        expect(defaultQ).toBe('(invoice) OR (receipt)');
+    const { body } = await sync({ daysBack: 180, maxResults: 25, pageToken: 'page-1' }).expect(200);
 
-        const boundedQ = buildSearchQuery(['invoice', 'receipt'], { daysBack: 90 });
-        expect(boundedQ).toBe('((invoice) OR (receipt)) newer_than:90d');
+    const [accessToken, query, maxResults, pageToken] = searchEmails.mock.calls[0];
+    expect([accessToken, maxResults, pageToken]).toEqual(['access-old', 25, 'page-1']);
+    expect(query).toMatch(/^\(.+\) newer_than:180d$/);
+    expect(body).toEqual({
+      success: true, daysBack: 180, nextPageToken: 'page-2',
+      scannedCount: 2, newCandidatesCount: 2, skippedDuplicatesCount: 0, failedCount: 0,
     });
+  });
 
-    it('retries transient 429 and 5xx responses with bounded exponential backoff', async () => {
-        const delays = [];
-        let attempts = 0;
+  it('accepts the same options as a GET query', async () => {
+    await connect();
+    searchEmails.mockResolvedValueOnce(page(['m1']));
+    const { body } = await request(app).get('/api/gmail/sync').query({ daysBack: 30, maxResults: 10 })
+      .set('Authorization', `Bearer ${token}`).expect(200);
+    expect(searchEmails.mock.calls[0][1]).toContain('newer_than:30d');
+    expect(body).toMatchObject({ scannedCount: 1, newCandidatesCount: 1, nextPageToken: null });
+  });
 
-        const result = await withRetry(
-            async () => {
-                attempts += 1;
-                if (attempts === 1) throw Object.assign(new Error('Too Many Requests'), { code: 429 });
-                if (attempts === 2) throw Object.assign(new Error('Backend Error'), { status: 503 });
-                return 'ok';
-            },
-            {
-                maxRetries: 3,
-                baseDelayMs: 100,
-                maxDelayMs: 300,
-                sleep: async (ms) => {
-                    delays.push(ms);
-                },
-            }
-        );
+  it('skips processed emails in an overlapping scan and keeps earlier decisions', async () => {
+    await connect();
+    searchEmails.mockResolvedValueOnce(page(['m1', 'm2']));
+    await sync({ daysBack: 30 }).expect(200);
+    await SubscriptionCandidate.updateOne({ messageId: 'm1' }, { status: 'REJECTED' });
+    getEmailMetadata.mockClear();
 
-        expect(result).toBe('ok');
-        expect(attempts).toBe(3);
-        expect(delays).toEqual([100, 200]);
+    searchEmails.mockResolvedValueOnce(page(['m1', 'm2', 'm3']));
+    const { body } = await sync({ daysBack: 90 }).expect(200);
+
+    expect(body).toMatchObject({ scannedCount: 3, newCandidatesCount: 1, skippedDuplicatesCount: 2 });
+    expect(getEmailMetadata.mock.calls.map(([, id]) => id)).toEqual(['m3']);
+    expect(await SubscriptionCandidate.countDocuments()).toBe(3);
+    expect((await SubscriptionCandidate.findOne({ messageId: 'm1' })).status).toBe('REJECTED');
+  });
+
+  it('does not create duplicates when the same page is scanned twice at once', async () => {
+    await connect();
+    searchEmails.mockResolvedValue(page(['m1', 'm2', 'm3']));
+    const results = await Promise.all([sync().expect(200), sync().expect(200)]);
+    const total = (key) => results.reduce((sum, { body }) => sum + body[key], 0);
+    expect([total('newCandidatesCount'), total('skippedDuplicatesCount'), total('failedCount')]).toEqual([3, 3, 0]);
+    expect(await SubscriptionCandidate.countDocuments()).toBe(3);
+  });
+
+  it("does not treat another user's emails as processed", async () => {
+    await connect();
+    await SubscriptionCandidate.create({ userId: OTHER, messageId: 'm1', vendorName: 'Netflix', confidenceScore: 90, dedupeHash: 'x' });
+    searchEmails.mockResolvedValueOnce(page(['m1']));
+    const { body } = await sync().expect(200);
+    expect(body).toMatchObject({ newCandidatesCount: 1, skippedDuplicatesCount: 0 });
+  });
+
+  it('keeps the next page when Gmail returns an empty one', async () => {
+    await connect();
+    searchEmails.mockResolvedValueOnce(page([], 'page-2'));
+    const { body } = await sync().expect(200);
+    expect(body).toMatchObject({ scannedCount: 0, nextPageToken: 'page-2' });
+  });
+
+  it('counts an email that cannot be read and still saves the rest', async () => {
+    await connect();
+    searchEmails.mockResolvedValueOnce(page(['gone', 'm1']));
+    getEmailMetadata.mockImplementation(async (_token, id) => {
+      if (id === 'gone') throw httpError(404);
+      return email(id);
     });
+    const { body } = await sync().expect(200);
+    expect(body).toMatchObject({ scannedCount: 2, newCandidatesCount: 1, failedCount: 1 });
+  });
 
-    it('does not retry non-transient 401/invalid_grant errors', async () => {
-        const delays = [];
-        let attempts = 0;
+  it.each([
+    [{ daysBack: 45 }], [{ daysBack: 'all' }], [{ maxResults: 0 }], [{ maxResults: 101 }],
+    [{ maxResults: 2.5 }], [{ pageToken: { $ne: null } }],
+  ])('rejects %j without calling Gmail', async (body) => {
+    await connect();
+    await sync(body).expect(400);
+    expect(searchEmails).not.toHaveBeenCalled();
+  });
 
-        await expect(
-            withRetry(
-                async () => {
-                    attempts += 1;
-                    throw Object.assign(new Error('invalid_grant: Token has been expired or revoked.'), {
-                        status: 400,
-                    });
-                },
-                {
-                    maxRetries: 3,
-                    baseDelayMs: 100,
-                    sleep: async (ms) => delays.push(ms),
-                }
-            )
-        ).rejects.toThrow('invalid_grant');
-
-        expect(attempts).toBe(1);
-        expect(delays).toHaveLength(0);
-    });
+  it('asks for a new scan when Gmail no longer accepts the page token', async () => {
+    await connect();
+    searchEmails.mockRejectedValue(httpError(400));
+    const { body } = await sync({ pageToken: 'stale' }).expect(400);
+    expect(body.restartRequired).toBe(true);
+  });
 });
 
-describe('GET & POST /api/gmail/sync incremental scanning and deduplication', () => {
-    it('passes daysBack, pageToken, and maxResults, paginates cleanly, and skips duplicates on overlapping rescans', async () => {
-        gmailConfig.searchEmails
-            .mockResolvedValueOnce({
-                messages: [{ id: 'msg-1' }, { id: 'msg-2' }],
-                nextPageToken: 'cursor-page-2',
-                resultSizeEstimate: 4,
-            })
-            .mockResolvedValueOnce({
-                messages: [{ id: 'msg-2' }, { id: 'msg-3' }],
-                nextPageToken: null,
-                resultSizeEstimate: 4,
-            });
+describe('Gmail sync retries', () => {
+  it.each([
+    ['429', httpError(429)],
+    ['503', httpError(503)],
+    ['a 403 quota error', httpError(403, { errors: [{ reason: 'userRateLimitExceeded' }] })],
+    ['a dropped connection', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })],
+  ])('retries %s with growing delays and then succeeds', async (_name, error) => {
+    await connect();
+    searchEmails.mockRejectedValueOnce(error).mockRejectedValueOnce(error).mockResolvedValueOnce(page(['m1']));
+    const { body } = await sync().expect(200);
+    expect(body.newCandidatesCount).toBe(1);
+    const [first, second] = sleep.mock.calls.map(([ms]) => ms);
+    expect(first).toBeGreaterThanOrEqual(500);
+    expect(second).toBeGreaterThan(first);
+    expect(sleep).toHaveBeenCalledTimes(2);
+  });
 
-        gmailConfig.getEmailMetadata.mockImplementation(async (_token, id) => {
-            if (id === 'msg-1') return emailMeta('msg-1', { vendor: 'Netflix', amount: '$15.99', subject: 'Netflix receipt' });
-            if (id === 'msg-2') return emailMeta('msg-2', { vendor: 'Spotify', amount: '$9.99', subject: 'Spotify payment receipt' });
-            return emailMeta('msg-3', { vendor: 'Notion', amount: '$10.00', subject: 'Notion invoice' });
-        });
+  it('waits as long as Retry-After asks, up to 8 seconds', async () => {
+    await connect();
+    const wait = (seconds) => httpError(429, { response: { status: 429, headers: { 'retry-after': seconds } } });
+    searchEmails.mockRejectedValueOnce(wait('3')).mockRejectedValueOnce(wait('600')).mockResolvedValueOnce(page([]));
+    await sync().expect(200);
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([3000, 8000]);
+  });
 
-        // Page 1 via POST /api/gmail/sync (90 daysBack, maxResults 2)
-        const page1Res = await request(app)
-            .post('/api/gmail/sync')
-            .set('Authorization', `Bearer ${tokens[USER_A]}`)
-            .send({ daysBack: 90, maxResults: 2 });
+  it.each([[429, 429], [500, 503]])('gives up on %i after four tries and stays connected', async (code, expected) => {
+    await connect();
+    searchEmails.mockRejectedValue(httpError(code));
+    const { body } = await sync().expect(expected);
+    expect(body.needsReconnect).toBeUndefined();
+    expect(searchEmails).toHaveBeenCalledTimes(4);
+    expect((await status().expect(200)).body.connected).toBe(true);
+  });
 
-        expect(page1Res.status).toBe(200);
-        expect(page1Res.body).toMatchObject({
-            success: true,
-            daysBack: 90,
-            maxResults: 2,
-            nextPageToken: 'cursor-page-2',
-            totalEstimate: 4,
-            scannedCount: 2,
-            newCandidatesCount: 2,
-            skippedDuplicatesCount: 0,
-        });
-        expect(gmailConfig.searchEmails.mock.calls[0][1]).toContain('newer_than:90d');
-        expect(gmailConfig.searchEmails.mock.calls[0][2]).toBe(2);
-        expect(gmailConfig.searchEmails.mock.calls[0][3]).toBeNull();
+  it('fails the page instead of losing emails when reading them is rate limited', async () => {
+    await connect();
+    searchEmails.mockResolvedValue(page(['m1', 'm2'], 'page-2'));
+    getEmailMetadata.mockImplementation(async (_token, id) => {
+      if (id === 'm2') throw httpError(429);
+      return email(id);
+    });
+    await sync().expect(429);
 
-        // Page 2 via GET /api/gmail/sync with cursor & overlapping msg-2 (365 days)
-        const page2Res = await request(app)
-            .get('/api/gmail/sync')
-            .query({ daysBack: 365, pageToken: 'cursor-page-2', maxResults: 2 })
-            .set('Authorization', `Bearer ${tokens[USER_A]}`);
+    getEmailMetadata.mockImplementation(async (_token, id) => email(id));
+    const { body } = await sync().expect(200);
+    expect(body).toMatchObject({ newCandidatesCount: 2, nextPageToken: 'page-2' });
+  });
 
-        expect(page2Res.status).toBe(200);
-        expect(page2Res.body).toMatchObject({
-            success: true,
-            daysBack: 365,
-            nextPageToken: null,
-            scannedCount: 2,
-            newCandidatesCount: 1, // msg-3 only; msg-2 skipped safely
-            skippedDuplicatesCount: 1,
-        });
-        expect(gmailConfig.searchEmails.mock.calls[1][1]).toContain('newer_than:365d');
-        expect(gmailConfig.searchEmails.mock.calls[1][3]).toBe('cursor-page-2');
-        expect(await SubscriptionCandidate.countDocuments({ userId: USER_A })).toBe(3);
+  it('does not retry other errors', async () => {
+    await connect();
+    searchEmails.mockRejectedValue(httpError(403));
+    await sync().expect(500);
+    expect(searchEmails).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Revoked Gmail access', () => {
+  it('refreshes a rejected access token once and carries on', async () => {
+    await connect();
+    searchEmails.mockRejectedValueOnce(httpError(401)).mockResolvedValueOnce(page(['m1']));
+    refreshAccessToken.mockResolvedValueOnce({ access_token: 'access-new' });
+    await sync().expect(200);
+    expect(searchEmails.mock.calls.map(([accessToken]) => accessToken)).toEqual(['access-old', 'access-new']);
+  });
+
+  it.each([
+    ['the refresh token is revoked', () => refreshAccessToken.mockRejectedValue(revoked())],
+    ['Gmail rejects the renewed token', () => refreshAccessToken.mockResolvedValue({ access_token: 'access-new' })],
+  ])('asks the user to reconnect when %s', async (_name, arrange) => {
+    await connect();
+    searchEmails.mockRejectedValue(httpError(401));
+    arrange();
+
+    const { body } = await sync().expect(401);
+    expect(body).toMatchObject({ needsReconnect: true, error: expect.stringContaining('reconnect Gmail') });
+    expect((await status().expect(200)).body).toEqual({
+      success: true, connected: false, needsReconnect: true, email: 'reader@example.test',
     });
 
-    it('rejects invalid daysBack values with 400', async () => {
-        const res = await request(app)
-            .get('/api/gmail/sync?daysBack=0')
-            .set('Authorization', `Bearer ${tokens[USER_A]}`);
+    searchEmails.mockClear();
+    await sync().expect(401);
+    expect(searchEmails).not.toHaveBeenCalled();
+  });
 
-        expect(res.status).toBe(400);
-        expect(res.body.code).toBe('INVALID_DAYS_BACK');
+  it('works again after reconnecting', async () => {
+    await connect({ needsReconnect: true });
+    const { body } = await request(app).get('/api/gmail/auth').set('Authorization', `Bearer ${token}`).expect(200);
+    const state = new URL(body.authUrl).searchParams.get('state');
+    await request(app).get('/api/gmail/callback').query({ code: 'code', state })
+      .expect(302).expect('Location', /gmail=success/);
+    searchEmails.mockResolvedValueOnce(page(['m1']));
+    await sync().expect(200);
+    expect((await status().expect(200)).body.connected).toBe(true);
+  });
+
+  it('does not flag a connection that was renewed during the scan', async () => {
+    await connect();
+    searchEmails.mockRejectedValue(httpError(401));
+    refreshAccessToken.mockImplementation(async () => {
+      await GmailToken.updateOne({ userId: USER }, { refreshToken: encryptToken('refresh-new') });
+      throw revoked();
     });
+    await sync().expect(401);
+    expect((await GmailToken.findOne({ userId: USER })).needsReconnect).toBe(false);
+  });
 
-    it('clears stored token and returns 401 reconnectRequired when OAuth token is revoked', async () => {
-        await GmailToken.updateOne({ userId: USER_A }, { $set: { expiresAt: new Date(0) } });
-        gmailConfig.refreshAccessToken.mockRejectedValueOnce(
-            Object.assign(new Error('invalid_grant: Token has been expired or revoked.'), { status: 400 })
-        );
+  it('keeps the connection when Google is only briefly unavailable', async () => {
+    await connect({ expiresAt: new Date(0) });
+    refreshAccessToken.mockRejectedValue(httpError(503));
+    expect((await status().expect(200)).body.connected).toBe(true);
 
-        const syncRes = await request(app)
-            .post('/api/gmail/sync')
-            .set('Authorization', `Bearer ${tokens[USER_A]}`)
-            .send({ daysBack: 30 });
-
-        expect(syncRes.status).toBe(401);
-        expect(syncRes.body).toMatchObject({
-            success: false,
-            code: 'GMAIL_TOKEN_REVOKED',
-            reconnectRequired: true,
-        });
-        expect(await GmailToken.findOne({ userId: USER_A })).toBeNull();
-
-        const statusRes = await request(app)
-            .get('/api/gmail/status')
-            .set('Authorization', `Bearer ${tokens[USER_A]}`);
-        expect(statusRes.status).toBe(200);
-        expect(statusRes.body.connected).toBe(false);
-    });
-
-    it('returns 429 cleanly after bounded retries are exhausted on Gmail rate limit', async () => {
-        const rateLimitError = Object.assign(new Error('Rate Limit Exceeded'), { code: 429 });
-        gmailConfig.searchEmails.mockRejectedValue(rateLimitError);
-
-        await expect(
-            fetchTransactionalEmails(USER_A, {
-                daysBack: 30,
-                retryOptions: { maxRetries: 2, baseDelayMs: 1, maxDelayMs: 2, sleep: async () => {} },
-            })
-        ).rejects.toMatchObject({
-            status: 429,
-            code: 'GMAIL_RATE_LIMITED',
-        });
-        expect(gmailConfig.searchEmails).toHaveBeenCalledTimes(3);
-    });
+    refreshAccessToken.mockRejectedValue(revoked());
+    expect((await status().expect(200)).body).toMatchObject({ connected: false, needsReconnect: true });
+  });
 });

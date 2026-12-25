@@ -72,6 +72,8 @@ const protectedRoutes = [
   ['get', '/api/gmail/status'],
   ['post', '/api/gmail/disconnect'],
   ['get', '/api/gmail/emails'],
+  ['get', '/api/gmail/sync'],
+  ['post', '/api/gmail/sync'],
   ['post', '/api/gmail/parse'],
   ['post', '/api/gmail/save'],
 ];

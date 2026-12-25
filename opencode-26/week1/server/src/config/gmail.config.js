@@ -318,7 +318,7 @@ export const searchEmails = async (accessToken, query, maxResults = 20, pageToke
         params.pageToken = pageToken;
     }
 
-    const { data } = await gmail.users.messages.list(params);
+    const { data } = await gmail.users.messages.list(params, { retry: false });
 
     return {
         messages: data.messages || [],
@@ -344,7 +344,7 @@ export const getEmailMetadata = async (accessToken, messageId) => {
         id: messageId,
         format: 'metadata',
         metadataHeaders: ['Subject', 'From', 'Date'],
-    });
+    }, { retry: false });
 
     // Parse headers
     const headers = data.payload?.headers || [];

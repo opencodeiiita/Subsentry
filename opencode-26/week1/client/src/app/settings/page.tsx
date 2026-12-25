@@ -4,6 +4,7 @@ import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
+import GmailSync from '../../components/gmail/GmailSync';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -11,6 +12,7 @@ const API_BASE_URL =
 
 type GmailStatus = {
   connected: boolean;
+  needsReconnect?: boolean;
   email?: string;
   connectedAt?: string;
   message?: string;
@@ -68,7 +70,7 @@ export default function SettingsPage() {
 }
 
 function SettingsContent() {
-  const { getToken } = useAuth();
+  const { getToken, userId } = useAuth();
   const gmailState = useSearchParams().get('gmail');
   const [tokenWarning, setTokenWarning] = useState<string | null>(null);
   const [status, setStatus] = useState<GmailStatus | null>(null);
@@ -101,39 +103,31 @@ function SettingsContent() {
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
 
-  const handleInvalidToken = useCallback(
-    (message: string, forceReconnect = false) => {
-      const normalized = message.toLowerCase();
-      const isInvalid =
-        forceReconnect ||
-        normalized.includes('revoked') ||
-        normalized.includes('invalid_grant') ||
-        normalized.includes('please reconnect') ||
-        normalized.includes('token is invalid') ||
-        normalized.includes('invalid encrypted token') ||
-        normalized.includes('unsupported state');
+  const requireReconnect = useCallback(() => {
+    setTokenWarning(true);
+    setError(null);
+    setStatus((current) => ({ connected: false, needsReconnect: true, email: current?.email }));
+    setEmails([]);
+    setVerifiedEmails([]);
+    setParsedCount(null);
+    setSaveResult(null);
+  }, []);
 
-      if (isInvalid) {
-        setTokenWarning(
-          message || 'Gmail authorization expired or was revoked. Please reconnect Gmail.'
-        );
-        setStatus({ connected: false, reconnectRequired: true });
-        setEmails([]);
-        setVerifiedEmails([]);
-        setParsedCount(null);
-        setSaveResult(null);
-        setSyncProgress((prev) => ({
-          ...prev,
-          nextPageToken: null,
-          pausedForRetry: false,
-        }));
-        return true;
-      }
+  const handleInvalidToken = useCallback((message: string) => {
+    const normalized = message.toLowerCase();
+    const isInvalid =
+      normalized.includes('reconnect gmail') ||
+      normalized.includes('token is invalid') ||
+      normalized.includes('invalid encrypted token') ||
+      normalized.includes('unsupported state');
 
-      return false;
-    },
-    []
-  );
+    if (isInvalid) {
+      requireReconnect();
+      return true;
+    }
+
+    return false;
+  }, [requireReconnect]);
 
   const [statusVersion, refreshStatus] = useState(0);
 
@@ -164,18 +158,13 @@ function SettingsContent() {
 
         setStatus({
           connected: Boolean(data.connected),
+          needsReconnect: Boolean(data.needsReconnect),
           email: data.email,
           connectedAt: data.connectedAt,
           message: data.message,
           reconnectRequired: Boolean(data.reconnectRequired),
         });
-        if (data.connected) {
-          setTokenWarning(null);
-        } else if (data.reconnectRequired) {
-          setTokenWarning(
-            data.message || 'Gmail authorization expired or was revoked. Please reconnect Gmail.'
-          );
-        }
+        setTokenWarning(Boolean(data.needsReconnect));
       } catch (err) {
         if (signal.aborted) return;
         const message =
@@ -357,7 +346,7 @@ function SettingsContent() {
       }
 
       setStatus({ connected: false });
-      setTokenWarning(null);
+      setTokenWarning(false);
       setEmails([]);
       setVerifiedEmails([]);
       setParsedCount(null);
@@ -600,7 +589,7 @@ function SettingsContent() {
   };
 
   const gmailNotice = tokenWarning
-    ? { message: tokenWarning, tone: 'warning' as const, showReconnect: true }
+    ? { message: 'Your Gmail access has expired or was revoked. Reconnect Gmail to keep scanning.', tone: 'warning' }
     : gmailNotices.get(gmailState ?? '');
 
   return (
@@ -650,13 +639,13 @@ function SettingsContent() {
               onClick={connectGmail}
               disabled={busy === 'connect'}
             >
-              {busy === 'connect' ? 'Connecting...' : 'Connect Gmail'}
+              {busy === 'connect' ? 'Connecting...' : tokenWarning ? 'Reconnect Gmail' : 'Connect Gmail'}
             </button>
 
             <button
               className="px-4 py-2 rounded-lg border border-white/20 text-white text-sm disabled:opacity-50"
               onClick={disconnectGmail}
-              disabled={busy === 'disconnect' || !status?.connected}
+              disabled={busy === 'disconnect' || !(status?.connected || status?.needsReconnect)}
             >
               {busy === 'disconnect' ? 'Disconnecting...' : 'Disconnect'}
             </button>
@@ -676,7 +665,7 @@ function SettingsContent() {
           <div className="mt-4 text-sm text-gray-300">
             Status:{' '}
             <span className="font-semibold">
-              {status?.connected ? 'Connected' : 'Not connected'}
+              {status?.connected ? 'Connected' : tokenWarning ? 'Reconnect needed' : 'Not connected'}
             </span>
             {status?.email && (
               <span className="text-gray-400"> · {status.email}</span>
@@ -686,6 +675,17 @@ function SettingsContent() {
             )}
           </div>
         </div>
+
+        {status?.connected && (
+          <GmailSync
+            key={`${userId}:${status.email}`}
+            storageKey={`subsentry:gmail-sync:${userId}:${status.email}`}
+            apiBase={API_BASE_URL}
+            getToken={getToken}
+            onSynced={() => setCandidateRefresh((value) => value + 1)}
+            onReconnect={requireReconnect}
+          />
+        )}
 
         <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
           <h2 className="text-lg font-semibold text-white">
