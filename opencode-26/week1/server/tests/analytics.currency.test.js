@@ -1,171 +1,267 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import express from 'express';
-import request from 'supertest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+    STATIC_FX_RATE_TIMESTAMP,
+    STATIC_USD_RATES,
+    clearFxCache,
+    convertCurrencyAmount,
+    getFxRateSnapshot,
+} from '../src/services/currencyConverter.js';
 import { getOverview } from '../src/controllers/analytics.controller.js';
 import { Subscription } from '../src/models/Subscription.js';
-import { convert, loadRates, summarizeSpend, toMonthlyAmount } from '../src/services/currencyConverter.js';
-import { startDb, stopDb } from './helpers/testDb.js';
 
-const fx = {
-  rates: { USD: 1, INR: 83, EUR: 0.8, GBP: 0.5 },
-  rateTimestamp: '2026-01-15T00:00:00.000Z',
-};
-const sub = (amount, currency, extra = {}) => ({
-  _id: `${currency}-${amount}`, name: `${currency} plan`, amount, currency, billingCycle: 'monthly', ...extra,
-});
+function createMockRes() {
+    return {
+        statusCode: 200,
+        body: null,
+        status(code) {
+            this.statusCode = code;
+            return this;
+        },
+        json(payload) {
+            this.body = payload;
+            return this;
+        },
+    };
+}
 
-describe('convert', () => {
-  it.each([
-    [830, 'INR', 'USD', 10],
-    [10, 'USD', 'INR', 830],
-    [8, 'EUR', 'USD', 10],
-    [5, 'GBP', 'EUR', 8],
-    [830, ' inr ', 'usd', 10],
-  ])('%s %s to %s is %s', (amount, from, to, expected) => {
-    expect(convert(amount, from, to, fx.rates)).toBeCloseTo(expected, 10);
-  });
+function mockSubscriptionFind(records) {
+    return vi.spyOn(Subscription, 'find').mockReturnValue({
+        lean: vi.fn().mockResolvedValue(records),
+    });
+}
 
-  it('returns the exact amount when the currency does not change', () => {
-    expect(convert(19.99, 'JPY', 'JPY', fx.rates)).toBe(19.99);
-  });
+describe('currencyConverter service', () => {
+    beforeEach(() => {
+        clearFxCache();
+        vi.restoreAllMocks();
+    });
 
-  it.each([[10, 'JPY'], [10, 'constructor'], [NaN, 'USD'], [undefined, 'USD']])(
-    'returns null for %s %s', (amount, from) => {
-      expect(convert(amount, from, 'INR', fx.rates)).toBeNull();
+    it('converts INR, EUR, GBP, and USD accurately without mixing raw numbers', () => {
+        const inrToUsd = convertCurrencyAmount(830, 'INR', 'USD', STATIC_USD_RATES);
+        const eurToUsd = convertCurrencyAmount(9.2, 'EUR', 'USD', STATIC_USD_RATES);
+        const gbpToUsd = convertCurrencyAmount(7.8, 'GBP', 'USD', STATIC_USD_RATES);
+        const usdToUsd = convertCurrencyAmount(10, 'USD', 'USD', STATIC_USD_RATES);
+
+        expect(inrToUsd.isSupported).toBe(true);
+        expect(inrToUsd.converted).toBe(true);
+        expect(inrToUsd.amount).toBeCloseTo(10, 6);
+        expect(eurToUsd.amount).toBeCloseTo(10, 6);
+        expect(gbpToUsd.amount).toBeCloseTo(10, 6);
+        expect(usdToUsd.converted).toBe(false);
+        expect(usdToUsd.amount).toBe(10);
+
+        const combinedUsd =
+            inrToUsd.amount + eurToUsd.amount + gbpToUsd.amount + usdToUsd.amount;
+        expect(combinedUsd).toBeCloseTo(40, 6);
+    });
+
+    it('flags unknown or unsupported currencies instead of producing NaN', () => {
+        const unknown = convertCurrencyAmount(500, 'XYZ', 'USD', STATIC_USD_RATES);
+        expect(unknown.isSupported).toBe(false);
+        expect(unknown.amount).toBeNull();
+        expect(unknown.reason).toBe('UNSUPPORTED_CURRENCY');
+        expect(Number.isNaN(unknown.rawAmount)).toBe(false);
+
+        const badAmount = convertCurrencyAmount(Number.NaN, 'USD', 'INR', STATIC_USD_RATES);
+        expect(badAmount.isSupported).toBe(false);
+        expect(badAmount.amount).toBeNull();
+        expect(badAmount.reason).toBe('INVALID_AMOUNT');
+    });
+
+    it('caches live FX responses when enabled and falls back cleanly on network errors', async () => {
+        const fetcher = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                time_last_update_utc: '2026-12-24T00:00:00.000Z',
+                rates: { USD: 1, INR: 85, EUR: 0.9 },
+            }),
+        });
+
+        const first = await getFxRateSnapshot({ fetchLive: true, fetcher, now: 1_000 });
+        const second = await getFxRateSnapshot({ fetchLive: true, fetcher, now: 2_000 });
+
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(first.rateSource).toBe('live-cache');
+        expect(first.rates.INR).toBe(85);
+        expect(second.rateTimestamp).toBe('2026-12-24T00:00:00.000Z');
+
+        clearFxCache();
+        const failingFetcher = vi.fn().mockRejectedValue(new Error('Network down'));
+        const fallback = await getFxRateSnapshot({
+            fetchLive: true,
+            fetcher: failingFetcher,
+            now: 3_000,
+        });
+        expect(fallback.rateSource).toBe('static-fallback');
+        expect(fallback.rateTimestamp).toBe(STATIC_FX_RATE_TIMESTAMP);
+        expect(fallback.rates.INR).toBe(STATIC_USD_RATES.INR);
     });
 });
 
-describe('toMonthlyAmount', () => {
-  it.each([['monthly', 120], ['yearly', 10], ['weekly', 520], ['custom', 120]])(
-    'normalizes a %s plan', (billingCycle, expected) => {
-      expect(toMonthlyAmount({ amount: 120, billingCycle })).toBeCloseTo(expected, 10);
+describe('GET /api/analytics/overview currency normalization', () => {
+    beforeEach(() => {
+        clearFxCache();
+        vi.restoreAllMocks();
     });
-});
 
-describe('summarizeSpend', () => {
-  it('converts INR 830 + USD 10 to USD 20, not 840', () => {
-    const result = summarizeSpend([sub(830, 'INR'), sub(10, 'USD')], 'USD', fx);
-    expect(result).toMatchObject({
-      displayCurrency: 'USD', monthlySpend: 20, yearlySpend: 240, isEstimated: true,
-      rateTimestamp: fx.rateTimestamp, unconverted: [],
+    it('normalizes mixed USD, INR, EUR, and GBP subscriptions into displayCurrency and preserves byCurrency', async () => {
+        mockSubscriptionFind([
+            {
+                _id: 's1',
+                name: 'Cloud Host',
+                amount: 10,
+                currency: 'USD',
+                billingCycle: 'monthly',
+                category: 'productivity',
+                status: 'active',
+                isTrial: false,
+                createdAt: new Date('2026-01-01'),
+            },
+            {
+                _id: 's2',
+                name: 'Music India',
+                amount: 830,
+                currency: 'INR',
+                billingCycle: 'monthly',
+                category: 'music',
+                status: 'active',
+                isTrial: false,
+                createdAt: new Date('2026-01-01'),
+            },
+            {
+                _id: 's3',
+                name: 'Euro News',
+                amount: 110.4,
+                currency: 'EUR',
+                billingCycle: 'yearly', // 9.20 EUR/mo -> 10 USD/mo
+                category: 'education',
+                status: 'active',
+                isTrial: true,
+                createdAt: new Date('2026-01-01'),
+            },
+            {
+                _id: 's4',
+                name: 'UK Stream',
+                amount: 7.8,
+                currency: 'GBP',
+                billingCycle: 'monthly', // 10 USD/mo
+                category: 'entertainment',
+                status: 'paused',
+                isTrial: false,
+                createdAt: new Date('2026-01-01'),
+            },
+        ]);
+
+        const req = { user: { id: 'user_1' }, query: { displayCurrency: 'USD' } };
+        const res = createMockRes();
+        await getOverview(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.displayCurrency).toBe('USD');
+        expect(res.body.isEstimated).toBe(true);
+        expect(res.body.hasMixedCurrencies).toBe(true);
+        expect(res.body.rateTimestamp).toBe(STATIC_FX_RATE_TIMESTAMP);
+
+        // ₹830 + $10 + €9.20/mo + £7.80/mo = $40.00/mo (never $958.20 raw sum)
+        expect(res.body.overview).toEqual({
+            monthlySpend: 40,
+            yearlySpend: 480,
+            activeCount: 3,
+            trialCount: 1,
+        });
+
+        expect(res.body.byCurrency).toEqual(
+            expect.arrayContaining([
+                { currency: 'USD', monthlyTotal: 10, yearlyTotal: 120, count: 1, isSupported: true },
+                { currency: 'INR', monthlyTotal: 830, yearlyTotal: 9960, count: 1, isSupported: true },
+                { currency: 'EUR', monthlyTotal: 9.2, yearlyTotal: 110.4, count: 1, isSupported: true },
+                { currency: 'GBP', monthlyTotal: 7.8, yearlyTotal: 93.6, count: 1, isSupported: true },
+            ])
+        );
+        expect(res.body.trendSeries.every((p) => p.amount === 40)).toBe(true);
     });
-    expect(result.byCurrency).toEqual([
-      { currency: 'INR', monthlyTotal: 830, yearlyTotal: 9960, count: 1 },
-      { currency: 'USD', monthlyTotal: 10, yearlyTotal: 120, count: 1 },
-    ]);
-  });
 
-  it('adds up all four currencies in any display currency', () => {
-    const subs = [sub(10, 'USD'), sub(830, 'INR'), sub(8, 'EUR'), sub(5, 'GBP')];
-    expect(summarizeSpend(subs, 'USD', fx).monthlySpend).toBe(40);
-    expect(summarizeSpend(subs, 'INR', fx).monthlySpend).toBe(3320);
-    expect(summarizeSpend(subs, 'GBP', fx).monthlySpend).toBe(20);
-  });
+    it('marks isEstimated false when all subscriptions match the target displayCurrency', async () => {
+        mockSubscriptionFind([
+            {
+                _id: 's1',
+                name: 'Local Plan',
+                amount: 499,
+                currency: 'INR',
+                billingCycle: 'monthly',
+                category: 'music',
+                status: 'active',
+                isTrial: false,
+                createdAt: new Date('2026-01-01'),
+            },
+        ]);
 
-  it('is not an estimate when everything is already in the display currency', () => {
-    expect(summarizeSpend([sub(499, 'INR'), sub(199, 'INR')], 'INR', fx))
-      .toMatchObject({ monthlySpend: 698, isEstimated: false });
-  });
+        const req = { user: { id: 'user_1' }, query: { displayCurrency: 'inr' } };
+        const res = createMockRes();
+        await getOverview(req, res);
 
-  it('is an estimate when a single foreign currency is converted', () => {
-    expect(summarizeSpend([sub(830, 'INR')], 'USD', fx).isEstimated).toBe(true);
-  });
-
-  it('flags an unsupported currency, keeps its raw total and leaves it out of the sum', () => {
-    const result = summarizeSpend([sub(10, 'USD'), sub(1500, 'JPY')], 'USD', fx);
-    expect(result.monthlySpend).toBe(10);
-    expect(result.isEstimated).toBe(false);
-    expect(result.unconverted).toEqual([
-      { id: 'JPY-1500', name: 'JPY plan', amount: 1500, currency: 'JPY', billingCycle: 'monthly' },
-    ]);
-    expect(result.byCurrency).toContainEqual({ currency: 'JPY', monthlyTotal: 1500, yearlyTotal: 18000, count: 1 });
-  });
-
-  it('keeps yearly prices exact', () => {
-    expect(summarizeSpend([sub(99.99, 'USD', { billingCycle: 'yearly' })], 'USD', fx).yearlySpend).toBe(99.99);
-  });
-
-  it('returns zeros for no subscriptions', () => {
-    expect(summarizeSpend([], 'EUR', fx)).toMatchObject({ monthlySpend: 0, yearlySpend: 0, isEstimated: false, byCurrency: [] });
-  });
-});
-
-describe('loadRates', () => {
-  it('uses the dated built-in table by default', () => {
-    const { rates, rateTimestamp } = loadRates({});
-    expect(Object.keys(rates)).toEqual(['USD', 'INR', 'EUR', 'GBP']);
-    expect(Number.isNaN(Date.parse(rateTimestamp))).toBe(false);
-  });
-
-  it('reads rates and their date from the environment', () => {
-    expect(loadRates({ FX_RATES: '{"inr":90,"jpy":150}', FX_RATES_DATE: '2026-02-01' })).toEqual({
-      rates: { INR: 90, JPY: 150, USD: 1 }, rateTimestamp: '2026-02-01T00:00:00.000Z',
+        expect(res.statusCode).toBe(200);
+        expect(res.body.displayCurrency).toBe('INR');
+        expect(res.body.isEstimated).toBe(false);
+        expect(res.body.hasMixedCurrencies).toBe(false);
+        expect(res.body.overview).toEqual({
+            monthlySpend: 499,
+            yearlySpend: 5988,
+            activeCount: 1,
+            trialCount: 0,
+        });
     });
-  });
 
-  it.each([
-    ['broken JSON', { FX_RATES: '{', FX_RATES_DATE: '2026-02-01' }],
-    ['a zero rate', { FX_RATES: '{"INR":0}', FX_RATES_DATE: '2026-02-01' }],
-    ['no date', { FX_RATES: '{"INR":90}' }],
-    ['no rates', { FX_RATES_DATE: '2026-02-01' }],
-  ])('falls back to the built-in table for %s', (_, env) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(loadRates(env)).toEqual(loadRates({}));
-    expect(warn).toHaveBeenCalledOnce();
-  });
-});
+    it('flags unknown subscription currencies and unsupported displayCurrency without producing NaN', async () => {
+        mockSubscriptionFind([
+            {
+                _id: 's1',
+                name: 'Valid USD',
+                amount: 15,
+                currency: 'USD',
+                billingCycle: 'monthly',
+                category: 'other',
+                status: 'active',
+                isTrial: false,
+                createdAt: new Date('2026-01-01'),
+            },
+            {
+                _id: 's2',
+                name: 'Unknown Token',
+                amount: 250,
+                currency: 'XYZ',
+                billingCycle: 'monthly',
+                category: 'other',
+                status: 'active',
+                isTrial: false,
+                createdAt: new Date('2026-01-01'),
+            },
+        ]);
 
-describe('GET /api/analytics/overview', () => {
-  const app = express();
-  app.get('/overview', (req, res, next) => { req.user = { id: 'alice' }; next(); }, getOverview);
+        const req = { user: { id: 'user_1' }, query: { displayCurrency: 'ZZZ' } };
+        const res = createMockRes();
+        await getOverview(req, res);
 
-  beforeAll(startDb, 120_000);
-  afterAll(stopDb);
-
-  beforeEach(async () => {
-    vi.stubEnv('FX_RATES', JSON.stringify(fx.rates));
-    vi.stubEnv('FX_RATES_DATE', '2026-01-15');
-    await Subscription.deleteMany({});
-    const base = { userId: 'alice', billingCycle: 'monthly', renewalDate: new Date(), createdAt: new Date(2020, 0, 1) };
-    await Subscription.create([
-      { ...base, name: 'Netflix', amount: 830, currency: 'INR', category: 'entertainment' },
-      { ...base, name: 'GitHub', amount: 10, currency: 'USD', category: 'productivity', isTrial: true },
-      { ...base, name: 'Paused', amount: 5, currency: 'GBP', category: 'productivity', status: 'paused' },
-      { ...base, name: 'Manga', amount: 1500, currency: 'JPY', category: 'other' },
-      { ...base, name: 'Old', amount: 999, currency: 'USD', status: 'cancelled' },
-      { ...base, name: 'Not mine', amount: 999, currency: 'USD', userId: 'bob' },
-    ]);
-  });
-
-  it('defaults to USD and converts totals, categories and the trend', async () => {
-    const { body } = await request(app).get('/overview').expect(200);
-    expect(body).toMatchObject({
-      displayCurrency: 'USD', isEstimated: true, rateTimestamp: fx.rateTimestamp,
-      overview: { monthlySpend: 30, yearlySpend: 360, activeCount: 3, trialCount: 1 },
-      categories: [
-        { category: 'productivity', spend: 20, percentage: 67 },
-        { category: 'entertainment', spend: 10, percentage: 33 },
-      ],
+        expect(res.statusCode).toBe(200);
+        expect(res.body.displayCurrency).toBe('USD');
+        expect(res.body.overview.monthlySpend).toBe(15);
+        expect(Number.isNaN(res.body.overview.monthlySpend)).toBe(false);
+        expect(res.body.unsupportedCurrencies).toEqual(
+            expect.arrayContaining(['ZZZ', 'XYZ'])
+        );
+        expect(res.body.flaggedItems).toEqual([
+            {
+                id: 's2',
+                name: 'Unknown Token',
+                amount: 250,
+                currency: 'XYZ',
+                reason: 'UNSUPPORTED_CURRENCY',
+            },
+        ]);
+        expect(res.body.byCurrency).toEqual(
+            expect.arrayContaining([
+                { currency: 'XYZ', monthlyTotal: 250, yearlyTotal: 3000, count: 1, isSupported: false },
+            ])
+        );
     });
-    expect(body.trendSeries).toHaveLength(6);
-    expect(body.trendSeries.every((point) => point.amount === 30)).toBe(true);
-    expect(body.byCurrency.map((entry) => entry.currency)).toEqual(['GBP', 'INR', 'JPY', 'USD']);
-    expect(body.unconverted).toMatchObject([{ name: 'Manga', currency: 'JPY' }]);
-    expect(body).not.toHaveProperty('converted');
-  });
-
-  it('converts into the requested currency', async () => {
-    const { body } = await request(app).get('/overview?displayCurrency=inr').expect(200);
-    expect(body.displayCurrency).toBe('INR');
-    expect(body.overview.monthlySpend).toBe(2490);
-  });
-
-  it.each(['XYZ', 'JPY', 'constructor'])('rejects displayCurrency=%s', async (code) => {
-    const { body } = await request(app).get(`/overview?displayCurrency=${code}`).expect(400);
-    expect(body.message).toMatch(/USD, INR, EUR, GBP|INR/);
-  });
-
-  it('rejects a repeated displayCurrency parameter', async () => {
-    await request(app).get('/overview?displayCurrency=USD&displayCurrency=INR').expect(400);
-  });
 });

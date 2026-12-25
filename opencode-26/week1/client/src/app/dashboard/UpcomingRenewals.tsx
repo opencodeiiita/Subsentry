@@ -1,6 +1,6 @@
 import { Card } from '@/components/ui/card';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
-import { formatCurrency, getDaysUntilRenewal } from '@/lib/utils';
+import { convertCurrencyWithMeta, formatCurrency, getDaysUntilRenewal } from '@/lib/utils';
 import { format } from 'date-fns';
 import { AlertTriangle, Calendar } from 'lucide-react';
 import React from 'react';
@@ -94,9 +94,26 @@ const UpcomingRenewals: React.FC<UpcomingRenewalsProps> = ({
                 </div>
               </div>
               <div className="flex flex-col items-end">
-                <span className="font-semibold text-white text-lg">
-                  {formatCurrency(sub.amount, sub.currency)}
-                </span>
+                {(() => {
+                  const nativeCurrency = (sub.currency || 'USD').toUpperCase();
+                  const converted = convertCurrencyWithMeta(
+                    sub.amount,
+                    nativeCurrency,
+                    displayCurrency
+                  );
+                  return (
+                    <>
+                      <span className="font-semibold text-white text-lg">
+                        {formatCurrency(sub.amount, nativeCurrency)}
+                      </span>
+                      {nativeCurrency !== displayCurrency && converted.isSupported && (
+                        <span className="text-[11px] text-amber-300/80">
+                          ≈ {formatCurrency(converted.amount, displayCurrency)} est.
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
                 <span
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold mt-2
                     ${

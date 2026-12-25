@@ -3,45 +3,109 @@
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { AnalyticsOverview, getAnalyticsOverview } from '@/lib/api';
-import { CURRENCY_OPTIONS, formatCurrency, getCategoryColor } from '@/lib/utils';
+import {
+  CURRENCY_OPTIONS,
+  formatCurrency,
+  formatFxRateDate,
+  getCategoryColor,
+} from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { MotionConfig } from 'framer-motion';
-import { Activity, BarChart3, TrendingUp } from 'lucide-react';
+import { Activity, AlertTriangle, BarChart3, Coins, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import CurrencyNote from '../components/CurrencyNote';
 import DashboardLayout from '../components/DashboardLayout';
 
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+
+type Overview = {
+  monthlySpend: number;
+  yearlySpend: number;
+  activeCount: number;
+  trialCount: number;
+};
+
+type CategoryBreakdown = {
+  category: string;
+  spend: number;
+  percentage: number;
+};
+
+type TrendPoint = {
+  month: string;
+  amount: number;
+};
+
+type CurrencyBreakdown = {
+  currency: string;
+  monthlyTotal: number;
+  yearlyTotal: number;
+  count: number;
+  isSupported: boolean;
+};
+
 export default function AnalyticsPage() {
   const { getToken } = useAuth();
-  const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
+  const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
+  const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [activeCurrency, setActiveCurrency] = useState('USD');
+  const [rateTimestamp, setRateTimestamp] = useState<string | null>(null);
+  const [isEstimated, setIsEstimated] = useState(false);
+  const [hasMixedCurrencies, setHasMixedCurrencies] = useState(false);
+  const [unsupportedCurrencies, setUnsupportedCurrencies] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let ignore = false;
+    let cancelled = false;
 
     const fetchAnalytics = async () => {
       try {
         const token = await getToken?.();
-        if (!token) throw new Error('Authentication required');
-        const data = await getAnalyticsOverview(token, displayCurrency);
-        if (ignore) return;
-        setAnalytics(data);
-        setError(null);
+        if (!token) {
+          if (!cancelled) setError('Authentication required');
+          return;
+        }
+
+        const res = await fetch(
+          `${API_BASE_URL}/api/analytics/overview?displayCurrency=${encodeURIComponent(displayCurrency)}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const data = await res.json();
+        if (cancelled) return;
+        if (!res.ok) {
+          throw new Error(data?.message || 'Failed to fetch analytics');
+        }
+
+        setOverview(data.overview ?? null);
+        setCategories(Array.isArray(data.categories) ? data.categories : []);
+        setTrendSeries(Array.isArray(data.trendSeries) ? data.trendSeries : []);
+        setByCurrency(Array.isArray(data.byCurrency) ? data.byCurrency : []);
+        setActiveCurrency(data.displayCurrency || displayCurrency);
+        setRateTimestamp(data.rateTimestamp ?? null);
+        setIsEstimated(Boolean(data.isEstimated));
+        setHasMixedCurrencies(Boolean(data.hasMixedCurrencies));
+        setUnsupportedCurrencies(
+          Array.isArray(data.unsupportedCurrencies) ? data.unsupportedCurrencies : []
+        );
       } catch (err) {
-        if (ignore) return;
-        setError(err instanceof Error ? err.message : 'Failed to fetch analytics');
+        if (cancelled) return;
+        const message =
+          err instanceof Error ? err.message : 'Failed to fetch analytics';
+        setError(message);
       } finally {
-        if (!ignore) setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
     fetchAnalytics();
     return () => {
-      ignore = true;
+      cancelled = true;
     };
   }, [getToken, displayCurrency]);
 
@@ -55,15 +119,25 @@ export default function AnalyticsPage() {
   const formatTotal = (amount: number) =>
     formatCurrency(amount, analytics?.displayCurrency ?? displayCurrency);
 
-  // The API returns six zero-valued months even when there are no subscriptions.
   const hasTrend = trendSeries.length > 0 && (categories.length > 0 || maxTrend > 0);
-
-  const isEmpty = !isLoading && !error && categories.length === 0 && !hasTrend;
+  const isEmpty = !isLoading && !error && categories.length === 0 && !hasTrend && byCurrency.length === 0;
+  const formattedRateDate = formatFxRateDate(rateTimestamp);
 
   return (
     <DashboardLayout title="Analytics" subtitle="Spend trends and category insights">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div aria-live="polite">{analytics && !error && <CurrencyNote analytics={analytics} />}</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2a2a2a] bg-[#0f0f0f] px-3 py-1 text-xs text-gray-300">
+            Display currency: <strong className="text-white">{activeCurrency}</strong>
+          </span>
+          {(isEstimated || hasMixedCurrencies) && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
+              Estimated conversion
+              {formattedRateDate ? ` · FX rates ${formattedRateDate}` : ''}
+            </span>
+          )}
+        </div>
+
         <select
           aria-label="Display currency"
           value={displayCurrency}
@@ -77,6 +151,19 @@ export default function AnalyticsPage() {
           ))}
         </select>
       </div>
+
+      {unsupportedCurrencies.length > 0 && (
+        <div
+          role="alert"
+          className="mb-4 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+          <span>
+            Unsupported currency codes excluded from normalized {activeCurrency} totals:{' '}
+            <strong>{unsupportedCurrencies.join(', ')}</strong>. Native amounts are preserved below.
+          </span>
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="mb-6 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
@@ -93,33 +180,43 @@ export default function AnalyticsPage() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
             <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
               <div className="flex items-center justify-between text-sm text-gray-400">
-                Monthly Spend
+                <span>Monthly Spend ({activeCurrency})</span>
                 <TrendingUp className="w-4 h-4 text-blue-400" />
               </div>
               <div className="text-2xl font-semibold text-white mt-3">
                 {isLoading ? (
                   <Skeleton className="h-8 w-28" />
                 ) : overview ? (
-                  formatTotal(overview.monthlySpend)
+                  formatCurrency(overview.monthlySpend, activeCurrency)
                 ) : (
                   '--'
                 )}
               </div>
+              {isEstimated && !isLoading && (
+                <p className="mt-1 text-[11px] text-amber-300/80">
+                  Normalized from mixed currencies
+                </p>
+              )}
             </Card>
             <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
               <div className="flex items-center justify-between text-sm text-gray-400">
-                Yearly Spend
+                <span>Yearly Spend ({activeCurrency})</span>
                 <BarChart3 className="w-4 h-4 text-purple-400" />
               </div>
               <div className="text-2xl font-semibold text-white mt-3">
                 {isLoading ? (
                   <Skeleton className="h-8 w-28" />
                 ) : overview ? (
-                  formatTotal(overview.yearlySpend)
+                  formatCurrency(overview.yearlySpend, activeCurrency)
                 ) : (
                   '--'
                 )}
               </div>
+              {isEstimated && !isLoading && (
+                <p className="mt-1 text-[11px] text-amber-300/80">
+                  Estimated annual total
+                </p>
+              )}
             </Card>
             <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
               <div className="flex items-center justify-between text-sm text-gray-400">
@@ -149,33 +246,46 @@ export default function AnalyticsPage() {
             </Card>
           </div>
 
-          {byCurrency.length > 0 && (
-            <Card className="p-6 mb-8 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
-              <h3 className="text-lg font-semibold text-white">Original currencies</h3>
-              <p className="mt-1 mb-4 text-sm text-gray-400">
-                Totals in the currency each subscription is billed in, before any conversion.
-              </p>
-              <ul className="divide-y divide-[#1a1a1a]">
-                {byCurrency.map((entry) => (
-                  <li
-                    key={entry.currency}
-                    className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 py-3 text-sm"
+          {!isLoading && byCurrency.length > 0 && (
+            <Card className="p-5 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f] mb-6">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <Coins className="w-4 h-4 text-blue-400" />
+                  <h3 className="text-sm font-semibold text-white">
+                    Original Totals by Native Currency
+                  </h3>
+                </div>
+                <span className="text-xs text-gray-500">
+                  Exact native amounts before conversion
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {byCurrency.map((item) => (
+                  <div
+                    key={item.currency}
+                    className="rounded-xl border border-[#222] bg-[#141414] p-3"
                   >
-                    <span className="text-gray-300">
-                      {entry.currency}
-                      <span className="ml-2 text-gray-500">
-                        {entry.count} subscription{entry.count === 1 ? '' : 's'}
+                    <div className="flex items-center justify-between text-xs text-gray-400">
+                      <span className="font-semibold text-white">{item.currency}</span>
+                      <span>
+                        {item.count} sub{item.count === 1 ? '' : 's'}
                       </span>
-                    </span>
-                    <span className="text-white">
-                      {formatCurrency(entry.monthlyTotal, entry.currency)}/month
-                      <span className="ml-3 text-gray-400">
-                        {formatCurrency(entry.yearlyTotal, entry.currency)}/year
+                    </div>
+                    <div className="mt-1.5 text-base font-semibold text-white">
+                      {formatCurrency(item.monthlyTotal, item.currency)}
+                      <span className="text-xs font-normal text-gray-400">/mo</span>
+                    </div>
+                    <div className="text-xs text-gray-500">
+                      {formatCurrency(item.yearlyTotal, item.currency)}/yr
+                    </div>
+                    {!item.isSupported && (
+                      <span className="mt-1.5 inline-block rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                        Unsupported FX
                       </span>
-                    </span>
-                  </li>
+                    )}
+                  </div>
                 ))}
-              </ul>
+              </div>
             </Card>
           )}
 
@@ -198,7 +308,7 @@ export default function AnalyticsPage() {
             ) : (
               <Card className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
                 <h3 className="text-lg font-semibold text-white mb-4">
-                  Top Categories
+                  Top Categories ({activeCurrency})
                 </h3>
                 {isLoading ? (
                   <div className="min-h-40 space-y-4" aria-hidden="true">
@@ -223,7 +333,7 @@ export default function AnalyticsPage() {
                           <div className="flex items-center justify-between text-sm text-gray-300">
                             <span className="capitalize">{cat.category}</span>
                             <span className="text-gray-400">
-                              {formatTotal(cat.spend)}
+                              {formatCurrency(cat.spend, activeCurrency)}
                             </span>
                           </div>
                           <div className="h-2 w-full rounded-full bg-[#1b1b1b] overflow-hidden">
@@ -253,7 +363,7 @@ export default function AnalyticsPage() {
             ) : (
               <Card className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
                 <h3 className="text-lg font-semibold text-white mb-4">
-                  Spend Trend (Last 6 Months)
+                  Spend Trend (Last 6 Months · {activeCurrency})
                 </h3>
                 {isLoading ? (
                   <div aria-hidden="true" className="flex h-40 items-end gap-4">
@@ -279,7 +389,7 @@ export default function AnalyticsPage() {
                           />
                           <div className="text-xs text-gray-400">{point.month}</div>
                           <div className="text-[11px] text-gray-500">
-                            {formatTotal(point.amount)}
+                            {formatCurrency(point.amount, activeCurrency)}
                           </div>
                         </div>
                       );

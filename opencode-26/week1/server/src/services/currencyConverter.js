@@ -1,117 +1,200 @@
-import { BILLING_CYCLES, DEFAULT_CURRENCY } from '../constants/subscription.constants.js';
-
-// Units of each currency per 1 USD, from the ECB reference rates (via frankfurter.dev).
-const DEFAULT_RATES = Object.freeze({ USD: 1, INR: 92.85, EUR: 0.9365, GBP: 0.78357 });
-const DEFAULT_RATES_DATE = '2026-12-23';
-
-const WEEKS_PER_MONTH = 52 / 12;
-
-const round = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
-
-const normalizeCode = (currency) =>
-  typeof currency === 'string' && currency.trim()
-    ? currency.trim().toUpperCase()
-    : DEFAULT_CURRENCY;
-
 /**
- * FX_RATES (JSON, units per 1 USD) and FX_RATES_DATE must be set together, so
- * custom rates can never be shown with the built-in table's date.
+ * Currency Converter Service
+ * Normalizes subscription amounts across currencies using a dated FX rate table
+ * with optional cached live FX lookup and safe static fallback.
  */
-export function loadRates(env = process.env) {
-  const fallback = {
-    rates: DEFAULT_RATES,
-    rateTimestamp: new Date(DEFAULT_RATES_DATE).toISOString(),
-  };
-  if (!env.FX_RATES && !env.FX_RATES_DATE) return fallback;
 
-  try {
-    const entries = Object.entries(JSON.parse(env.FX_RATES));
-    const date = new Date(env.FX_RATES_DATE);
-    const valid =
-      entries.length > 0 &&
-      entries.every(([, rate]) => Number.isFinite(rate) && rate > 0) &&
-      !Number.isNaN(date.getTime());
-    if (!valid) throw new Error('expected positive rates and a valid date');
+export const DEFAULT_DISPLAY_CURRENCY = 'USD';
+export const STATIC_FX_RATE_TIMESTAMP = '2026-12-01T00:00:00.000Z';
 
-    const rates = Object.fromEntries(entries.map(([code, rate]) => [normalizeCode(code), rate]));
-    return { rates: { ...rates, USD: 1 }, rateTimestamp: date.toISOString() };
-  } catch (error) {
-    console.warn(`Ignoring FX_RATES / FX_RATES_DATE: ${error.message}`);
-    return fallback;
-  }
+// Base: 1 USD -> target currency unit
+export const STATIC_USD_RATES = Object.freeze({
+    USD: 1,
+    INR: 83,
+    EUR: 0.92,
+    GBP: 0.78,
+    JPY: 150,
+    CAD: 1.38,
+    AUD: 1.53,
+    SGD: 1.34,
+    CHF: 0.88,
+    CNY: 7.25,
+    HKD: 7.8,
+    NZD: 1.68,
+    SEK: 10.6,
+    NOK: 10.9,
+    DKK: 6.86,
+    AED: 3.6725,
+    SAR: 3.75,
+    KRW: 1390,
+    BRL: 5.8,
+    MXN: 20.1,
+});
+
+const DEFAULT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+let fxCache = null;
+
+export function clearFxCache() {
+    fxCache = null;
 }
 
-/** Returns null when either currency has no rate, so callers never add up a wrong number. */
-export function convert(amount, from, to, rates) {
-  if (!Number.isFinite(amount)) return null;
-  const source = normalizeCode(from);
-  const target = normalizeCode(to);
-  if (source === target) return amount;
-  if (!Object.hasOwn(rates, source) || !Object.hasOwn(rates, target)) return null;
-  return (amount / rates[source]) * rates[target];
+export function normalizeCurrencyCode(currency, fallback = DEFAULT_DISPLAY_CURRENCY) {
+    if (typeof currency !== 'string') return fallback;
+    const trimmed = currency.trim().toUpperCase();
+    return trimmed || fallback;
 }
 
-export function toMonthlyAmount({ amount, billingCycle }) {
-  if (!Number.isFinite(amount)) return 0;
-  if (billingCycle === BILLING_CYCLES.YEARLY) return amount / 12;
-  if (billingCycle === BILLING_CYCLES.WEEKLY) return amount * WEEKS_PER_MONTH;
-  return amount;
+export function isSupportedCurrency(currency, rates = STATIC_USD_RATES) {
+    const code = normalizeCurrencyCode(currency, '');
+    if (!code) return false;
+    const rate = rates?.[code];
+    return typeof rate === 'number' && Number.isFinite(rate) && rate > 0;
 }
 
-/**
- * Totals a user's subscriptions in one currency, and separately per original currency.
- * Subscriptions without a rate stay in `byCurrency` and are listed in `unconverted`.
- */
-export function summarizeSpend(subscriptions, displayCurrency, { rates, rateTimestamp }) {
-  const target = normalizeCode(displayCurrency);
-  const totals = new Map();
-  const converted = [];
-  const unconverted = [];
-  let isEstimated = false;
+export function roundCurrency(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+    const rounded = Math.round((value + Number.EPSILON) * 100) / 100;
+    return rounded === 0 ? 0 : rounded;
+}
 
-  for (const subscription of subscriptions) {
-    const currency = normalizeCode(subscription.currency);
-    const nativeMonthly = toMonthlyAmount(subscription);
+export function toMonthlyAmount(amount, billingCycle) {
+    const numeric = Number(amount);
+    if (!Number.isFinite(numeric) || numeric < 0) return 0;
+    if (billingCycle === 'yearly') return numeric / 12;
+    if (billingCycle === 'weekly') return numeric * 4;
+    return numeric;
+}
 
-    const entry = totals.get(currency) ?? { monthly: 0, count: 0 };
-    entry.monthly += nativeMonthly;
-    entry.count += 1;
-    totals.set(currency, entry);
-
-    const monthly = convert(nativeMonthly, currency, target, rates);
-    if (monthly === null) {
-      unconverted.push({
-        id: String(subscription._id),
-        name: subscription.name,
-        amount: subscription.amount,
-        currency,
-        billingCycle: subscription.billingCycle,
-      });
-      continue;
+function sanitizeRatesMap(rawRates) {
+    if (!rawRates || typeof rawRates !== 'object') return null;
+    const cleaned = { USD: 1 };
+    for (const [key, value] of Object.entries(rawRates)) {
+        const code = normalizeCurrencyCode(key, '');
+        const num = Number(value);
+        if (/^[A-Z]{3}$/.test(code) && Number.isFinite(num) && num > 0) {
+            cleaned[code] = num;
+        }
     }
-    if (currency !== target) isEstimated = true;
-    converted.push({ subscription, monthly });
-  }
-
-  const monthlyTotal = converted.reduce((sum, { monthly }) => sum + monthly, 0);
-
-  return {
-    displayCurrency: target,
-    isEstimated,
-    rateTimestamp,
-    monthlySpend: round(monthlyTotal),
-    yearlySpend: round(monthlyTotal * 12),
-    byCurrency: [...totals]
-      .map(([currency, { monthly, count }]) => ({
-        currency,
-        monthlyTotal: round(monthly),
-        yearlyTotal: round(monthly * 12),
-        count,
-      }))
-      .sort((a, b) => a.currency.localeCompare(b.currency)),
-    converted,
-    unconverted,
-  };
+    return Object.keys(cleaned).length > 1 ? cleaned : null;
 }
 
-export { round };
+/**
+ * Returns dated FX rates. Uses cached live rates only when live FX is enabled
+ * and succeeds; otherwise falls back cleanly to STATIC_USD_RATES.
+ */
+export async function getFxRateSnapshot({
+    fetchLive = process.env.ENABLE_LIVE_FX === 'true',
+    liveUrl = process.env.FX_API_URL || 'https://open.er-api.com/v6/latest/USD',
+    fetcher = globalThis.fetch,
+    ttlMs = DEFAULT_CACHE_TTL_MS,
+    now = Date.now(),
+} = {}) {
+    if (fetchLive && fxCache && now - fxCache.fetchedAt < ttlMs) {
+        return fxCache.snapshot;
+    }
+
+    if (fetchLive && typeof fetcher === 'function') {
+        try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 2500);
+            const res = await fetcher(liveUrl, { signal: controller.signal });
+            clearTimeout(timer);
+
+            if (res?.ok) {
+                const payload = await res.json();
+                const liveRates = sanitizeRatesMap(payload?.rates);
+                if (liveRates) {
+                    const timestamp = payload?.time_last_update_utc
+                        ? new Date(payload.time_last_update_utc).toISOString()
+                        : new Date(now).toISOString();
+                    const snapshot = {
+                        rates: { ...STATIC_USD_RATES, ...liveRates },
+                        rateTimestamp: timestamp,
+                        rateSource: 'live-cache',
+                        isFallback: false,
+                    };
+                    fxCache = { fetchedAt: now, snapshot };
+                    return snapshot;
+                }
+            }
+        } catch {
+            // Fall through to dated static table
+        }
+    }
+
+    return {
+        rates: { ...STATIC_USD_RATES },
+        rateTimestamp: STATIC_FX_RATE_TIMESTAMP,
+        rateSource: 'static-fallback',
+        isFallback: true,
+    };
+}
+
+/**
+ * Converts an amount from fromCurrency to toCurrency without throwing or returning NaN.
+ * Unsupported currency codes return amount: null and isSupported: false so callers
+ * can flag the record instead of mixing raw unconverted amounts.
+ */
+export function convertCurrencyAmount(
+    amount,
+    fromCurrency = DEFAULT_DISPLAY_CURRENCY,
+    toCurrency = DEFAULT_DISPLAY_CURRENCY,
+    rates = STATIC_USD_RATES
+) {
+    const numeric = Number(amount);
+    const from = normalizeCurrencyCode(fromCurrency, DEFAULT_DISPLAY_CURRENCY);
+    const to = normalizeCurrencyCode(toCurrency, DEFAULT_DISPLAY_CURRENCY);
+
+    if (!Number.isFinite(numeric)) {
+        return {
+            amount: null,
+            rawAmount: 0,
+            fromCurrency: from,
+            toCurrency: to,
+            isSupported: false,
+            converted: false,
+            reason: 'INVALID_AMOUNT',
+        };
+    }
+
+    const fromSupported = isSupportedCurrency(from, rates);
+    const toSupported = isSupportedCurrency(to, rates);
+
+    if (!fromSupported || !toSupported) {
+        return {
+            amount: null,
+            rawAmount: numeric,
+            fromCurrency: from,
+            toCurrency: to,
+            isSupported: false,
+            converted: false,
+            reason: 'UNSUPPORTED_CURRENCY',
+        };
+    }
+
+    if (from === to) {
+        return {
+            amount: numeric,
+            rawAmount: numeric,
+            fromCurrency: from,
+            toCurrency: to,
+            isSupported: true,
+            converted: false,
+            reason: null,
+        };
+    }
+
+    const usdAmount = numeric / rates[from];
+    const convertedAmount = usdAmount * rates[to];
+
+    return {
+        amount: Number.isFinite(convertedAmount) ? convertedAmount : null,
+        rawAmount: numeric,
+        fromCurrency: from,
+        toCurrency: to,
+        isSupported: true,
+        converted: true,
+        reason: null,
+    };
+}

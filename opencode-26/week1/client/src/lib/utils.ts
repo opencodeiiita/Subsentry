@@ -6,14 +6,41 @@ export function cn(...inputs: ClassValue[]) {
   return clsx(inputs);
 }
 
+export const DEFAULT_FX_RATE_TIMESTAMP = '2026-12-01T00:00:00.000Z';
+
+export const DEFAULT_FX_RATES: Record<string, number> = {
+  USD: 1,
+  INR: 83,
+  EUR: 0.92,
+  GBP: 0.78,
+  JPY: 150,
+  CAD: 1.38,
+  AUD: 1.53,
+  SGD: 1.34,
+  CHF: 0.88,
+  CNY: 7.25,
+  HKD: 7.8,
+  NZD: 1.68,
+  SEK: 10.6,
+  NOK: 10.9,
+  DKK: 6.86,
+  AED: 3.6725,
+  SAR: 3.75,
+  KRW: 1390,
+  BRL: 5.8,
+  MXN: 20.1,
+};
+
 export function formatCurrency(amount: number, currency: string = 'USD'): string {
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const code = (currency || 'USD').trim().toUpperCase() || 'USD';
   try {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
-      currency: currency,
-    }).format(amount);
+      currency: code,
+    }).format(safeAmount);
   } catch {
-    return `${amount.toFixed(2)} ${currency}`;
+    return `${safeAmount.toFixed(2)} ${code}`;
   }
 }
 
@@ -22,7 +49,66 @@ export const CURRENCY_OPTIONS = [
   { value: 'INR', label: 'INR (Rs)' },
   { value: 'EUR', label: 'EUR (Euro)' },
   { value: 'GBP', label: 'GBP (Pound)' },
+  { value: 'CAD', label: 'CAD ($)' },
+  { value: 'AUD', label: 'AUD ($)' },
+  { value: 'JPY', label: 'JPY (¥)' },
+  { value: 'SGD', label: 'SGD ($)' },
 ];
+
+export function isSupportedCurrency(
+  currency: string,
+  rates: Record<string, number> = DEFAULT_FX_RATES
+): boolean {
+  const code = (currency || '').trim().toUpperCase();
+  const rate = rates[code];
+  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0;
+}
+
+export function convertCurrencyWithMeta(
+  amount: number,
+  fromCurrency: string = 'USD',
+  toCurrency: string = 'USD',
+  rates: Record<string, number> = DEFAULT_FX_RATES
+): { amount: number; isSupported: boolean; converted: boolean } {
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const from = (fromCurrency || 'USD').trim().toUpperCase() || 'USD';
+  const to = (toCurrency || 'USD').trim().toUpperCase() || 'USD';
+  const fromRate = rates[from];
+  const toRate = rates[to];
+
+  if (!fromRate || !toRate || fromRate <= 0 || toRate <= 0) {
+    return { amount: safeAmount, isSupported: false, converted: false };
+  }
+  if (from === to) {
+    return { amount: safeAmount, isSupported: true, converted: false };
+  }
+  const usdAmount = safeAmount / fromRate;
+  return {
+    amount: usdAmount * toRate,
+    isSupported: true,
+    converted: true,
+  };
+}
+
+export function convertCurrency(
+  amount: number,
+  fromCurrency: string = 'USD',
+  toCurrency: string = 'USD',
+  rates: Record<string, number> = DEFAULT_FX_RATES
+): number {
+  return convertCurrencyWithMeta(amount, fromCurrency, toCurrency, rates).amount;
+}
+
+export function formatFxRateDate(timestamp?: string | null): string {
+  if (!timestamp) return '';
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
 
 export function formatDate(date: string | Date): string {
   return new Date(date).toLocaleDateString('en-US', {

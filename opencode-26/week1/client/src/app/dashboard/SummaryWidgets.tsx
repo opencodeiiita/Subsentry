@@ -7,8 +7,16 @@ import { Calendar, CreditCard, TrendingUp, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 interface SummaryWidgetsProps {
-  subscriptions: { status: string; isTrial?: boolean }[];
-  analytics: AnalyticsOverview | null;
+  subscriptions: Subscription[];
+  displayCurrency: string;
+  analytics?: {
+    monthlySpend?: number;
+    yearlySpend?: number;
+    activeCount?: number;
+    trialCount?: number;
+    displayCurrency?: string;
+  };
+  rates?: Record<string, number>;
 }
 
 // CountUp hook
@@ -37,14 +45,45 @@ function useCountUp(target: number, duration = 1000) {
   return value;
 }
 
-const SummaryWidgets = ({ subscriptions, analytics }: SummaryWidgetsProps) => {
-  const overview = analytics?.overview;
-  const activeCount =
-    overview?.activeCount ?? subscriptions.filter((s) => s.status === 'active').length;
-  const trialCount = overview?.trialCount ?? subscriptions.filter((s) => s.isTrial).length;
+const SummaryWidgets = ({ subscriptions, displayCurrency, analytics, rates }: SummaryWidgetsProps) => {
+  const metrics = useMemo(() => {
+    const activeSubscriptions = subscriptions.filter((s) => s.status === 'active');
+    const monthlySpend = activeSubscriptions.reduce((sum, sub) => {
+      const amountInDisplay = convertCurrency(
+        sub.amount,
+        sub.currency || 'USD',
+        displayCurrency,
+        rates
+      );
+      if (sub.billingCycle === 'monthly') return sum + amountInDisplay;
+      if (sub.billingCycle === 'yearly') return sum + amountInDisplay / 12;
+      if (sub.billingCycle === 'weekly') return sum + amountInDisplay * 4;
+      return sum + amountInDisplay;
+    }, 0);
 
-  const animatedMonthly = useCountUp(overview?.monthlySpend ?? 0);
-  const animatedYearly = useCountUp(overview?.yearlySpend ?? 0);
+    const yearlySpend = monthlySpend * 12;
+    const activeCount = activeSubscriptions.length;
+    const trialCount = subscriptions.filter((s) => s.isTrial).length;
+
+    return { monthlySpend, yearlySpend, activeCount, trialCount };
+  }, [subscriptions, displayCurrency, rates]);
+
+  const analyticsCurrency = analytics?.displayCurrency || 'USD';
+  const monthlySpend = analytics?.monthlySpend !== undefined
+    ? (analyticsCurrency === displayCurrency
+        ? analytics.monthlySpend
+        : convertCurrency(analytics.monthlySpend, analyticsCurrency, displayCurrency, rates))
+    : metrics.monthlySpend;
+  const yearlySpend = analytics?.yearlySpend !== undefined
+    ? (analyticsCurrency === displayCurrency
+        ? analytics.yearlySpend
+        : convertCurrency(analytics.yearlySpend, analyticsCurrency, displayCurrency, rates))
+    : metrics.yearlySpend;
+  const activeCount = analytics?.activeCount ?? metrics.activeCount;
+  const trialCount = analytics?.trialCount ?? metrics.trialCount;
+
+  const animatedMonthly = useCountUp(Math.round(monthlySpend));
+  const animatedYearly = useCountUp(Math.round(yearlySpend));
   const animatedActive = useCountUp(activeCount);
   const animatedTrial = useCountUp(trialCount);
 
