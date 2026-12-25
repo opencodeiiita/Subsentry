@@ -6,6 +6,7 @@ import {
     getStatus,
     disconnect,
     fetchEmails,
+    syncEmails,
     parseEmailsEndpoint,
     saveSubscriptions,
     syncEmails,
@@ -25,6 +26,7 @@ const router = Router();
  * GET  /api/gmail/status     - Check connection status
  * POST /api/gmail/disconnect - Remove Gmail connection
  * GET  /api/gmail/emails     - Fetch transactional emails
+ * GET|POST /api/gmail/sync  - Scan one page of a date range and stage new candidates
  * POST /api/gmail/parse      - Parse emails for subscription data
  * POST /api/gmail/save       - Stage parsed emails for review
  * GET|POST /api/gmail/sync   - Scan one page of a date range and stage new emails
@@ -44,6 +46,9 @@ router.post('/disconnect', disconnect);
 
 // Fetch transactional emails
 router.get('/emails', fetchEmails);
+
+// Scan one page of a date range and stage new candidates
+router.route('/sync').get(syncEmails).post(syncEmails);
 
 // Parse emails for subscription data
 router.post('/parse', parseEmailsEndpoint);

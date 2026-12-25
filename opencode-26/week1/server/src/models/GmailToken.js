@@ -29,6 +29,10 @@ const gmailTokenSchema = new Schema(
             type: Date,
             required: true,
         },
+        needsReconnect: {
+            type: Boolean,
+            default: false,
+        },
         connectedAt: {
             type: Date,
             default: Date.now,
