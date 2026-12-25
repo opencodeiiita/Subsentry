@@ -153,7 +153,7 @@ function SettingsContent() {
         const data = await res.json();
         if (signal.aborted) return;
         if (!res.ok) {
-          throw new Error(data?.error || 'Failed to fetch Gmail status');
+          throw toApiError(res, data, 'Failed to fetch Gmail status');
         }
 
         setStatus({
@@ -170,7 +170,7 @@ function SettingsContent() {
         const message =
           err instanceof Error ? err.message : 'Failed to fetch Gmail status';
         setError(message);
-        handleInvalidToken(message);
+        handleReconnect(err);
       } finally {
         if (!signal.aborted) setBusy(null);
       }
@@ -178,7 +178,7 @@ function SettingsContent() {
 
     void fetchStatus();
     return () => controller.abort();
-  }, [getToken, statusVersion, handleInvalidToken]);
+  }, [getToken, statusVersion, handleReconnect]);
 
   const [alertRulesVersion, refreshAlertRules] = useState(0);
 
@@ -313,7 +313,7 @@ function SettingsContent() {
       const data = await res.json();
 
       if (!res.ok || !data?.authUrl) {
-        throw new Error(data?.error || 'Failed to start OAuth flow');
+        throw toApiError(res, data, 'Failed to start OAuth flow');
       }
 
       window.location.href = data.authUrl;
@@ -321,7 +321,7 @@ function SettingsContent() {
       const message =
         err instanceof Error ? err.message : 'Failed to connect Gmail';
       setError(message);
-      handleInvalidToken(message);
+      handleReconnect(err);
     } finally {
       setBusy(null);
     }
@@ -342,9 +342,10 @@ function SettingsContent() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Failed to disconnect Gmail');
+        throw toApiError(res, data, 'Failed to disconnect Gmail');
       }
 
+      clearSyncProgress(status?.email);
       setStatus({ connected: false });
       setTokenWarning(false);
       setEmails([]);
@@ -367,7 +368,7 @@ function SettingsContent() {
       const message =
         err instanceof Error ? err.message : 'Failed to disconnect Gmail';
       setError(message);
-      handleInvalidToken(message);
+      handleReconnect(err);
     } finally {
       setBusy(null);
     }
@@ -400,7 +401,7 @@ function SettingsContent() {
       const message =
         err instanceof Error ? err.message : 'Failed to fetch emails';
       setError(message);
-      handleInvalidToken(message);
+      handleReconnect(err);
     } finally {
       setBusy(null);
     }
@@ -425,7 +426,7 @@ function SettingsContent() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Failed to parse emails');
+        throw toApiError(res, data, 'Failed to parse emails');
       }
 
       setParsedCount(Array.isArray(data.parsed) ? data.parsed.length : 0);
@@ -433,7 +434,7 @@ function SettingsContent() {
       const message =
         err instanceof Error ? err.message : 'Failed to parse emails';
       setError(message);
-      handleInvalidToken(message);
+      handleReconnect(err);
     } finally {
       setBusy(null);
     }
@@ -582,7 +583,7 @@ function SettingsContent() {
       const message =
         err instanceof Error ? err.message : 'Failed to queue candidates';
       setError(message);
-      handleInvalidToken(message);
+      handleReconnect(err);
     } finally {
       setBusy(null);
     }
@@ -670,7 +671,7 @@ function SettingsContent() {
             {status?.email && (
               <span className="text-gray-400"> · {status.email}</span>
             )}
-            {status?.message && (
+            {status?.message && !status.reconnectRequired && (
               <span className="text-gray-400"> · {status.message}</span>
             )}
           </div>

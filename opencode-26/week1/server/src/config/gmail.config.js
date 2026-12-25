@@ -92,15 +92,20 @@ export const validateEncryptionConfig = () => {
     };
 };
 
+// Google's client waits forever by default, so one stuck request would hang a scan.
+// Kept on an object so tests can shorten it.
+export const googleRequests = { timeoutMs: 8000 };
+
 /**
- * Create OAuth2 client instance
+ * Create OAuth2 client instance. Every Google request goes through it, so the timeout covers them all.
  */
 export const createOAuth2Client = () => {
-    return new google.auth.OAuth2(
-        process.env.GOOGLE_CLIENT_ID,
-        process.env.GOOGLE_CLIENT_SECRET,
-        process.env.GOOGLE_REDIRECT_URI || 'http://localhost:5000/api/gmail/callback'
-    );
+    return new google.auth.OAuth2({
+        clientId: process.env.GOOGLE_CLIENT_ID,
+        clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+        redirectUri: process.env.GOOGLE_REDIRECT_URI || 'http://localhost:5000/api/gmail/callback',
+        transporterOptions: { timeout: googleRequests.timeoutMs },
+    });
 };
 
 /**
@@ -295,6 +300,9 @@ export const generateState = () => {
     return crypto.randomBytes(32).toString('hex');
 };
 
+// The fetcher does its own retries. Without this the client would retry each of those attempts again.
+const NO_CLIENT_RETRY = { retry: false };
+
 /**
  * Search emails using Gmail API with query
  * @param {string} accessToken - Valid access token
@@ -311,7 +319,7 @@ export const searchEmails = async (accessToken, query, maxResults = 20, pageToke
     const params = {
         userId: 'me',
         q: query,
-        maxResults: Math.min(maxResults, 100), // Cap at 100
+        maxResults: Math.min(maxResults, 500), // Gmail's own maximum
     };
 
     if (pageToken) {

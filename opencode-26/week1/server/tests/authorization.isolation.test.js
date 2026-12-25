@@ -76,6 +76,8 @@ const protectedRoutes = [
   ['post', '/api/gmail/sync'],
   ['post', '/api/gmail/parse'],
   ['post', '/api/gmail/save'],
+  ['get', '/api/gmail/sync'],
+  ['post', '/api/gmail/sync'],
 ];
 
 describe.each(protectedRoutes)('%s %s', (method, path) => {
@@ -252,6 +254,8 @@ describe('signed-in accounts', () => {
       ['get', 'emails'],
       ['post', 'parse'],
       ['post', 'save'],
+      ['get', 'sync'],
+      ['post', 'sync'],
     ])('uses the signed-in mailbox for %s /gmail/%s', async (method, route) => {
       function scan() {
         const req = asUser(method, '/api/gmail/' + route).query({ userId: B });

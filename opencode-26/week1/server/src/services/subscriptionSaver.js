@@ -396,6 +396,12 @@ export const batchApproveCandidatesForUser = async (
     return results;
 };
 
+const CONFIDENCE_THRESHOLD = 40; // Only save valid-looking ones
+
+/** False for a readable email that has no identifiable sender or too few signs of a subscription. */
+export const looksLikeSubscription = (email) =>
+    Boolean(email.vendorName) && !(email.confidenceScore < CONFIDENCE_THRESHOLD);
+
 /**
  * Save multiple candidates from parsed emails
  * V2 Logic: Persist as SubscriptionCandidate instead of direct Subscription
@@ -409,17 +415,15 @@ export const saveCandidates = async (parsedEmails, userId) => {
         details: []
     };
 
-    const CONFIDENCE_THRESHOLD = 40; // Only save valid-looking ones
-
     for (const email of parsedEmails) {
         try {
             // 1. Skip if missing parsed data or low confidence
-            if (!email.parsed || !email.vendorName || typeof email.messageId !== 'string' || !email.messageId.trim()) {
+            if (!email?.parsed || typeof email.messageId !== 'string' || !email.messageId.trim()) {
                 results.errors++;
                 continue;
             }
 
-            if (email.confidenceScore < CONFIDENCE_THRESHOLD) {
+            if (!looksLikeSubscription(email)) {
                 results.lowConfidence++;
                 continue;
             }
@@ -475,6 +479,8 @@ export const saveCandidates = async (parsedEmails, userId) => {
                 results.skipped++;
                 continue;
             }
+            // Not a problem with this email: report it, so the caller can try the whole batch again.
+            if (error.name !== 'ValidationError' && error.name !== 'CastError') throw error;
             results.errors++;
         }
     }

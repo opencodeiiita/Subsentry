@@ -1,5 +1,32 @@
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
+/** A failed API request, with what the interface needs to react to it. */
+export class ApiError extends Error {
+  code?: string;
+  reconnectRequired = false;
+  retryAfter = 0; // seconds
+}
+
+type ErrorBody = {
+  error?: string | { code?: string; message?: string };
+  code?: string;
+  reconnectRequired?: boolean;
+  retryAfter?: number;
+} | null;
+
+/** Some endpoints send `error` as text, others (login, rate limits) as an object. */
+export function toApiError(response: Response, data: ErrorBody, fallback: string): ApiError {
+  const detail = typeof data?.error === 'object' ? data.error : { message: data?.error, code: data?.code };
+  const signedOut = response.status === 401 && !data?.reconnectRequired;
+  const error = new ApiError(
+    signedOut ? 'Your session has expired. Please sign in again.' : detail?.message || fallback
+  );
+  error.code = detail?.code;
+  error.reconnectRequired = Boolean(data?.reconnectRequired);
+  error.retryAfter = data?.retryAfter ?? (Number(response.headers.get('Retry-After')) || 0);
+  return error;
+}
+
 export interface Subscription {
   _id: string;
   userId: string;

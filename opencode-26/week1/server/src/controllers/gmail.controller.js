@@ -1,12 +1,11 @@
 import { GmailToken } from '../models/GmailToken.js';
+import { IgnoredEmail } from '../models/IgnoredEmail.js';
 import { OAuthState, OAUTH_STATE_TTL_MS } from '../models/OAuthState.js';
 import {
     generateAuthUrl,
     exchangeCodeForTokens,
     getUserEmail,
-    refreshAccessToken,
     encryptToken,
-    decryptToken,
     generateState,
 } from '../config/gmail.config.js';
 import { SubscriptionCandidate } from '../models/SubscriptionCandidate.js';
@@ -17,7 +16,7 @@ import {
 import { parseEmails as parseEmailsService, parseAndGroupByService } from '../services/emailParser.js';
 import {
     approveCandidate, CandidateReviewError, listCandidates, rejectCandidate,
-    saveEmailSubscriptions, saveCandidates,
+    looksLikeSubscription, saveCandidates,
 } from '../services/subscriptionSaver.js';
 
 const DEFAULT_CLIENT_URL = 'http://localhost:3000';
@@ -213,7 +212,8 @@ export const handleCallback = async (req, res) => {
         const email = await getUserEmail(tokens.access_token);
 
         // Calculate expiry time
-        const expiresAt = new Date(Date.now() + (tokens.expiry_date || 3600 * 1000));
+        // expiry_date is already a timestamp, not duration
+        const expiresAt = new Date(tokens.expiry_date || Date.now() + 3600 * 1000);
 
         // Encrypt tokens before storage
         const encryptedAccessToken = encryptToken(tokens.access_token);
@@ -264,7 +264,7 @@ export const getStatus = async (req, res) => {
             });
         }
 
-        const gmailToken = await GmailToken.findOne({ userId: req.user.id });
+        const gmailToken = await GmailToken.findOne({ userId: req.user.id }).lean();
 
         if (!gmailToken) {
             return res.json({
@@ -300,6 +300,7 @@ export const getStatus = async (req, res) => {
                 }
                 console.error('[Gmail Status] Token refresh failed:', refreshError.message);
             }
+            // Gmail can't be reached right now. That says nothing about the connection, so keep it.
         }
 
         res.json({
@@ -330,6 +331,7 @@ export const disconnect = async (req, res) => {
         }
 
         const result = await GmailToken.deleteOne({ userId: req.user.id });
+        await IgnoredEmail.deleteMany({ userId: req.user.id });
 
         if (result.deletedCount === 0) {
             return res.status(404).json({
@@ -410,7 +412,7 @@ export const fetchEmails = async (req, res) => {
             ? req.query.keywords.split(',').map(k => k.trim())
             : undefined;
 
-        const result = await fetchTransactionalEmails(req.user.id, {
+        const { emails, nextPageToken, totalEstimate } = await fetchTransactionalEmails(req.user.id, {
             maxResults,
             pageToken,
             daysBack,
@@ -419,7 +421,10 @@ export const fetchEmails = async (req, res) => {
 
         res.json({
             success: true,
-            ...result,
+            emails,
+            nextPageToken,
+            totalEstimate,
+            ...(emails.length === 0 && { message: 'No subscription-related emails found' }),
         });
     } catch (error) {
         sendGmailError(res, error, 'Failed to fetch emails');
@@ -595,7 +600,9 @@ export const saveSubscriptions = async (req, res) => {
             ...result,
         });
     } catch (error) {
-        console.error('[Save Subscriptions] ERROR:', error.message);
+        sendGmailError(res, error, 'Failed to stage Gmail candidates');
+    }
+};
 
         sendGmailError(res, error, 'Failed to stage Gmail candidates');
     }
