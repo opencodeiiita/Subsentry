@@ -2,7 +2,7 @@
 
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Subscription } from '@/lib/api';
+import { AnalyticsOverview, getAnalyticsOverview, Subscription } from '@/lib/api';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
 import {
   cn,
@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import CurrencyNote from '../components/CurrencyNote';
 import DashboardLayout from '../components/DashboardLayout';
 import SummaryWidgets from './SummaryWidgets';
 import UpcomingRenewals from './UpcomingRenewals';
@@ -132,6 +133,30 @@ export default function Dashboard() {
     };
   }, [getToken, displayCurrency]);
 
+  useEffect(() => {
+    let ignore = false;
+
+    const fetchAnalytics = async () => {
+      try {
+        const token = await getToken?.();
+        if (!token) throw new Error('Authentication required');
+        const data = await getAnalyticsOverview(token, displayCurrency);
+        if (ignore) return;
+        setAnalytics(data);
+        setAnalyticsError(false);
+      } catch (err) {
+        if (ignore) return;
+        console.error('Failed to fetch analytics', err);
+        setAnalyticsError(true);
+      }
+    };
+
+    fetchAnalytics();
+    return () => {
+      ignore = true;
+    };
+  }, [getToken, displayCurrency]);
+
   // Calculate stats
   const activeSubscriptions = subscriptions.filter(
     (s) => s.status === 'active'
@@ -142,6 +167,8 @@ export default function Dashboard() {
   const trialsEnding = subscriptions.filter(
     (s) => s.isTrial && s.trialEndsAt && getDaysUntilRenewal(s.trialEndsAt) <= 7
   );
+
+  const topCategory = analytics?.categories[0];
 
   // Get recent subscriptions sorted by renewal date
   const recentSubscriptions = [...subscriptions]
@@ -293,10 +320,7 @@ export default function Dashboard() {
       />
 
       {/* Upcoming Renewals Section */}
-      <UpcomingRenewals
-        subscriptions={subscriptions}
-        displayCurrency={displayCurrency}
-      />
+      <UpcomingRenewals subscriptions={subscriptions} />
 
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

@@ -13,7 +13,8 @@ import { useAuth } from '@clerk/nextjs';
 import { MotionConfig } from 'framer-motion';
 import { Activity, AlertTriangle, BarChart3, Coins, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import CurrencyNote from '../components/CurrencyNote';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -64,8 +65,6 @@ export default function AnalyticsPage() {
     let cancelled = false;
 
     const fetchAnalytics = async () => {
-      setError(null);
-      setIsLoading(true);
       try {
         const token = await getToken?.();
         if (!token) {
@@ -110,9 +109,15 @@ export default function AnalyticsPage() {
     };
   }, [getToken, displayCurrency]);
 
-  const maxTrend = useMemo(() => {
-    return trendSeries.reduce((max, point) => Math.max(max, point.amount), 0);
-  }, [trendSeries]);
+  const overview = analytics?.overview;
+  const categories = analytics?.categories ?? [];
+  const trendSeries = analytics?.trendSeries ?? [];
+  const byCurrency = analytics?.byCurrency ?? [];
+  const maxTrend = Math.max(0, ...trendSeries.map((point) => point.amount));
+
+  // Uses the currency of the loaded data, so old totals keep their own symbol while new ones load.
+  const formatTotal = (amount: number) =>
+    formatCurrency(amount, analytics?.displayCurrency ?? displayCurrency);
 
   const hasTrend = trendSeries.length > 0 && (categories.length > 0 || maxTrend > 0);
   const isEmpty = !isLoading && !error && categories.length === 0 && !hasTrend && byCurrency.length === 0;

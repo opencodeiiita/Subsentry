@@ -1,17 +1,10 @@
 'use client';
 
 import { Card } from '@/components/ui/card';
-import { convertCurrency, formatCurrency } from '@/lib/utils';
+import { AnalyticsOverview } from '@/lib/api';
+import { formatCurrency } from '@/lib/utils';
 import { Calendar, CreditCard, TrendingUp, Zap } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-
-interface Subscription {
-  amount: number;
-  currency?: string;
-  billingCycle: 'monthly' | 'yearly' | string;
-  status: string;
-  isTrial?: boolean;
-}
+import { useEffect, useState } from 'react';
 
 interface SummaryWidgetsProps {
   subscriptions: Subscription[];
@@ -94,10 +87,13 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics, rates }: Su
   const animatedActive = useCountUp(activeCount);
   const animatedTrial = useCountUp(trialCount);
 
+  const formatTotal = (value: number) =>
+    analytics ? formatCurrency(value, analytics.displayCurrency) : '--';
+
   const widgetData = [
     {
       label: 'Monthly Spend',
-      value: formatCurrency(animatedMonthly, displayCurrency),
+      value: formatTotal(animatedMonthly),
       icon: <TrendingUp className="w-6 h-6 text-blue-400" />,
       highlight: true,
       bg: 'bg-gradient-to-br from-[#101c2c] to-[#0a0f1a]',
@@ -105,7 +101,7 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics, rates }: Su
     },
     {
       label: 'Yearly Spend',
-      value: formatCurrency(animatedYearly, displayCurrency),
+      value: formatTotal(animatedYearly),
       icon: <Calendar className="w-6 h-6 text-purple-400" />,
       highlight: false,
       bg: 'bg-gradient-to-br from-[#1a102c] to-[#120a1a]',

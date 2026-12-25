@@ -25,6 +25,48 @@ export interface SubscriptionResponse {
   };
 }
 
+export interface AnalyticsOverview {
+  overview: {
+    monthlySpend: number;
+    yearlySpend: number;
+    activeCount: number;
+    trialCount: number;
+  };
+  categories: { category: string; spend: number; percentage: number }[];
+  trendSeries: { month: string; amount: number }[];
+  displayCurrency: string;
+  isEstimated: boolean;
+  rateTimestamp: string;
+  byCurrency: {
+    currency: string;
+    monthlyTotal: number;
+    yearlyTotal: number;
+    count: number;
+  }[];
+  unconverted: {
+    id: string;
+    name: string;
+    amount: number;
+    currency: string;
+    billingCycle: string;
+  }[];
+}
+
+export async function getAnalyticsOverview(
+  token: string,
+  displayCurrency: string
+): Promise<AnalyticsOverview> {
+  const params = new URLSearchParams({ displayCurrency });
+  const response = await fetch(`${API_BASE_URL}/api/analytics/overview?${params}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw new Error(data?.message || 'Failed to fetch analytics');
+  }
+  return data;
+}
+
 export async function getSubscriptions(token: string): Promise<SubscriptionResponse> {
   const response = await fetch(`${API_BASE_URL}/api/subscriptions`, {
     method: 'GET',

@@ -15,6 +15,44 @@ import {
  * Handles currency-aware aggregation statistics for dashboard and analytics views.
  */
 
+const MAX_CATEGORIES = 5;
+
+function buildCategories(converted, monthlySpend) {
+    const spendByCategory = new Map();
+    for (const { subscription, monthly } of converted) {
+        spendByCategory.set(
+            subscription.category,
+            (spendByCategory.get(subscription.category) ?? 0) + monthly
+        );
+    }
+
+    return [...spendByCategory]
+        .sort(([, a], [, b]) => b - a)
+        .slice(0, MAX_CATEGORIES)
+        .map(([category, spend]) => ({
+            category,
+            spend: round(spend),
+            percentage: monthlySpend > 0 ? Math.round((spend / monthlySpend) * 100) : 0,
+        }));
+}
+
+// Assumption: We track spend of current subs based on when they were created.
+function buildTrend(converted, today = new Date()) {
+    return Array.from({ length: 6 }, (_, index) => {
+        const offset = 5 - index;
+        const month = new Date(today.getFullYear(), today.getMonth() - offset, 1);
+        const monthEnd = new Date(today.getFullYear(), today.getMonth() - offset + 1, 0);
+        const amount = converted
+            .filter(({ subscription }) => new Date(subscription.createdAt) <= monthEnd)
+            .reduce((sum, { monthly }) => sum + monthly, 0);
+
+        return {
+            month: month.toLocaleString('default', { month: 'short' }),
+            amount: round(amount),
+        };
+    });
+}
+
 export const getOverview = async (req, res) => {
     try {
         const userId = req.user?.id;

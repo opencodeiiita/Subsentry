@@ -17,7 +17,6 @@ interface Subscription {
 
 interface UpcomingRenewalsProps {
   subscriptions: Subscription[];
-  displayCurrency: string;
 }
 
 const getUrgency = (days: number) => {
@@ -28,7 +27,6 @@ const getUrgency = (days: number) => {
 
 const UpcomingRenewals: React.FC<UpcomingRenewalsProps> = ({
   subscriptions,
-  displayCurrency,
 }) => {
   const upcoming = subscriptions
     .filter((sub) => {

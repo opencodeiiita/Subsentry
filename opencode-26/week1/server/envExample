@@ -41,3 +41,8 @@ CLIENT_URL=http://localhost:3000
 RATE_LIMIT_API_MAX=300
 RATE_LIMIT_GMAIL_AUTH_MAX=10
 RATE_LIMIT_GMAIL_SCAN_MAX=20
+
+# Optional: replace the built-in exchange rates used by /api/analytics/overview. Set both or neither.
+# FX_RATES is JSON with units per 1 USD, FX_RATES_DATE is the day those rates are from.
+# FX_RATES={"INR":92.85,"EUR":0.9365,"GBP":0.78357}
+# FX_RATES_DATE=2026-12-23
