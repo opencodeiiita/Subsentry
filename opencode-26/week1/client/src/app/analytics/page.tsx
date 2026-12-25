@@ -25,6 +25,21 @@ type Overview = {
   yearlySpend: number;
   activeCount: number;
   trialCount: number;
+  displayCurrency?: string;
+  isEstimated?: boolean;
+  hasMixedCurrencies?: boolean;
+  rateTimestamp?: string;
+  rateSource?: string;
+  unsupportedCount?: number;
+  unsupportedCurrencies?: string[];
+};
+
+type CurrencyBreakdown = {
+  currency: string;
+  monthlyTotal: number;
+  yearlyTotal: number;
+  count: number;
+  isSupported?: boolean;
 };
 
 type CategoryBreakdown = {
@@ -49,6 +64,7 @@ type CurrencyBreakdown = {
 export default function AnalyticsPage() {
   const { getToken } = useAuth();
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
   const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
   const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);

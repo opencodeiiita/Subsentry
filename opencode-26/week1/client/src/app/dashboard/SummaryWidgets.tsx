@@ -49,6 +49,8 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics, rates }: Su
   const metrics = useMemo(() => {
     const activeSubscriptions = subscriptions.filter((s) => s.status === 'active');
     const monthlySpend = activeSubscriptions.reduce((sum, sub) => {
+      const nativeCurrency = sub.currency || 'USD';
+      if (!isSupportedClientCurrency(nativeCurrency)) return sum;
       const amountInDisplay = convertCurrency(
         sub.amount,
         sub.currency || 'USD',
@@ -110,6 +112,7 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics, rates }: Su
     {
       label: 'Active Subscriptions',
       value: animatedActive,
+      subLabel: null,
       icon: <CreditCard className="w-6 h-6 text-green-400" />,
       highlight: false,
       bg: 'bg-gradient-to-br from-[#102c1a] to-[#0a1a12]',
@@ -118,6 +121,7 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics, rates }: Su
     {
       label: 'Trials Count',
       value: animatedTrial,
+      subLabel: null,
       icon: <Zap className="w-6 h-6 text-yellow-400" />,
       highlight: false,
       bg: 'bg-gradient-to-br from-[#2c2410] to-[#1a150a]',
@@ -148,6 +152,10 @@ const SummaryWidgets = ({ subscriptions, displayCurrency, analytics, rates }: Su
             </span>
           ) : (
             <span className="w-20 h-8 bg-gray-800/40 rounded animate-pulse mt-1" />
+          )}
+
+          {w.subLabel && (
+            <span className="text-[11px] text-gray-400 mt-1">{w.subLabel}</span>
           )}
         </Card>
       ))}

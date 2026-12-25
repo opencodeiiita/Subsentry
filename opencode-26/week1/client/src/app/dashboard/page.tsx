@@ -14,13 +14,16 @@ import {
   formatFxRateDate,
   getCategoryColor,
   getDaysUntilRenewal,
+  isSupportedClientCurrency,
   isUrgentRenewal,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import {
   AlertTriangle,
   ArrowRight,
+  Coins,
   CreditCard,
+  Info,
   Plus,
   TrendingUp,
 } from 'lucide-react';
@@ -67,7 +70,6 @@ export default function Dashboard() {
     const fetchData = async () => {
       try {
         const token = await getToken?.();
-
         const headers: Record<string, string> = {};
         if (token) {
           headers.Authorization = `Bearer ${token}`;
@@ -157,15 +159,61 @@ export default function Dashboard() {
     };
   }, [getToken, displayCurrency]);
 
-  // Calculate stats
-  const activeSubscriptions = subscriptions.filter(
-    (s) => s.status === 'active'
-  );
+  useEffect(() => {
+    let isCancelled = false;
+
+    const fetchAnalytics = async () => {
+      try {
+        const token = await getToken?.();
+        const headers: Record<string, string> = {};
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+
+        const analyticsRes = await fetch(
+          `${API_BASE_URL}/api/analytics/overview?displayCurrency=${encodeURIComponent(displayCurrency)}`,
+          { headers }
+        );
+
+        if (analyticsRes.ok && !isCancelled) {
+          const analyticsPayload = await analyticsRes.json();
+          setAnalytics(
+            analyticsPayload?.overview
+              ? {
+                  ...analyticsPayload.overview,
+                  displayCurrency: analyticsPayload.displayCurrency,
+                  isEstimated: analyticsPayload.isEstimated,
+                  hasMixedCurrencies: analyticsPayload.hasMixedCurrencies,
+                  rateTimestamp: analyticsPayload.rateTimestamp,
+                  unsupportedCount: analyticsPayload.unsupportedCount,
+                  unsupportedCurrencies: analyticsPayload.unsupportedCurrencies,
+                }
+              : null
+          );
+          setByCurrency(
+            Array.isArray(analyticsPayload?.byCurrency)
+              ? analyticsPayload.byCurrency
+              : []
+          );
+          setAnalyticsCategories(
+            Array.isArray(analyticsPayload?.categories)
+              ? analyticsPayload.categories
+              : []
+          );
+        }
+      } catch (err) {
+        console.error('Failed to fetch analytics overview', err);
+      }
+    };
+
+    fetchAnalytics();
+    return () => {
+      isCancelled = true;
+    };
+  }, [getToken, displayCurrency]);
+
   const urgentRenewals = subscriptions.filter(
     (s) => s.status === 'active' && isUrgentRenewal(s.renewalDate)
-  );
-  const trialsEnding = subscriptions.filter(
-    (s) => s.isTrial && s.trialEndsAt && getDaysUntilRenewal(s.trialEndsAt) <= 7
   );
 
   const topCategory = analytics?.categories[0];
@@ -178,6 +226,31 @@ export default function Dashboard() {
         new Date(a.renewalDate).getTime() - new Date(b.renewalDate).getTime()
     )
     .slice(0, 5);
+
+  const activeCurrency = analytics?.displayCurrency || displayCurrency;
+  const formattedRateDate = formatRateDate(analytics?.rateTimestamp);
+  const unsupportedCurrencies = analytics?.unsupportedCurrencies ?? [];
+
+  const productivityFromBackend = analyticsCategories.find(
+    (c) => c.category === 'productivity'
+  );
+  const productivityMonthlySpend =
+    productivityFromBackend !== undefined
+      ? productivityFromBackend.spend
+      : subscriptions
+          .filter((s) => s.category === 'productivity' && s.status === 'active')
+          .reduce((sum, s) => {
+            const nativeCurrency = s.currency || 'USD';
+            if (!isSupportedClientCurrency(nativeCurrency)) return sum;
+            const converted = convertCurrency(
+              s.amount,
+              nativeCurrency,
+              activeCurrency
+            );
+            if (s.billingCycle === 'yearly') return sum + converted / 12;
+            if (s.billingCycle === 'weekly') return sum + converted * 4;
+            return sum + converted;
+          }, 0);
 
   if (isLoading) {
     return (
@@ -314,10 +387,27 @@ export default function Dashboard() {
       )}
       <SummaryWidgets
         subscriptions={subscriptions}
-        displayCurrency={displayCurrency}
+        displayCurrency={activeCurrency}
         analytics={analytics ?? undefined}
         rates={fxRates}
       />
+
+      {byCurrency.length > 1 && (
+        <div className="mb-8 rounded-xl border border-[#1a1a1a] bg-[#0f0f0f] px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
+            <span className="font-medium text-gray-300">Native totals:</span>
+            {byCurrency.map((entry) => (
+              <span
+                key={entry.currency}
+                className="inline-flex items-center gap-1 rounded-full border border-[#262626] bg-[#161616] px-2.5 py-1 text-gray-200"
+              >
+                {formatCurrency(entry.monthlyTotal, entry.currency)}/mo
+                <span className="text-gray-500">({entry.count})</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Upcoming Renewals Section */}
       <UpcomingRenewals subscriptions={subscriptions} />
@@ -371,6 +461,7 @@ export default function Dashboard() {
                 const serviceColors = getServiceColors(sub.name);
                 const iconBg = serviceColors?.bg || categoryColors.bg;
                 const iconText = serviceColors?.text || categoryColors.text;
+                const nativeCurrency = (sub.currency || 'USD').trim().toUpperCase();
 
                 return (
                   <div
