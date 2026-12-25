@@ -147,6 +147,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/shobhitaditya1-hash.png?size=80" width="48" alt="s4meer-dev avatar"> | **Shobhit Aditya** | 1st Year student at IIITA | [@shobhitaditya1-hash](https://github.com/shobhitaditya1-hash) |
 | <img src="https://github.com/SriRamkunamsetty.png?size=80" width="48" alt="SriRamkunamsetty avatar"> | **Mohan Sriram Kunamsetty** | 2nd-year B.Tech student at QIS College of Engineering and Technology, full-stack developer interested in web apps and open source. | [@SriRamkunamsetty](https://github.com/SriRamkunamsetty) |
 
+| <img src="https://github.com/VincentciusRafael.png?size=80" width="48" alt="VincentciusRafael avatar"> | **Vincentcius Rafael** | Undergraduate Information Systems student exploring full-stack development, AI, and open source. | [@VincentciusRafael](https://github.com/VincentciusRafael) |
 
 ---
 
