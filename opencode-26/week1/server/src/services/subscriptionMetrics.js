@@ -1,5 +1,17 @@
 import { BILLING_CYCLES, SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
 
+const currencyFormatter = new Intl.NumberFormat('en-US', {
+  useGrouping: false,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  roundingMode: 'halfExpand',
+});
+
+const roundSpend = (total) => {
+  if (!Number.isFinite(total) || total <= 0) return 0;
+  return Number(currencyFormatter.format(total));
+};
+
 // Convert a subscription into its yearly amount
 export const getYearlyAmount = (subscription) => {
   if (!subscription) return 0;
@@ -11,7 +23,7 @@ export const getYearlyAmount = (subscription) => {
 
   switch (billingCycle) {
     case BILLING_CYCLES.MONTHLY:
-      return amount * 12;
+      return Number.isFinite(amount * 12) ? amount * 12 : 0;
 
     case BILLING_CYCLES.YEARLY:
       return amount;
@@ -29,7 +41,7 @@ export const calculateYearlySpend = (subscriptions) => {
     return sum + getYearlyAmount(sub);
   }, 0);
 
-  return Math.round(total * 100) / 100;
+  return roundSpend(total);
 };
 
 // Convert a subscription into its monthly amount
@@ -64,5 +76,5 @@ export const calculateMonthlySpend = (subscriptions) => {
   }, 0);
 
   // Round to 2 decimal places
-  return Math.round(total * 100) / 100;
+  return roundSpend(total);
 };

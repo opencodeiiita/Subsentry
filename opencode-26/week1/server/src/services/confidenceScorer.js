@@ -64,7 +64,7 @@ export const calculateConfidence = (extractionResult) => {
 
     // 5. Negative Signals
     if (typeof originalSubject === 'string') {
-        const negativePatterns = [/verify/i, /code/i, /login/i, /alert/i, /digest/i, /newsletter/i];
+        const negativePatterns = [/verify/i, /\b(?:code|passcode|otp)\b/i, /login/i, /alert/i, /digest/i, /newsletter/i];
         for (const pattern of negativePatterns) {
             if (pattern.test(originalSubject)) {
                 score -= 20;
