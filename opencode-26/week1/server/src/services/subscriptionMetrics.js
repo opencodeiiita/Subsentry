@@ -7,7 +7,7 @@ export const getYearlyAmount = (subscription) => {
   const { amount, billingCycle, status } = subscription;
 
   if (status !== SUBSCRIPTION_STATUS.ACTIVE) return 0;
-  if (typeof amount !== 'number' || isNaN(amount) || amount <= 0) return 0;
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
 
   switch (billingCycle) {
     case BILLING_CYCLES.MONTHLY:
@@ -22,7 +22,9 @@ export const getYearlyAmount = (subscription) => {
 };
 
 // Calculate total yearly spend
-export const calculateYearlySpend = (subscriptions = []) => {
+export const calculateYearlySpend = (subscriptions) => {
+  if (!Array.isArray(subscriptions)) return 0;
+
   const total = subscriptions.reduce((sum, sub) => {
     return sum + getYearlyAmount(sub);
   }, 0);
@@ -38,7 +40,7 @@ export const getMonthlyAmount = (subscription) => {
 
   // Ignore inactive or invalid subscriptions
   if (status !== SUBSCRIPTION_STATUS.ACTIVE) return 0;
-  if (typeof amount !== 'number' || isNaN(amount) || amount <= 0) return 0;
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
 
   switch (billingCycle) {
     case BILLING_CYCLES.MONTHLY:
@@ -54,7 +56,9 @@ export const getMonthlyAmount = (subscription) => {
 };
 
 // Calculate total effective monthly spend
-export const calculateMonthlySpend = (subscriptions = []) => {
+export const calculateMonthlySpend = (subscriptions) => {
+  if (!Array.isArray(subscriptions)) return 0;
+
   const total = subscriptions.reduce((sum, sub) => {
     return sum + getMonthlyAmount(sub);
   }, 0);
