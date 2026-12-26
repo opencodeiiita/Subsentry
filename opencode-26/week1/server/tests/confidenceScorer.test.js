@@ -147,5 +147,34 @@ describe('calculateConfidence', () => {
       expect(invalid.signals).not.toContain('Found date');
       expect(valid.confidenceScore - invalid.confidenceScore).toBe(10);
     });
+
+    it.each([['   '], [123], [{}], [[]], [true]])('ignores blank or non-string vendor name %j', (name) => {
+      expect(calculateConfidence({ vendorMatch: { name, method: 'REGEX_MATCH', confidence: 1 } })).toEqual(EMPTY);
+    });
+
+    it('trims whitespace around vendor name in signal output', () => {
+      expect(calculateConfidence({ vendorMatch: vendor('REGEX_MATCH', 1, '  Netflix  ') })).toEqual({
+        score: 40,
+        signals: ['Exact vendor match: Netflix'],
+      });
+    });
+
+    it.each([['   '], [true], [42], [{}], [[]]])('ignores blank or non-string billing cycle %j', (billingCycle) => {
+      expect(calculateConfidence({ billingCycle })).toEqual(EMPTY);
+    });
+
+    it.each([[true], [false], [''], ['   '], [NaN], [Infinity], [-Infinity], [{}], [[]]])(
+      'ignores non-date or invalid renewalDate %j',
+      (renewalDate) => {
+        expect(calculateConfidence({ renewalDate })).toEqual(EMPTY);
+      }
+    );
+
+    it('matches strong transaction keywords case-insensitively and strips invalid entries from signals', () => {
+      expect(calculateConfidence({ transactionTypes: ['Invoice', null, '   ', 42, 'payment'] })).toEqual({
+        score: 10,
+        signals: ['Found transaction keywords: Invoice, payment'],
+      });
+    });
   });
 });
