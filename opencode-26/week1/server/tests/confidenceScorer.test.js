@@ -46,6 +46,10 @@ describe('calculateConfidence', () => {
   });
 
   describe('financial and metadata signals', () => {
+    it.each(['monthly', 'yearly', 'weekly', 'custom'])('accepts the supported billing cycle "%s"', (billingCycle) => {
+      expect(calculateConfidence({ billingCycle }).score).toBe(15);
+    });
+
     it.each([
       ['amount', { amount: 9.99 }, 25, 'Found transaction amount'],
       ['billing cycle', { billingCycle: 'yearly' }, 15, 'Detected billing cycle: yearly'],
@@ -131,6 +135,50 @@ describe('calculateConfidence', () => {
       expect(calculateConfidence({ vendorMatch: { method: 'REGEX_MATCH', confidence: 1 } })).toEqual(EMPTY);
     });
 
+    it.each([[{}], [['Netflix']], [42], [true], ['   ']])('ignores vendor name %j that is not text', (name) => {
+      expect(calculateConfidence({ vendorMatch: vendor('REGEX_MATCH', 1, name) })).toEqual(EMPTY);
+    });
+
+    it.each([['banana'], ['Monthly'], [{}], [['monthly']], [true], [12]])('ignores unknown billing cycle %j', (billingCycle) => {
+      expect(calculateConfidence({ billingCycle })).toEqual(EMPTY);
+    });
+
+    it('leaves non-text entries out of the keyword signal', () => {
+      expect(calculateConfidence({ transactionTypes: [null, 'invoice', 7, {}, '', 'payment'] })).toEqual({
+        score: 10,
+        signals: ['Found transaction keywords: invoice, payment'],
+      });
+    });
+
+    it.each([
+      ['true', true],
+      ['an empty array', []],
+      ['an array with a year', [2026]],
+      ['an object', {}],
+      ['0', 0],
+      ['NaN', NaN],
+      ['Infinity', Infinity],
+    ])('does not read %s as a date', (_label, renewalDate) => {
+      expect(calculateConfidence({ renewalDate })).toEqual(EMPTY);
+    });
+
+    it.each([
+      ['a symbol', Symbol('x')],
+      ['a bigint', 10n],
+      ['an object without a prototype', Object.create(null)],
+      ['a function', () => 'monthly'],
+    ])('does not throw with %s in every field', (_label, value) => {
+      const input = {
+        vendorMatch: { name: value, method: value, confidence: value },
+        amount: value,
+        billingCycle: value,
+        transactionTypes: [value],
+        renewalDate: value,
+        originalSubject: value,
+      };
+      expect(calculateConfidence(input)).toEqual(EMPTY);
+    });
+
     it.each([[new Date('nope')], ['not a date']])('ignores invalid date %s', (renewalDate) => {
       expect(calculateConfidence({ renewalDate })).toEqual(EMPTY);
     });
@@ -148,32 +196,90 @@ describe('calculateConfidence', () => {
       expect(valid.confidenceScore - invalid.confidenceScore).toBe(10);
     });
 
-    it.each([['   '], [123], [true], [{}]])('ignores blank or non-string vendor name %j', (name) => {
+    it.each([['   '], [123], [{}], [[]], [true]])('ignores blank or non-string vendor name %j', (name) => {
       expect(calculateConfidence({ vendorMatch: { name, method: 'REGEX_MATCH', confidence: 1 } })).toEqual(EMPTY);
     });
 
-    it.each([['   '], [123], [true], [{}]])('ignores blank or non-string billing cycle %j', (billingCycle) => {
+    it('trims whitespace around vendor name in signal output', () => {
+      expect(calculateConfidence({ vendorMatch: vendor('REGEX_MATCH', 1, '  Netflix  ') })).toEqual({
+        score: 40,
+        signals: ['Exact vendor match: Netflix'],
+      });
+    });
+
+    it.each([['   '], [true], [42], [{}], [[]]])('ignores blank or non-string billing cycle %j', (billingCycle) => {
       expect(calculateConfidence({ billingCycle })).toEqual(EMPTY);
     });
 
-    it.each([[true], ['   '], [[2026]], [{}], [1718409600000]])('ignores non-date renewalDate value %j', (renewalDate) => {
-      expect(calculateConfidence({ renewalDate })).toEqual(EMPTY);
-    });
+    it.each([[true], [false], [''], ['   '], [NaN], [Infinity], [-Infinity], [{}], [[]]])(
+      'ignores non-date or invalid renewalDate %j',
+      (renewalDate) => {
+        expect(calculateConfidence({ renewalDate })).toEqual(EMPTY);
+      }
+    );
 
-    it('matches strong transaction keywords case-insensitively and ignores non-string entries', () => {
-      expect(calculateConfidence({ transactionTypes: [null, 42, '   ', 'Invoice', 'payment'] })).toEqual({
+    it('matches strong transaction keywords case-insensitively and strips invalid entries from signals', () => {
+      expect(calculateConfidence({ transactionTypes: ['Invoice', null, '   ', 42, 'payment'] })).toEqual({
         score: 10,
         signals: ['Found transaction keywords: Invoice, payment'],
       });
     });
+  });
+});
 
-    it('does not falsely penalize substrings like VSCode or barcode in subjects', () => {
-      const result = calculateConfidence({
-        vendorMatch: vendor('REGEX_MATCH', 1, 'VSCode'),
-        originalSubject: 'Your VSCode Pro receipt',
-      });
-      expect(result.score).toBe(40);
-      expect(result.signals).not.toContain(NEGATIVE_SIGNAL);
+describe('subject keyword boundaries', () => {
+  it.each([
+    'Your LeetCode subscription receipt',
+    'Your Codecademy monthly invoice',
+    'Your Codeforces subscription renewal',
+    'Your Unicode membership receipt',
+  ])('avoids false penalties for "%s"', (originalSubject) => {
+    const result = calculateConfidence({
+      amount: 15,
+      billingCycle: 'monthly',
+      originalSubject,
     });
+
+    expect(result.score).toBe(40);
+    expect(result.signals).not.toContain(NEGATIVE_SIGNAL);
+  });
+
+  it.each([
+    'Your code: 123456',
+    'Your CODE is 123456',
+    'Enter your passcode',
+    'Your OTP is 456789',
+    'Use this code.',
+  ])('preserves genuine security penalties for "%s"', (originalSubject) => {
+    const result = calculateConfidence({
+      amount: 15,
+      billingCycle: 'monthly',
+      originalSubject,
+    });
+
+    expect(result.score).toBe(20);
+    expect(result.signals).toContain(NEGATIVE_SIGNAL);
+  });
+
+  it('penalizes a genuine security keyword alongside a vendor name', () => {
+    const result = calculateConfidence({
+      amount: 15,
+      billingCycle: 'monthly',
+      originalSubject: 'Your LeetCode login code',
+    });
+
+    expect(result.score).toBe(20);
+    expect(result.signals.filter(
+      signal => signal === NEGATIVE_SIGNAL
+    )).toHaveLength(1);
+  });
+
+  it('awards transaction keyword points only once for repeated matches', () => {
+    const result = calculateConfidence({
+      transactionTypes: ['invoice', 'invoice', 'receipt', 'renewal'],
+    });
+
+    expect(result.score).toBe(10);
+    expect(result.signals).toHaveLength(1);
   });
 });
