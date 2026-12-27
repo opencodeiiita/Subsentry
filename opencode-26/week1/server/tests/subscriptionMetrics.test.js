@@ -72,4 +72,25 @@ describe('spend totals', () => {
     expect(calculateMonthlySpend(subscriptions)).toBe(10);
     expect(calculateYearlySpend(subscriptions)).toBe(120);
   });
+
+  it('normalizes enum casing and whitespace for status and billingCycle', () => {
+    const subscriptions = [
+      sub({ amount: 15, billingCycle: ' MONTHLY ', status: ' ACTIVE ' }),
+      sub({ amount: 120, billingCycle: 'Yearly', status: 'Active' }),
+    ];
+    expect(calculateMonthlySpend(subscriptions)).toBe(25);
+    expect(calculateYearlySpend(subscriptions)).toBe(300);
+  });
+
+  it('rounds half-cent boundaries cleanly and avoids negative zero', () => {
+    expect(calculateMonthlySpend([sub({ amount: 1.005 })])).toBe(1.01);
+    expect(calculateYearlySpend([sub({ amount: 0 })])).toBe(0);
+    expect(Object.is(calculateYearlySpend([sub({ amount: 0 })]), -0)).toBe(false);
+  });
+
+  it('guards against Infinity overflow on extreme amounts', () => {
+    expect(getYearlyAmount(sub({ amount: 1e308, billingCycle: 'monthly' }))).toBe(0);
+    expect(Number.isFinite(calculateMonthlySpend([sub({ amount: 1e308 }), sub({ amount: 1e308 })]))).toBe(true);
+    expect(Number.isFinite(calculateYearlySpend([sub({ amount: 1e308, billingCycle: 'yearly' })]))).toBe(true);
+  });
 });

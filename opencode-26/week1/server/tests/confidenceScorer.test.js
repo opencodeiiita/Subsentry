@@ -131,8 +131,36 @@ describe('calculateConfidence', () => {
       expect(calculateConfidence({ vendorMatch: { method: 'REGEX_MATCH', confidence: 1 } })).toEqual(EMPTY);
     });
 
-    it.each([[new Date('nope')], ['not a date']])('ignores invalid date %s', (renewalDate) => {
+    it.each([['   '], [123], [{}], [['Netflix']]])('ignores blank or non-string vendor names %j', (name) => {
+      expect(calculateConfidence({ vendorMatch: { name, method: 'REGEX_MATCH', confidence: 1 } })).toEqual(EMPTY);
+    });
+
+    it('ignores non-object vendorMatch values', () => {
+      expect(calculateConfidence({ vendorMatch: ['Netflix'] })).toEqual(EMPTY);
+      expect(calculateConfidence({ vendorMatch: 'Netflix' })).toEqual(EMPTY);
+    });
+
+    it.each([['   '], ['unknown'], [true], [123], [{}], [[]]])('ignores invalid or non-string billingCycle %j', (billingCycle) => {
+      expect(calculateConfidence({ billingCycle })).toEqual(EMPTY);
+    });
+
+    it('normalizes valid billingCycle casing and whitespace', () => {
+      expect(calculateConfidence({ billingCycle: '  MONTHLY ' })).toEqual({
+        score: 15,
+        signals: ['Detected billing cycle: monthly'],
+      });
+    });
+
+    it.each([[new Date('nope')], ['not a date'], ['   '], [true], [42], [[2026]], [{}]])('ignores invalid date %j', (renewalDate) => {
       expect(calculateConfidence({ renewalDate })).toEqual(EMPTY);
+    });
+
+    it('filters non-string transactionTypes and matches strong keywords case-insensitively', () => {
+      expect(calculateConfidence({ transactionTypes: [null, 42, {}, '  '] })).toEqual(EMPTY);
+      expect(calculateConfidence({ transactionTypes: [null, ' Payment ', ' RECEIPT '] })).toEqual({
+        score: 10,
+        signals: ['Found transaction keywords: payment, receipt'],
+      });
     });
 
     it.each([[42], [{}], [['login']]])('ignores non-string subject %j', (originalSubject) => {
