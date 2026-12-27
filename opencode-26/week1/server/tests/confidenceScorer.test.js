@@ -178,3 +178,60 @@ describe('calculateConfidence', () => {
     });
   });
 });
+
+describe('subject keyword boundaries', () => {
+  it.each([
+    'Your LeetCode subscription receipt',
+    'Your Codecademy monthly invoice',
+    'Your Codeforces subscription renewal',
+    'Your Unicode membership receipt',
+  ])('avoids false penalties for "%s"', (originalSubject) => {
+    const result = calculateConfidence({
+      amount: 15,
+      billingCycle: 'monthly',
+      originalSubject,
+    });
+
+    expect(result.score).toBe(40);
+    expect(result.signals).not.toContain(NEGATIVE_SIGNAL);
+  });
+
+  it.each([
+    'Your code: 123456',
+    'Your CODE is 123456',
+    'Enter your passcode',
+    'Your OTP is 456789',
+    'Use this code.',
+  ])('preserves genuine security penalties for "%s"', (originalSubject) => {
+    const result = calculateConfidence({
+      amount: 15,
+      billingCycle: 'monthly',
+      originalSubject,
+    });
+
+    expect(result.score).toBe(20);
+    expect(result.signals).toContain(NEGATIVE_SIGNAL);
+  });
+
+  it('penalizes a genuine security keyword alongside a vendor name', () => {
+    const result = calculateConfidence({
+      amount: 15,
+      billingCycle: 'monthly',
+      originalSubject: 'Your LeetCode login code',
+    });
+
+    expect(result.score).toBe(20);
+    expect(result.signals.filter(
+      signal => signal === NEGATIVE_SIGNAL
+    )).toHaveLength(1);
+  });
+
+  it('awards transaction keyword points only once for repeated matches', () => {
+    const result = calculateConfidence({
+      transactionTypes: ['invoice', 'invoice', 'receipt', 'renewal'],
+    });
+
+    expect(result.score).toBe(10);
+    expect(result.signals).toHaveLength(1);
+  });
+});

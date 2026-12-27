@@ -3,7 +3,7 @@
  */
 
 const STRONG_TRANSACTION_KEYWORDS = ['subscription', 'renewal', 'invoice', 'receipt'];
-const NEGATIVE_SUBJECT_PATTERNS = [/verify/i, /code/i, /login/i, /alert/i, /digest/i, /newsletter/i];
+const NEGATIVE_SUBJECT_PATTERNS = [/verify/i, /\b(?:code|passcode|otp)\b/i, /login/i, /alert/i, /digest/i, /newsletter/i];
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
