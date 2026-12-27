@@ -1,18 +1,15 @@
 import { BILLING_CYCLES, SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
 
-const CURRENCY_FORMATTER = new Intl.NumberFormat('en-US', {
-  useGrouping: false,
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-  roundingMode: 'halfExpand',
-});
-
 const isValidSubscription = (subscription) =>
   Boolean(subscription && typeof subscription === 'object' && !Array.isArray(subscription));
 
+// Round to 2 decimal places. 119.94 / 12 is stored as 9.99499..., so the float
+// error is removed first, otherwise half cents round down.
 const roundSpend = (total) => {
   if (!Number.isFinite(total) || total <= 0) return 0;
-  return Number(CURRENCY_FORMATTER.format(total));
+  if (!Number.isFinite(total * 100)) return total;
+  const rounded = Math.round(Number((total * 100).toFixed(6))) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
 };
 
 // Convert a subscription into its yearly amount
@@ -25,10 +22,8 @@ export const getYearlyAmount = (subscription) => {
   if (!Number.isFinite(amount) || amount <= 0) return 0;
 
   switch (billingCycle) {
-    case BILLING_CYCLES.MONTHLY: {
-      const yearly = amount * 12;
-      return Number.isFinite(yearly) ? yearly : 0;
-    }
+    case BILLING_CYCLES.MONTHLY:
+      return Number.isFinite(amount * 12) ? amount * 12 : 0;
 
     case BILLING_CYCLES.YEARLY:
       return amount;
