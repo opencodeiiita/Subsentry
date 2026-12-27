@@ -1,5 +1,8 @@
 import { BILLING_CYCLES, SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
 
+const isValidSubscription = (subscription) =>
+  Boolean(subscription && typeof subscription === 'object' && !Array.isArray(subscription));
+
 const currencyFormatter = new Intl.NumberFormat('en-US', {
   useGrouping: false,
   minimumFractionDigits: 2,
@@ -9,12 +12,13 @@ const currencyFormatter = new Intl.NumberFormat('en-US', {
 
 const roundSpend = (total) => {
   if (!Number.isFinite(total) || total <= 0) return 0;
-  return Number(currencyFormatter.format(total));
+  const rounded = Number(currencyFormatter.format(total));
+  return Object.is(rounded, -0) ? 0 : rounded;
 };
 
 // Convert a subscription into its yearly amount
 export const getYearlyAmount = (subscription) => {
-  if (!subscription) return 0;
+  if (!isValidSubscription(subscription)) return 0;
 
   const { amount, billingCycle, status } = subscription;
 
@@ -46,7 +50,7 @@ export const calculateYearlySpend = (subscriptions) => {
 
 // Convert a subscription into its monthly amount
 export const getMonthlyAmount = (subscription) => {
-  if (!subscription) return 0;
+  if (!isValidSubscription(subscription)) return 0;
 
   const { amount, billingCycle, status } = subscription;
 
