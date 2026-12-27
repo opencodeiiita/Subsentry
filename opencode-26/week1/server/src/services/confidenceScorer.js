@@ -5,18 +5,31 @@ import { BILLING_CYCLES } from '../constants/subscription.constants.js';
  */
 
 const KNOWN_BILLING_CYCLES = Object.values(BILLING_CYCLES);
+const STRONG_TRANSACTION_KEYWORDS = ['subscription', 'renewal', 'invoice', 'receipt'];
+const NEGATIVE_SUBJECT_PATTERNS = [/verify/i, /\b(?:code|passcode|otp)\b/i, /login/i, /alert/i, /digest/i, /newsletter/i];
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-const isText = (value) => typeof value === 'string' && value.trim() !== '';
+const isNonEmptyString = (value) => typeof value === 'string' && value.trim().length > 0;
 
-// new Date() also accepts booleans and arrays, so check the type first
 const isValidDate = (value) => {
-    const isDateLike = value instanceof Date || isText(value) || (Number.isFinite(value) && value > 0);
-    return isDateLike && !Number.isNaN(new Date(value).getTime());
+    if (!(value instanceof Date || typeof value === 'string' || typeof value === 'number')) {
+        return false;
+    }
+    if (typeof value === 'string' && !value.trim()) {
+        return false;
+    }
+    if (typeof value === 'number' && (!Number.isFinite(value) || value <= 0)) {
+        return false;
+    }
+    return Number.isFinite(new Date(value).getTime());
 };
 
 export const calculateConfidence = (extractionResult) => {
+    if (!extractionResult || typeof extractionResult !== 'object' || Array.isArray(extractionResult)) {
+        return { score: 0, signals: [] };
+    }
+
     let score = 0;
     const signals = [];
 
@@ -26,21 +39,24 @@ export const calculateConfidence = (extractionResult) => {
         billingCycle,
         transactionTypes,
         renewalDate,
-        originalSubject
-    } = extractionResult ?? {};
+        originalSubject,
+    } = extractionResult;
 
     // 1. Vendor Confidence
-    if (isText(vendorMatch?.name)) {
+    if (isNonEmptyString(vendorMatch?.name)) {
+        const vendorName = vendorMatch.name.trim();
         if (vendorMatch.method === 'REGEX_MATCH') {
             score += 40;
-            signals.push(`Exact vendor match: ${vendorMatch.name}`);
+            signals.push(`Exact vendor match: ${vendorName}`);
         } else if (vendorMatch.method === 'FUZZY_MATCH') {
-            const similarity = Number.isFinite(vendorMatch.confidence) ? clamp(vendorMatch.confidence, 0, 1) : 0;
-            score += 20 + (similarity * 20); // 20-40 points based on similarity
-            signals.push(`Fuzzy vendor match: ${vendorMatch.name} (${Math.round(similarity * 100)}%)`);
+            const similarity = Number.isFinite(vendorMatch.confidence)
+                ? clamp(vendorMatch.confidence, 0, 1)
+                : 0;
+            score += 20 + similarity * 20; // 20-40 points based on similarity
+            signals.push(`Fuzzy vendor match: ${vendorName} (${Math.round(similarity * 100)}%)`);
         } else {
             score += 10;
-            signals.push(`Extracted potential vendor: ${vendorMatch.name}`);
+            signals.push(`Extracted potential vendor: ${vendorName}`);
         }
     }
 
@@ -63,20 +79,23 @@ export const calculateConfidence = (extractionResult) => {
 
     // 4. Transaction Context
     if (Array.isArray(transactionTypes)) {
-        const strongKeywords = ['subscription', 'renewal', 'invoice', 'receipt'];
-        const keywords = transactionTypes.filter(isText);
-        const hasStrongKeyword = keywords.some(t => strongKeywords.includes(t));
+        const cleanedTypes = transactionTypes
+            .filter(isNonEmptyString)
+            .map((type) => type.trim());
+
+        const hasStrongKeyword = cleanedTypes.some((type) =>
+            STRONG_TRANSACTION_KEYWORDS.includes(type.toLowerCase())
+        );
 
         if (hasStrongKeyword) {
             score += 10;
-            signals.push(`Found transaction keywords: ${keywords.join(', ')}`);
+            signals.push(`Found transaction keywords: ${cleanedTypes.join(', ')}`);
         }
     }
 
     // 5. Negative Signals
     if (typeof originalSubject === 'string') {
-        const negativePatterns = [/verify/i, /code/i, /login/i, /alert/i, /digest/i, /newsletter/i];
-        for (const pattern of negativePatterns) {
+        for (const pattern of NEGATIVE_SUBJECT_PATTERNS) {
             if (pattern.test(originalSubject)) {
                 score -= 20;
                 signals.push('Subject contains non-subscription keywords');
@@ -88,6 +107,6 @@ export const calculateConfidence = (extractionResult) => {
     // Clamp score 0-100
     return {
         score: clamp(Math.round(score), 0, 100),
-        signals
+        signals,
     };
 };

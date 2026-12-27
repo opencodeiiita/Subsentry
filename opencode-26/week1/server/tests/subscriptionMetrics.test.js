@@ -97,4 +97,100 @@ describe('spend totals', () => {
     expect(calculateMonthlySpend(subscriptions)).toBe(10);
     expect(calculateYearlySpend(subscriptions)).toBe(120);
   });
+
+  it('rejects array inputs passed as a single subscription', () => {
+    expect(getMonthlyAmount([])).toBe(0);
+    expect(getYearlyAmount([])).toBe(0);
+    expect(getMonthlyAmount([sub({ amount: 50 })])).toBe(0);
+    expect(getYearlyAmount([sub({ amount: 50 })])).toBe(0);
+  });
+
+  it('handles sparse arrays cleanly without throwing', () => {
+    // eslint-disable-next-line no-sparse-arrays
+    const sparse = [sub({ amount: 12 }), , sub({ amount: 8 })];
+    expect(calculateMonthlySpend(sparse)).toBe(20);
+    expect(calculateYearlySpend(sparse)).toBe(240);
+  });
+
+  it('handles floating-point rounding stability and overflow safely', () => {
+    expect(calculateMonthlySpend([sub({ amount: 1.005 })])).toBe(1.01);
+    expect(calculateYearlySpend([sub({ amount: Number.MAX_VALUE, billingCycle: 'monthly' })])).toBe(0);
+  });
+});
+
+describe('currency rounding regression cases', () => {
+  it.each([
+    [1.005, 1.01],
+    [10.075, 10.08],
+    [4.335, 4.34],
+    [19.999, 20],
+    [0.004, 0],
+    [0.005, 0.01],
+  ])('rounds monthly spend of %s to %s', (amount, expected) => {
+    expect(calculateMonthlySpend([sub({ amount })])).toBe(expected);
+  });
+
+  it.each([
+    [1.005, 1.01],
+    [10.075, 10.08],
+    [19.999, 20],
+  ])('rounds yearly spend of %s to %s', (amount, expected) => {
+    expect(calculateYearlySpend([
+      sub({ amount, billingCycle: 'yearly' }),
+    ])).toBe(expected);
+  });
+
+  it('preserves fractional amounts until the final total', () => {
+    const plans = [
+      sub({ amount: 0.004 }),
+      sub({ amount: 0.004 }),
+      sub({ amount: 0.004 }),
+    ];
+
+    expect(calculateMonthlySpend(plans)).toBe(0.01);
+  });
+});
+
+describe('arithmetic overflow protection', () => {
+  it('rejects a monthly amount that overflows during yearly conversion', () => {
+    expect(getYearlyAmount(
+      sub({ amount: Number.MAX_VALUE })
+    )).toBe(0);
+  });
+
+  it('preserves valid yearly contributions alongside overflowing conversions', () => {
+    const plans = [
+      sub({ amount: Number.MAX_VALUE }),
+      sub({ amount: 10 }),
+    ];
+
+    expect(calculateYearlySpend(plans)).toBe(120);
+  });
+
+  it('prevents overflow while rounding large finite monthly totals', () => {
+    const total = calculateMonthlySpend([
+      sub({ amount: Number.MAX_VALUE }),
+    ]);
+
+    expect(Number.isFinite(total)).toBe(true);
+    expect(total).toBe(Number.MAX_VALUE);
+  });
+
+  it('handles overflow during monthly aggregation', () => {
+    const plans = [
+      sub({ amount: Number.MAX_VALUE }),
+      sub({ amount: Number.MAX_VALUE }),
+    ];
+
+    expect(calculateMonthlySpend(plans)).toBe(0);
+  });
+
+  it('handles overflow during yearly aggregation', () => {
+    const plans = [
+      sub({ amount: Number.MAX_VALUE, billingCycle: 'yearly' }),
+      sub({ amount: Number.MAX_VALUE, billingCycle: 'yearly' }),
+    ];
+
+    expect(calculateYearlySpend(plans)).toBe(0);
+  });
 });

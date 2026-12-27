@@ -1,12 +1,20 @@
 import { BILLING_CYCLES, SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
 
+const isValidSubscription = (subscription) =>
+  Boolean(subscription && typeof subscription === 'object' && !Array.isArray(subscription));
+
 // Round to 2 decimal places. 119.94 / 12 is stored as 9.99499..., so the float
 // error is removed first, otherwise half cents round down.
-const roundToCents = (value) => Math.round(Number((value * 100).toFixed(6))) / 100;
+const roundSpend = (total) => {
+  if (!Number.isFinite(total) || total <= 0) return 0;
+  if (!Number.isFinite(total * 100)) return total;
+  const rounded = Math.round(Number((total * 100).toFixed(6))) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+};
 
 // Convert a subscription into its yearly amount
 export const getYearlyAmount = (subscription) => {
-  if (!subscription) return 0;
+  if (!isValidSubscription(subscription)) return 0;
 
   const { amount, billingCycle, status } = subscription;
 
@@ -15,7 +23,7 @@ export const getYearlyAmount = (subscription) => {
 
   switch (billingCycle) {
     case BILLING_CYCLES.MONTHLY:
-      return amount * 12;
+      return Number.isFinite(amount * 12) ? amount * 12 : 0;
 
     case BILLING_CYCLES.YEARLY:
       return amount;
@@ -33,12 +41,12 @@ export const calculateYearlySpend = (subscriptions) => {
     return sum + getYearlyAmount(sub);
   }, 0);
 
-  return roundToCents(total);
+  return roundSpend(total);
 };
 
 // Convert a subscription into its monthly amount
 export const getMonthlyAmount = (subscription) => {
-  if (!subscription) return 0;
+  if (!isValidSubscription(subscription)) return 0;
 
   const { amount, billingCycle, status } = subscription;
 
@@ -67,5 +75,6 @@ export const calculateMonthlySpend = (subscriptions) => {
     return sum + getMonthlyAmount(sub);
   }, 0);
 
-  return roundToCents(total);
+  // Round to 2 decimal places
+  return roundSpend(total);
 };
