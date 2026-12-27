@@ -1,24 +1,28 @@
+import { BILLING_CYCLES } from '../constants/subscription.constants.js';
+
 /**
  * Service to calculate confidence scores for extracted subscription data
  */
 
-import { BILLING_CYCLES } from '../constants/subscription.constants.js';
+const KNOWN_BILLING_CYCLES = Object.values(BILLING_CYCLES);
+const STRONG_TRANSACTION_KEYWORDS = ['subscription', 'renewal', 'invoice', 'receipt'];
+const NEGATIVE_SUBJECT_PATTERNS = [/verify/i, /\b(?:code|passcode|otp)\b/i, /login/i, /alert/i, /digest/i, /newsletter/i];
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-const VALID_BILLING_CYCLES = new Set(Object.values(BILLING_CYCLES));
-const STRONG_TRANSACTION_KEYWORDS = new Set(['subscription', 'renewal', 'invoice', 'receipt']);
-const NEGATIVE_SUBJECT_PATTERNS = [/verify/i, /code/i, /login/i, /alert/i, /digest/i, /newsletter/i];
+const isNonEmptyString = (value) => typeof value === 'string' && value.trim().length > 0;
 
 const isValidDate = (value) => {
-    if (value instanceof Date) {
-        return !Number.isNaN(value.getTime());
+    if (!(value instanceof Date || typeof value === 'string' || typeof value === 'number')) {
+        return false;
     }
-    if (typeof value === 'string') {
-        const trimmed = value.trim();
-        return Boolean(trimmed) && !Number.isNaN(new Date(trimmed).getTime());
+    if (typeof value === 'string' && !value.trim()) {
+        return false;
     }
-    return false;
+    if (typeof value === 'number' && (!Number.isFinite(value) || value <= 0)) {
+        return false;
+    }
+    return Number.isFinite(new Date(value).getTime());
 };
 
 export const calculateConfidence = (extractionResult) => {
@@ -35,22 +39,20 @@ export const calculateConfidence = (extractionResult) => {
         billingCycle,
         transactionTypes,
         renewalDate,
-        originalSubject
+        originalSubject,
     } = extractionResult;
 
     // 1. Vendor Confidence
-    const vendorName =
-        vendorMatch && typeof vendorMatch === 'object' && !Array.isArray(vendorMatch) && typeof vendorMatch.name === 'string'
-            ? vendorMatch.name.trim()
-            : '';
-
-    if (vendorName) {
+    if (isNonEmptyString(vendorMatch?.name)) {
+        const vendorName = vendorMatch.name.trim();
         if (vendorMatch.method === 'REGEX_MATCH') {
             score += 40;
             signals.push(`Exact vendor match: ${vendorName}`);
         } else if (vendorMatch.method === 'FUZZY_MATCH') {
-            const similarity = Number.isFinite(vendorMatch.confidence) ? clamp(vendorMatch.confidence, 0, 1) : 0;
-            score += 20 + (similarity * 20); // 20-40 points based on similarity
+            const similarity = Number.isFinite(vendorMatch.confidence)
+                ? clamp(vendorMatch.confidence, 0, 1)
+                : 0;
+            score += 20 + similarity * 20; // 20-40 points based on similarity
             signals.push(`Fuzzy vendor match: ${vendorName} (${Math.round(similarity * 100)}%)`);
         } else {
             score += 10;
@@ -59,17 +61,15 @@ export const calculateConfidence = (extractionResult) => {
     }
 
     // 2. Financial Data
-    if (typeof amount === 'number' && Number.isFinite(amount) && amount > 0) {
+    if (Number.isFinite(amount) && amount > 0) {
         score += 25;
         signals.push('Found transaction amount');
     }
 
     // 3. Subscription Metadata
-    const normalizedBillingCycle =
-        typeof billingCycle === 'string' ? billingCycle.trim().toLowerCase() : '';
-    if (VALID_BILLING_CYCLES.has(normalizedBillingCycle)) {
+    if (KNOWN_BILLING_CYCLES.includes(billingCycle)) {
         score += 15;
-        signals.push(`Detected billing cycle: ${normalizedBillingCycle}`);
+        signals.push(`Detected billing cycle: ${billingCycle}`);
     }
 
     if (isValidDate(renewalDate)) {
@@ -80,10 +80,12 @@ export const calculateConfidence = (extractionResult) => {
     // 4. Transaction Context
     if (Array.isArray(transactionTypes)) {
         const cleanedTypes = transactionTypes
-            .filter((t) => typeof t === 'string')
-            .map((t) => t.trim().toLowerCase())
-            .filter(Boolean);
-        const hasStrongKeyword = cleanedTypes.some((t) => STRONG_TRANSACTION_KEYWORDS.has(t));
+            .filter(isNonEmptyString)
+            .map((type) => type.trim());
+
+        const hasStrongKeyword = cleanedTypes.some((type) =>
+            STRONG_TRANSACTION_KEYWORDS.includes(type.toLowerCase())
+        );
 
         if (hasStrongKeyword) {
             score += 10;
@@ -92,7 +94,7 @@ export const calculateConfidence = (extractionResult) => {
     }
 
     // 5. Negative Signals
-    if (typeof originalSubject === 'string' && originalSubject.trim()) {
+    if (typeof originalSubject === 'string') {
         for (const pattern of NEGATIVE_SUBJECT_PATTERNS) {
             if (pattern.test(originalSubject)) {
                 score -= 20;
@@ -105,6 +107,6 @@ export const calculateConfidence = (extractionResult) => {
     // Clamp score 0-100
     return {
         score: clamp(Math.round(score), 0, 100),
-        signals
+        signals,
     };
 };
