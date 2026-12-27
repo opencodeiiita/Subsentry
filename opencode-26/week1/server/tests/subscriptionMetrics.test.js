@@ -72,4 +72,31 @@ describe('spend totals', () => {
     expect(calculateMonthlySpend(subscriptions)).toBe(10);
     expect(calculateYearlySpend(subscriptions)).toBe(120);
   });
+
+  it('rejects arrays passed as a single subscription and handles sparse arrays', () => {
+    expect(getMonthlyAmount([])).toBe(0);
+    expect(getYearlyAmount([])).toBe(0);
+    expect(getMonthlyAmount([sub({ amount: 50 })])).toBe(0);
+    expect(getYearlyAmount([sub({ amount: 50 })])).toBe(0);
+
+    // eslint-disable-next-line no-sparse-arrays
+    const sparse = [sub({ amount: 12 }), , sub({ amount: 8 })];
+    expect(calculateMonthlySpend(sparse)).toBe(20);
+    expect(calculateYearlySpend(sparse)).toBe(240);
+  });
+
+  it.each([
+    [1.005, 1.01],
+    [10.075, 10.08],
+    [4.335, 4.34],
+    [0.004, 0],
+    [0.005, 0.01],
+  ])('rounds half-up midpoint monthly spend %s to %s', (amount, expected) => {
+    expect(calculateMonthlySpend([sub({ amount })])).toBe(expected);
+  });
+
+  it('guards against yearly multiplication overflow without returning Infinity', () => {
+    expect(getYearlyAmount(sub({ amount: Number.MAX_VALUE, billingCycle: 'monthly' }))).toBe(0);
+    expect(calculateYearlySpend([sub({ amount: Number.MAX_VALUE, billingCycle: 'monthly' })])).toBe(0);
+  });
 });

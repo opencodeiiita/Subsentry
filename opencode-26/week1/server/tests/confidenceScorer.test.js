@@ -147,5 +147,51 @@ describe('calculateConfidence', () => {
       expect(invalid.signals).not.toContain('Found date');
       expect(valid.confidenceScore - invalid.confidenceScore).toBe(10);
     });
+
+    it.each([['   '], [123], [{}], [[]], [true]])('ignores blank or non-string vendor name %j', (name) => {
+      expect(calculateConfidence({ vendorMatch: { name, method: 'REGEX_MATCH', confidence: 1 } })).toEqual(EMPTY);
+    });
+
+    it('ignores array vendorMatch and trims whitespace in vendor names', () => {
+      expect(calculateConfidence({ vendorMatch: [] })).toEqual(EMPTY);
+      expect(calculateConfidence({ vendorMatch: vendor('REGEX_MATCH', 1, '  Netflix  ') })).toEqual({
+        score: 40,
+        signals: ['Exact vendor match: Netflix'],
+      });
+    });
+
+    it.each([['   '], [true], [42], [{}], [[]]])('ignores blank or non-string billing cycle %j', (billingCycle) => {
+      expect(calculateConfidence({ billingCycle })).toEqual(EMPTY);
+    });
+
+    it.each([[true], [false], [123], [''], ['   '], [NaN], [Infinity], [-Infinity], [{}], [[]]])(
+      'ignores non-date or invalid renewalDate %j',
+      (renewalDate) => {
+        expect(calculateConfidence({ renewalDate })).toEqual(EMPTY);
+      }
+    );
+
+    it('matches strong transaction keywords case-insensitively and strips invalid entries', () => {
+      expect(calculateConfidence({ transactionTypes: ['Invoice', null, '   ', 42, 'payment'] })).toEqual({
+        score: 10,
+        signals: ['Found transaction keywords: Invoice, payment'],
+      });
+    });
+
+    it.each([
+      'Your LeetCode subscription receipt',
+      'Your Codecademy monthly invoice',
+      'Your OpenCode renewal notice',
+    ])('avoids false negative penalties on word substrings like "%s"', (originalSubject) => {
+      const result = calculateConfidence({ amount: 15, billingCycle: 'monthly', originalSubject });
+      expect(result.score).toBe(40);
+      expect(result.signals).not.toContain(NEGATIVE_SIGNAL);
+    });
+
+    it.each(['Your OTP is 456789', 'Enter your passcode'])('penalizes security keyword subject "%s"', (originalSubject) => {
+      const result = calculateConfidence({ amount: 15, billingCycle: 'monthly', originalSubject });
+      expect(result.score).toBe(20);
+      expect(result.signals).toContain(NEGATIVE_SIGNAL);
+    });
   });
 });
