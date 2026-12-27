@@ -46,6 +46,10 @@ describe('calculateConfidence', () => {
   });
 
   describe('financial and metadata signals', () => {
+    it.each(['monthly', 'yearly', 'weekly', 'custom'])('accepts the supported billing cycle "%s"', (billingCycle) => {
+      expect(calculateConfidence({ billingCycle }).score).toBe(15);
+    });
+
     it.each([
       ['amount', { amount: 9.99 }, 25, 'Found transaction amount'],
       ['billing cycle', { billingCycle: 'yearly' }, 15, 'Detected billing cycle: yearly'],
@@ -129,6 +133,50 @@ describe('calculateConfidence', () => {
 
     it('ignores a vendor without a name', () => {
       expect(calculateConfidence({ vendorMatch: { method: 'REGEX_MATCH', confidence: 1 } })).toEqual(EMPTY);
+    });
+
+    it.each([[{}], [['Netflix']], [42], [true], ['   ']])('ignores vendor name %j that is not text', (name) => {
+      expect(calculateConfidence({ vendorMatch: vendor('REGEX_MATCH', 1, name) })).toEqual(EMPTY);
+    });
+
+    it.each([['banana'], ['Monthly'], [{}], [['monthly']], [true], [12]])('ignores unknown billing cycle %j', (billingCycle) => {
+      expect(calculateConfidence({ billingCycle })).toEqual(EMPTY);
+    });
+
+    it('leaves non-text entries out of the keyword signal', () => {
+      expect(calculateConfidence({ transactionTypes: [null, 'invoice', 7, {}, '', 'payment'] })).toEqual({
+        score: 10,
+        signals: ['Found transaction keywords: invoice, payment'],
+      });
+    });
+
+    it.each([
+      ['true', true],
+      ['an empty array', []],
+      ['an array with a year', [2026]],
+      ['an object', {}],
+      ['0', 0],
+      ['NaN', NaN],
+      ['Infinity', Infinity],
+    ])('does not read %s as a date', (_label, renewalDate) => {
+      expect(calculateConfidence({ renewalDate })).toEqual(EMPTY);
+    });
+
+    it.each([
+      ['a symbol', Symbol('x')],
+      ['a bigint', 10n],
+      ['an object without a prototype', Object.create(null)],
+      ['a function', () => 'monthly'],
+    ])('does not throw with %s in every field', (_label, value) => {
+      const input = {
+        vendorMatch: { name: value, method: value, confidence: value },
+        amount: value,
+        billingCycle: value,
+        transactionTypes: [value],
+        renewalDate: value,
+        originalSubject: value,
+      };
+      expect(calculateConfidence(input)).toEqual(EMPTY);
     });
 
     it.each([[new Date('nope')], ['not a date']])('ignores invalid date %s', (renewalDate) => {

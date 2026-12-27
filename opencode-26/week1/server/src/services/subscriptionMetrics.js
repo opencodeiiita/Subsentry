@@ -3,16 +3,12 @@ import { BILLING_CYCLES, SUBSCRIPTION_STATUS } from '../constants/subscription.c
 const isValidSubscription = (subscription) =>
   Boolean(subscription && typeof subscription === 'object' && !Array.isArray(subscription));
 
-const currencyFormatter = new Intl.NumberFormat('en-US', {
-  useGrouping: false,
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-  roundingMode: 'halfExpand',
-});
-
+// Round to 2 decimal places. 119.94 / 12 is stored as 9.99499..., so the float
+// error is removed first, otherwise half cents round down.
 const roundSpend = (total) => {
   if (!Number.isFinite(total) || total <= 0) return 0;
-  const rounded = Number(currencyFormatter.format(total));
+  if (!Number.isFinite(total * 100)) return total;
+  const rounded = Math.round(Number((total * 100).toFixed(6))) / 100;
   return Object.is(rounded, -0) ? 0 : rounded;
 };
 

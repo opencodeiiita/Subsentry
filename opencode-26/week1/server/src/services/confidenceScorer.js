@@ -1,7 +1,10 @@
+import { BILLING_CYCLES } from '../constants/subscription.constants.js';
+
 /**
  * Service to calculate confidence scores for extracted subscription data
  */
 
+const KNOWN_BILLING_CYCLES = Object.values(BILLING_CYCLES);
 const STRONG_TRANSACTION_KEYWORDS = ['subscription', 'renewal', 'invoice', 'receipt'];
 const NEGATIVE_SUBJECT_PATTERNS = [/verify/i, /\b(?:code|passcode|otp)\b/i, /login/i, /alert/i, /digest/i, /newsletter/i];
 
@@ -16,7 +19,7 @@ const isValidDate = (value) => {
     if (typeof value === 'string' && !value.trim()) {
         return false;
     }
-    if (typeof value === 'number' && !Number.isFinite(value)) {
+    if (typeof value === 'number' && (!Number.isFinite(value) || value <= 0)) {
         return false;
     }
     return Number.isFinite(new Date(value).getTime());
@@ -64,9 +67,9 @@ export const calculateConfidence = (extractionResult) => {
     }
 
     // 3. Subscription Metadata
-    if (isNonEmptyString(billingCycle)) {
+    if (KNOWN_BILLING_CYCLES.includes(billingCycle)) {
         score += 15;
-        signals.push(`Detected billing cycle: ${billingCycle.trim()}`);
+        signals.push(`Detected billing cycle: ${billingCycle}`);
     }
 
     if (isValidDate(renewalDate)) {

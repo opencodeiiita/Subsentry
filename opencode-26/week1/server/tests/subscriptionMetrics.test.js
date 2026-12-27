@@ -58,6 +58,31 @@ describe('spend totals', () => {
     expect(calculateYearlySpend([sub({ amount: 0.1, billingCycle: 'yearly' }), sub({ amount: 0.2, billingCycle: 'yearly' })])).toBe(0.3);
   });
 
+  it.each([
+    [119.94, 10],
+    [14.94, 1.25],
+    [1.14, 0.1],
+    [119.88, 9.99],
+  ])('shows a yearly plan of %s as %s a month', (amount, monthly) => {
+    expect(calculateMonthlySpend([sub({ amount, billingCycle: 'yearly' })])).toBe(monthly);
+  });
+
+  it('rounds the monthly share of every yearly price up to 100 correctly', () => {
+    const wrong = [];
+    for (let cents = 1; cents <= 10000; cents += 1) {
+      const expected = Math.floor((cents + 6) / 12) / 100;
+      const actual = calculateMonthlySpend([sub({ amount: cents / 100, billingCycle: 'yearly' })]);
+      if (actual !== expected) wrong.push(cents / 100);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('keeps totals stable when many small amounts are added', () => {
+    const plans = Array.from({ length: 100 }, () => sub({ amount: 0.1 }));
+    expect(calculateMonthlySpend(plans)).toBe(10);
+    expect(calculateYearlySpend(plans)).toBe(120);
+  });
+
   it.each([[undefined], [null], [{}], ['subscriptions'], [42], [[]]])('returns 0 for %j', (subscriptions) => {
     expect(calculateMonthlySpend(subscriptions)).toBe(0);
     expect(calculateYearlySpend(subscriptions)).toBe(0);
