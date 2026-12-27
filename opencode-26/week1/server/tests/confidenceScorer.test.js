@@ -147,5 +147,33 @@ describe('calculateConfidence', () => {
       expect(invalid.signals).not.toContain('Found date');
       expect(valid.confidenceScore - invalid.confidenceScore).toBe(10);
     });
+
+    it.each([['   '], [123], [true], [{}]])('ignores blank or non-string vendor name %j', (name) => {
+      expect(calculateConfidence({ vendorMatch: { name, method: 'REGEX_MATCH', confidence: 1 } })).toEqual(EMPTY);
+    });
+
+    it.each([['   '], [123], [true], [{}]])('ignores blank or non-string billing cycle %j', (billingCycle) => {
+      expect(calculateConfidence({ billingCycle })).toEqual(EMPTY);
+    });
+
+    it.each([[true], ['   '], [[2026]], [{}], [1718409600000]])('ignores non-date renewalDate value %j', (renewalDate) => {
+      expect(calculateConfidence({ renewalDate })).toEqual(EMPTY);
+    });
+
+    it('matches strong transaction keywords case-insensitively and ignores non-string entries', () => {
+      expect(calculateConfidence({ transactionTypes: [null, 42, '   ', 'Invoice', 'payment'] })).toEqual({
+        score: 10,
+        signals: ['Found transaction keywords: Invoice, payment'],
+      });
+    });
+
+    it('does not falsely penalize substrings like VSCode or barcode in subjects', () => {
+      const result = calculateConfidence({
+        vendorMatch: vendor('REGEX_MATCH', 1, 'VSCode'),
+        originalSubject: 'Your VSCode Pro receipt',
+      });
+      expect(result.score).toBe(40);
+      expect(result.signals).not.toContain(NEGATIVE_SIGNAL);
+    });
   });
 });

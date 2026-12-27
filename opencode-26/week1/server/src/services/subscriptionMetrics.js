@@ -1,8 +1,13 @@
 import { BILLING_CYCLES, SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
 
+const roundToCents = (value) => {
+  if (!Number.isFinite(value) || value === 0) return 0;
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+};
+
 // Convert a subscription into its yearly amount
 export const getYearlyAmount = (subscription) => {
-  if (!subscription) return 0;
+  if (!subscription || typeof subscription !== 'object') return 0;
 
   const { amount, billingCycle, status } = subscription;
 
@@ -10,8 +15,10 @@ export const getYearlyAmount = (subscription) => {
   if (!Number.isFinite(amount) || amount <= 0) return 0;
 
   switch (billingCycle) {
-    case BILLING_CYCLES.MONTHLY:
-      return amount * 12;
+    case BILLING_CYCLES.MONTHLY: {
+      const yearly = amount * 12;
+      return Number.isFinite(yearly) ? yearly : 0;
+    }
 
     case BILLING_CYCLES.YEARLY:
       return amount;
@@ -29,12 +36,12 @@ export const calculateYearlySpend = (subscriptions) => {
     return sum + getYearlyAmount(sub);
   }, 0);
 
-  return Math.round(total * 100) / 100;
+  return roundToCents(total);
 };
 
 // Convert a subscription into its monthly amount
 export const getMonthlyAmount = (subscription) => {
-  if (!subscription) return 0;
+  if (!subscription || typeof subscription !== 'object') return 0;
 
   const { amount, billingCycle, status } = subscription;
 
@@ -64,5 +71,5 @@ export const calculateMonthlySpend = (subscriptions) => {
   }, 0);
 
   // Round to 2 decimal places
-  return Math.round(total * 100) / 100;
+  return roundToCents(total);
 };
