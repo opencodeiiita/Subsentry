@@ -1,5 +1,9 @@
 import { BILLING_CYCLES, SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
 
+// Round to 2 decimal places. 119.94 / 12 is stored as 9.99499..., so the float
+// error is removed first, otherwise half cents round down.
+const roundToCents = (value) => Math.round(Number((value * 100).toFixed(6))) / 100;
+
 // Convert a subscription into its yearly amount
 export const getYearlyAmount = (subscription) => {
   if (!subscription) return 0;
@@ -29,7 +33,7 @@ export const calculateYearlySpend = (subscriptions) => {
     return sum + getYearlyAmount(sub);
   }, 0);
 
-  return Math.round(total * 100) / 100;
+  return roundToCents(total);
 };
 
 // Convert a subscription into its monthly amount
@@ -63,6 +67,5 @@ export const calculateMonthlySpend = (subscriptions) => {
     return sum + getMonthlyAmount(sub);
   }, 0);
 
-  // Round to 2 decimal places
-  return Math.round(total * 100) / 100;
+  return roundToCents(total);
 };

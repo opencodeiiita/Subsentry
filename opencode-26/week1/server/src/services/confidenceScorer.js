@@ -1,10 +1,20 @@
+import { BILLING_CYCLES } from '../constants/subscription.constants.js';
+
 /**
  * Service to calculate confidence scores for extracted subscription data
  */
 
+const KNOWN_BILLING_CYCLES = Object.values(BILLING_CYCLES);
+
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-const isValidDate = (value) => Boolean(value) && !Number.isNaN(new Date(value).getTime());
+const isText = (value) => typeof value === 'string' && value.trim() !== '';
+
+// new Date() also accepts booleans and arrays, so check the type first
+const isValidDate = (value) => {
+    const isDateLike = value instanceof Date || isText(value) || (Number.isFinite(value) && value > 0);
+    return isDateLike && !Number.isNaN(new Date(value).getTime());
+};
 
 export const calculateConfidence = (extractionResult) => {
     let score = 0;
@@ -20,7 +30,7 @@ export const calculateConfidence = (extractionResult) => {
     } = extractionResult ?? {};
 
     // 1. Vendor Confidence
-    if (vendorMatch?.name) {
+    if (isText(vendorMatch?.name)) {
         if (vendorMatch.method === 'REGEX_MATCH') {
             score += 40;
             signals.push(`Exact vendor match: ${vendorMatch.name}`);
@@ -41,7 +51,7 @@ export const calculateConfidence = (extractionResult) => {
     }
 
     // 3. Subscription Metadata
-    if (billingCycle) {
+    if (KNOWN_BILLING_CYCLES.includes(billingCycle)) {
         score += 15;
         signals.push(`Detected billing cycle: ${billingCycle}`);
     }
@@ -54,11 +64,12 @@ export const calculateConfidence = (extractionResult) => {
     // 4. Transaction Context
     if (Array.isArray(transactionTypes)) {
         const strongKeywords = ['subscription', 'renewal', 'invoice', 'receipt'];
-        const hasStrongKeyword = transactionTypes.some(t => strongKeywords.includes(t));
+        const keywords = transactionTypes.filter(isText);
+        const hasStrongKeyword = keywords.some(t => strongKeywords.includes(t));
 
         if (hasStrongKeyword) {
             score += 10;
-            signals.push(`Found transaction keywords: ${transactionTypes.join(', ')}`);
+            signals.push(`Found transaction keywords: ${keywords.join(', ')}`);
         }
     }
 
