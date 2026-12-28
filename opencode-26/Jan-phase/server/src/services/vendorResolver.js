@@ -42,16 +42,35 @@ const SERVICE_REGISTRY = [
 // Extract just the names for fuzzy matching
 const KNOWN_SERVICE_NAMES = SERVICE_REGISTRY.map(s => s.name);
 
+// Free email providers whose domains do not identify a vendor
+const GENERIC_DOMAINS = ['gmail', 'yahoo', 'outlook', 'hotmail', 'icloud', 'protonmail'];
+
+const normalizeText = (value) => (typeof value === 'string' ? value.trim() : '');
+
+const extractAngleBracketEmail = (value) => {
+    const match = value.match(/<([^<>]+)>/);
+    return match ? match[1].trim() : '';
+};
+
 /**
  * Resolve vendor from text inputs
  * @param {string} senderName - Sender name (e.g., "Netflix, Inc.")
- * @param {string} senderEmail - Sender email (e.g., "info@mailer.netflix.com")
+ * @param {string} senderEmail - Sender email (e.g., "info@mailer.netflix.com" or "Netflix <info@netflix.com>")
  * @param {string} subject - Email subject
- * @returns {Object} - { name, icon, method, confidence }
+ * @returns {Object|null} - { name, icon, method, confidence } or null when nothing usable is found
  */
 export const resolveVendor = (senderName = '', senderEmail = '', subject = '') => {
+    const safeSenderName = normalizeText(senderName);
+    const safeSenderEmail = normalizeText(senderEmail);
+    const safeSubject = normalizeText(subject);
+
+    // Gmail can put the address in the display name.
+    const domainSourceEmail = extractAngleBracketEmail(safeSenderEmail)
+        || safeSenderEmail
+        || extractAngleBracketEmail(safeSenderName);
+
     // 1. Precise Regex Matching
-    const combinedText = `${senderName} ${senderEmail} ${subject}`;
+    const combinedText = `${safeSenderName} ${safeSenderEmail} ${safeSubject}`;
 
     for (const service of SERVICE_REGISTRY) {
         for (const pattern of service.patterns) {
@@ -70,20 +89,20 @@ export const resolveVendor = (senderName = '', senderEmail = '', subject = '') =
     let potentialName = '';
 
     // Try to extract from email domain
-    if (senderEmail) {
-        const domainMatch = senderEmail.match(/@(?:.*\.)?([a-z0-9-]+)\.[a-z]+$/i);
+    if (domainSourceEmail) {
+        const domainMatch = domainSourceEmail.match(/@(?:.*\.)?([a-z0-9-]+)\.[a-z]+$/i);
         if (domainMatch && domainMatch[1]) {
             const domainPart = domainMatch[1];
             // Skip generic domains
-            if (!['gmail', 'yahoo', 'outlook', 'hotmail', 'icloud', 'protonmail'].includes(domainPart.toLowerCase())) {
+            if (!GENERIC_DOMAINS.includes(domainPart.toLowerCase())) {
                 potentialName = domainPart;
             }
         }
     }
 
     // Fallback to sender name if no good domain
-    if (!potentialName && senderName) {
-        potentialName = senderName.split(/[<@(]/)[0].trim().replace(/['"]/g, '');
+    if (!potentialName && safeSenderName) {
+        potentialName = safeSenderName.split(/[<@(]/)[0].trim().replace(/['"]/g, '');
     }
 
     if (!potentialName) return null;
