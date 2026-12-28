@@ -1,7 +1,7 @@
 # Contributing & Pull Request Template — SubSentry
 
 Thanks for your interest in contributing to **SubSentry** 🚀  
-This project is part of **GeekHaven OpenCode'26** and all active work lives inside `opencode-26/week1/`.
+This project is part of **GeekHaven OpenCode'26** and all active work lives inside `opencode-26/Jan-phase/` (`opencode-26/Dec-phase/` is completed).
 
 ---
 
@@ -13,7 +13,7 @@ Copy and fill out this exact structure when opening a Pull Request (`.github/pul
 Issue : #<Issue_Number>
 
 ## What Changed
-<!-- Briefly describe your changes and which files in `opencode-26/week1/` were modified -->
+<!-- Briefly describe your changes and which files in `opencode-26/Jan-phase/` were modified -->
 
 ## Screenshots / GIFs (Required for UI PRs)
 <!-- Paste screenshots or screen recording here -->
@@ -23,7 +23,7 @@ Issue : #<Issue_Number>
 
 ## Checklist
 - [ ] Line 1 follows the exact format `Issue : #<number>` (with spaces around `:`)
-- [ ] Only files related to this issue were modified (inside `opencode-26/week1/`, not `opencode-25/`)
+- [ ] Only files related to this issue were modified (inside `opencode-26/Jan-phase/`, not `opencode-26/Dec-phase/` or `opencode-25/`)
 - [ ] All CI checks pass (`lint`, `typecheck`, `test`, `build`)
 - [ ] No sensitive data or `.env` files are committed
 
@@ -46,7 +46,7 @@ Issue : #<Issue_Number>
    git checkout -b feature/short-description
    ```
 
-5. Make your changes locally inside `opencode-26/week1/`
+5. Make your changes locally inside `opencode-26/Jan-phase/`
 6. Commit with a clear message
 7. Open a Pull Request to the **`main`** branch starting with `Issue : #<Issue_Number>`
 
@@ -87,14 +87,14 @@ PRs that do not follow these rules may be requested to change or closed.
 ### Frontend
 
 ```bash
-cd opencode-26/week1/client
+cd opencode-26/Jan-phase/client
 npm run dev
 ```
 
 ### Backend
 
 ```bash
-cd opencode-26/week1/server
+cd opencode-26/Jan-phase/server
 npm run dev
 ```
 

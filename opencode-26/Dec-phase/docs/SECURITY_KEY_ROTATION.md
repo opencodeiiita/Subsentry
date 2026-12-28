@@ -1,6 +1,6 @@
 # SubSentry Token Encryption Key Rotation Guide
 
-This guide explains how to generate, enforce, and rotate `TOKEN_ENCRYPTION_KEY` in `opencode-26/week1/server` with **zero downtime** and without invalidating active user Gmail OAuth connections.
+This guide explains how to generate, enforce, and rotate `TOKEN_ENCRYPTION_KEY` in `opencode-26/Dec-phase/server` with **zero downtime** and without invalidating active user Gmail OAuth connections.
 
 ---
 
@@ -77,5 +77,5 @@ If `TOKEN_ENCRYPTION_KEY` is suspected to be leaked:
 
 - [ ] `TOKEN_ENCRYPTION_KEY` is 64 hex characters (32 bytes) generated from a CSPRNG.
 - [ ] Server fails fast on startup if `TOKEN_ENCRYPTION_KEY` is missing, non-hex, or wrong length.
-- [ ] `npm test` in `opencode-26/week1/server` passes all `tokenCrypto.test.js` round-trip and rotation tests.
+- [ ] `npm test` in `opencode-26/Dec-phase/server` passes all `tokenCrypto.test.js` round-trip and rotation tests.
 - [ ] `TOKEN_ENCRYPTION_KEY_PREVIOUS` is removed once migration is complete.

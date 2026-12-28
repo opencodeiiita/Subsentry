@@ -1,8 +1,8 @@
-# OpenCode'26 — Week 1 (Audit, CI & Auth Security)
+# OpenCode'26 — Dec Phase (Audit, CI, Auth & Core Hardening)
 
-This is the active **OpenCode'26** starting workspace for SubSentry, initialized from the previous season's Week 6 baseline.
+This is the completed **December Phase** snapshot of SubSentry for OpenCode'26.
 
-> Previous season snapshots remain archived under `opencode-25/` for reference. All OpenCode'26 contributions should target `opencode-26/week1/`.
+> Previous season snapshots remain archived under `opencode-25/` for reference. Active development has moved to `opencode-26/Jan-phase/`.
 
 ---
 
@@ -26,7 +26,7 @@ See the open GitHub issues for current tasks and [`PR_template.md`](../../PR_tem
 ### Frontend (`client/`)
 
 ```bash
-cd opencode-26/week1/client
+cd opencode-26/Dec-phase/client
 npm install
 cp envExample .env.local
 npm run dev
@@ -35,7 +35,7 @@ npm run dev
 ### Backend (`server/`)
 
 ```bash
-cd opencode-26/week1/server
+cd opencode-26/Dec-phase/server
 npm install
 cp envExample .env
 npm run dev
@@ -52,7 +52,7 @@ npm run dev
 The backend uses Vitest and Supertest with native ESM support. Baseline route and auth middleware tests run without a live MongoDB connection:
 
 ```bash
-cd opencode-26/week1/server
+cd opencode-26/Dec-phase/server
 npm test            # Single run (used in CI)
 npm run test:watch  # Watch mode for local development
 ```
@@ -62,7 +62,7 @@ The Gmail OAuth tests (`tests/gmail.oauth.test.js`) start a throwaway in-memory 
 ### Frontend Checks (`client/`)
 
 ```bash
-cd opencode-26/week1/client
+cd opencode-26/Dec-phase/client
 npm run lint
 npx tsc --noEmit
 npm run build

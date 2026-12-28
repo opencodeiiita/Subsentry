@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./opencode-26/week1/client/public/logo-with-text.png" alt="SubSentry" width="280" />
+<img src="./opencode-26/Jan-phase/client/public/logo-with-text.png" alt="SubSentry" width="280" />
 
 **Stop silent money leaks. Own your subscriptions.**
 
@@ -19,7 +19,7 @@ An open-source **subscription management dashboard** to track recurring payments
 ---
 
 > [!IMPORTANT]
-> **OpenCode'26 Contributors:** All active development for this season lives inside **`opencode-26/week1/`**. Do not modify archived folders under `opencode-25/`.
+> **OpenCode'26 Contributors:** Active development for the current phase lives inside **`opencode-26/Jan-phase/`** (`opencode-26/Dec-phase/` holds the completed December phase). Do not modify archived folders under `opencode-25/`.
 
 ---
 
@@ -51,7 +51,10 @@ An open-source **subscription management dashboard** to track recurring payments
 ```text
 subsentry/
 ├── opencode-26/
-│   └── week1/                  # Active OpenCode'26 workspace
+│   ├── Dec-phase/              # Completed December phase (OpenCode'26 Phase 1)
+│   │   ├── client/
+│   │   └── server/
+│   └── Jan-phase/              # Active January phase workspace
 │       ├── client/             # Next.js frontend
 │       └── server/             # Node.js + Express backend
 ├── opencode-25/                 # Archived Season 1 snapshots (reference only)
@@ -72,10 +75,10 @@ git clone https://github.com/opencodeiiita/Subsentry.git
 cd Subsentry
 ```
 
-### 2. Frontend Setup (`opencode-26/week1/client`)
+### 2. Frontend Setup (`opencode-26/Jan-phase/client`)
 
 ```bash
-cd opencode-26/week1/client
+cd opencode-26/Jan-phase/client
 npm install
 cp envExample .env.local
 npm run dev
@@ -92,10 +95,10 @@ NEXT_PUBLIC_API_URL=http://localhost:5000
 
 </details>
 
-### 3. Backend Setup (`opencode-26/week1/server`)
+### 3. Backend Setup (`opencode-26/Jan-phase/server`)
 
 ```bash
-cd opencode-26/week1/server
+cd opencode-26/Jan-phase/server
 npm install
 cp envExample .env
 npm run dev
@@ -129,11 +132,11 @@ CLIENT_URL=http://localhost:3000
 
 | Workspace | Command | Purpose |
 | --- | --- | --- |
-| `opencode-26/week1/client` | `npm run dev` | Start Next.js dev server |
-| `opencode-26/week1/client` | `npm run build` | Build frontend for production |
-| `opencode-26/week1/client` | `npm run lint` | Run ESLint checks |
-| `opencode-26/week1/server` | `npm run dev` | Start Express server with Nodemon |
-| `opencode-26/week1/server` | `npm start` | Start Express server |
+| `opencode-26/Jan-phase/client` | `npm run dev` | Start Next.js dev server |
+| `opencode-26/Jan-phase/client` | `npm run build` | Build frontend for production |
+| `opencode-26/Jan-phase/client` | `npm run lint` | Run ESLint checks |
+| `opencode-26/Jan-phase/server` | `npm run dev` | Start Express server with Nodemon |
+| `opencode-26/Jan-phase/server` | `npm start` | Start Express server |
 
 ---
 
@@ -155,7 +158,7 @@ https://www.googleapis.com/auth/userinfo.email
 ## 🤝 Contributing (OpenCode'26)
 
 1. Wait for an issue to be **officially announced on Discord** (`#subsentry` / announcements) before participating
-2. Fork the repository and create a feature branch inside `opencode-26/week1/`
+2. Fork the repository and create a feature branch inside `opencode-26/Jan-phase/`
 3. Open a Pull Request targeting `main`
 4. **Line 1 of every PR must follow:** `Issue : #<Issue no.>`
 5. **One PR per issue** — keep changes focused and attach screenshots/test evidence
@@ -168,7 +171,7 @@ See [`PR_template.md`](./PR_template.md) for the complete contribution guide and
 
 <details>
 <summary><strong>Where should I make my changes for OpenCode'26?</strong></summary>
-Work inside <code>opencode-26/week1/</code> (<code>client/</code> and <code>server/</code>). Do not modify archived folders under <code>opencode-25/</code>.
+Work inside <code>opencode-26/Jan-phase/</code> (<code>client/</code> and <code>server/</code>). Do not modify <code>opencode-26/Dec-phase/</code> or archived folders under <code>opencode-25/</code>.
 </details>
 
 <details>
