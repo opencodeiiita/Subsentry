@@ -31,7 +31,7 @@ describe('SubSentry API baseline smoke tests', () => {
   });
 });
 
-describe('health and readiness probes (#552)', () => {
+describe('health and readiness probes', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     delete process.env.READY_TIMEOUT_MS;
@@ -64,7 +64,7 @@ describe('health and readiness probes (#552)', () => {
     vi.spyOn(mongoose.connection, 'readyState', 'get').mockReturnValue(1);
     mongoose.connection.db = {
       admin: () => ({
-        ping: () => new Promise(() => {}), // never answers
+        ping: () => new Promise(() => {}),
       }),
     };
     process.env.READY_TIMEOUT_MS = '50';
@@ -75,7 +75,7 @@ describe('health and readiness probes (#552)', () => {
   });
 });
 
-describe('structured logging and request ids (#552)', () => {
+describe('structured logging and request ids', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('echoes a safe incoming x-request-id and logs one JSON line', async () => {
@@ -112,7 +112,7 @@ describe('structured logging and request ids (#552)', () => {
   });
 });
 
-describe('graceful shutdown and renewal job (#552)', () => {
+describe('graceful shutdown and renewal job', () => {
   afterEach(() => {
     stopRenewalAlertJob();
     vi.restoreAllMocks();
@@ -137,7 +137,7 @@ describe('graceful shutdown and renewal job (#552)', () => {
     };
     const first = shutdownServer('SIGTERM', deps);
     const second = shutdownServer('SIGINT', deps);
-    expect(second).toBe(first); // idempotent: no racing second shutdown
+    expect(second).toBe(first);
     await first;
     expect(order).toEqual(['stopJob', 'server.close', 'closeIdleConnections', 'disconnect']);
   });
