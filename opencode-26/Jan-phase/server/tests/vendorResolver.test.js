@@ -151,3 +151,13 @@ describe('look-alike vendor names', () => {
     expect(resolveVendor('', email, 'Receipt')).toMatchObject({ name, method: 'EXTRACTION' });
   });
 });
+
+describe('official brand domain variants', () => {
+  it.each([
+    ['billing@slackhq.com', 'Slack'],
+    ['team@makenotion.com', 'Notion'],
+    ['billing@zoomgov.com', 'Zoom'],
+  ])('still matches %s to %s', (email, name) => {
+    expect(resolveVendor('', email, 'Receipt')).toMatchObject({ name, method: 'FUZZY_MATCH' });
+  });
+});
