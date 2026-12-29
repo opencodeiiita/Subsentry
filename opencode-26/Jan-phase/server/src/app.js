@@ -150,7 +150,7 @@ export function createApp() {
     ],
     gmailAuthLimiter,
   );
-    app.use(['/api/gmail/emails', '/api/gmail/sync', '/api/gmail/parse', '/api/gmail/save'], gmailScanLimiter);
+app.use(['/api/gmail/emails', '/api/gmail/sync', '/api/gmail/parse', '/api/gmail/save'], gmailScanLimiter);
 
   app.use('/api/subscriptions', forwardAsyncErrors(subscriptionRoutes));
   app.use('/api/gmail', forwardAsyncErrors(gmailRoutes));
