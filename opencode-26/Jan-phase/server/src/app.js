@@ -117,31 +117,40 @@ const corsOptions = {
   exposedHeaders: ['Retry-After', 'x-request-id'],
 };
 
-const app = express();
-app.disable('x-powered-by');
-app.set('trust proxy', 1);
-app.use(requestContext);
-app.use(helmet());
-app.use(cors(corsOptions));
-app.use(express.json());
+function createApp() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.locals.clientUrl = process.env.CLIENT_URL;
+  app.use(requestContext);
+  app.use(helmet());
+  app.use(cors(corsOptions));
+  app.use(express.json({ limit: '1mb' }));
 
-// Probes sit before the rate limiter and auth so an orchestrator polling
-// every few seconds is never throttled or rejected.
-app.get('/health', healthHandler);
-app.get('/ready', readinessHandler);
+  // Probes sit before auth and the rate limiters so an orchestrator polling
+  // every few seconds is never throttled or rejected.
+  app.get('/health', healthHandler);
+  app.get('/ready', readinessHandler);
 
-app.use('/api', apiLimiter);
-app.use('/api/auth/google', gmailAuthLimiter);
-app.use('/api/gmail', gmailScanLimiter);
-app.use(attachUser);
-app.use('/api/subscriptions', subscriptionRoutes);
-app.use('/api/gmail', gmailRoutes);
-app.use('/api/analytics', analyticsRoutes);
-app.use('/api/alerts', alertsRoutes);
-app.use(notFoundHandler);
-app.use(errorHandler);
+  app.use(attachUser);
 
-// Express 4 does not forward rejected promises from async handlers.
-forwardAsyncErrors(app);
+  app.get('/', (req, res) => {
+    res.json({ message: 'Subsentry API is running' });
+  });
 
-export default app;
+  app.use('/api', apiLimiter);
+  app.use('/api/gmail/scan', gmailScanLimiter);
+  app.use('/api/gmail/auth/google', gmailAuthLimiter);
+
+  app.use('/api/subscriptions', forwardAsyncErrors(subscriptionRoutes));
+  app.use('/api/gmail', forwardAsyncErrors(gmailRoutes));
+  app.use('/api/analytics', forwardAsyncErrors(analyticsRoutes));
+  app.use('/api/alerts', forwardAsyncErrors(alertsRoutes));
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}
+
+export { createApp };
+export default createApp();
