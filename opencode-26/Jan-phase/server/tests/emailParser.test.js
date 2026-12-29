@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BILLING_PATTERNS,
+  TRANSACTION_PATTERNS,
   parseAndGroupByService,
   parseEmail,
   parseEmails,
@@ -7,175 +9,293 @@ import {
 
 describe('emailParser', () => {
   describe('parseEmail', () => {
-    it('parses a standard subscription renewal email with USD amount and monthly cycle', () => {
+    it('extracts full subscription metadata from a valid billing email', () => {
       const result = parseEmail({
-        messageId: 'msg-1',
+        messageId: 'msg-101',
+        subject: 'Your Netflix monthly subscription renewal',
         sender: 'Netflix <info@mailer.netflix.com>',
-        subject: 'Your Netflix monthly subscription renewal receipt',
-        snippet: 'You were charged $15.99 for your monthly plan.',
-        timestamp: '2026-12-20T10:00:00.000Z',
+        snippet: 'Your card was charged $15.99 for your monthly plan.',
+        timestamp: '2026-06-15T10:30:00.000Z',
       });
 
-      expect(result.parsed).toBe(true);
-      expect(result.messageId).toBe('msg-1');
-      expect(result.vendorName).toBe('Netflix');
-      expect(result.vendorIcon).toBe('netflix');
-      expect(result.extractedData.amount).toBe(15.99);
-      expect(result.extractedData.currency).toBe('USD');
-      expect(result.extractedData.billingCycle).toBe('monthly');
-      expect(result.extractedData.transactionTypes).toEqual(
-        expect.arrayContaining(['renewal', 'payment', 'invoice', 'subscription']),
-      );
-      expect(result.extractedData.renewalDate).toEqual(new Date('2026-12-20T10:00:00.000Z'));
-      expect(result.confidenceScore).toBeGreaterThanOrEqual(50);
+      expect(result).toMatchObject({
+        messageId: 'msg-101',
+        parsed: true,
+        vendorName: 'Netflix',
+        rawVendor: 'Netflix <info@mailer.netflix.com>',
+        vendorIcon: 'netflix',
+        confidenceScore: 100,
+        extractedData: {
+          billingCycle: 'monthly',
+          amount: 15.99,
+          currency: 'USD',
+          transactionTypes: ['renewal', 'payment', 'subscription'],
+        },
+        originalSubject: 'Your Netflix monthly subscription renewal',
+        originalSender: 'Netflix <info@mailer.netflix.com>',
+      });
+      expect(result.extractedData.renewalDate).toEqual(new Date('2026-06-15T10:30:00.000Z'));
     });
 
-    it('extracts yearly and weekly billing cycles and multi-currency amounts (INR, EUR, GBP)', () => {
-      const inrEmail = parseEmail({
-        messageId: 'msg-inr',
-        sender: 'billing@spotify.com',
-        subject: 'Annual Spotify subscription paid',
-        snippet: 'Total paid: ₹1,189.00 per year.',
-      });
-      expect(inrEmail.extractedData.amount).toBe(1189);
-      expect(inrEmail.extractedData.currency).toBe('INR');
-      expect(inrEmail.extractedData.billingCycle).toBe('yearly');
-
-      const eurEmail = parseEmail({
-        messageId: 'msg-eur',
-        sender: 'billing@notion.so',
-        subject: 'Weekly invoice',
-        snippet: 'Amount charged: €9,99 each week.',
-      });
-      expect(eurEmail.extractedData.amount).toBe(9.99);
-      expect(eurEmail.extractedData.currency).toBe('EUR');
-      expect(eurEmail.extractedData.billingCycle).toBe('weekly');
-
-      const gbpEmail = parseEmail({
-        messageId: 'msg-gbp',
-        sender: 'billing@github.com',
-        subject: 'GitHub Pro receipt',
-        snippet: 'Payment of 4.00 GBP received.',
-      });
-      expect(gbpEmail.extractedData.amount).toBe(4);
-      expect(gbpEmail.extractedData.currency).toBe('GBP');
-    });
-
-    it('falls back to body when snippet is missing', () => {
+    it.each([
+      ['Charged $9.99 today', 9.99, 'USD'],
+      ['Total paid: $1,299.99 for annual plan', 1299.99, 'USD'],
+      ['Amount USD 24.50 billed', 24.5, 'USD'],
+      ['Paid 19.00 dollars', 19, 'USD'],
+      ['Paid ₹199 for mobile plan', 199, 'INR'],
+      ['Annual charge ₹1,499.00 completed', 1499, 'INR'],
+      ['Auto-debit Rs. 499 succeeded', 499, 'INR'],
+      ['Amount: 649 INR', 649, 'INR'],
+      ['Charged €9,99 for Pro', 9.99, 'EUR'],
+      ['Invoice total 14.99 EUR', 14.99, 'EUR'],
+      ['Payment £7.99 received', 7.99, 'GBP'],
+      ['Charged GBP 12.50', 12.5, 'GBP'],
+    ])('extracts amount and currency from "%s"', (snippet, amount, currency) => {
       const result = parseEmail({
-        messageId: 'msg-body',
-        sender: 'billing@vercel.com',
-        subject: 'Vercel Pro invoice',
-        body: 'Your monthly payment of $20.00 succeeded.',
+        messageId: 'cur-1',
+        sender: 'billing@spotify.com',
+        subject: 'Spotify receipt',
+        snippet,
+      });
+
+      expect(result.extractedData.amount).toBe(amount);
+      expect(result.extractedData.currency).toBe(currency);
+    });
+
+    it('matches currency from the matched amount pattern without cross-talk from unrelated text', () => {
+      const usdInEurope = parseEmail({
+        messageId: 'cur-2',
+        sender: 'billing@spotify.com',
+        subject: 'Spotify receipt',
+        snippet: 'Charged $9.99 on your Europe plan',
+      });
+      expect(usdInEurope.extractedData).toMatchObject({ amount: 9.99, currency: 'USD' });
+
+      const falsePoundWord = parseEmail({
+        messageId: 'cur-3',
+        sender: 'billing@spotify.com',
+        subject: 'Spotify loyalty update',
+        snippet: 'You earned 100 compound reward points',
+      });
+      expect(falsePoundWord.extractedData.amount).toBeNull();
+      expect(falsePoundWord.extractedData.currency).toBeNull();
+    });
+
+    it('ignores negative refund amounts while still parsing spaced dash separators', () => {
+      const negativeUsd = parseEmail({
+        messageId: 'neg-1',
+        sender: 'billing@netflix.com',
+        subject: 'Refund processed',
+        snippet: 'Credit issued: -$15.99',
+      });
+      expect(negativeUsd.extractedData.amount).toBeNull();
+
+      const negativeSuffix = parseEmail({
+        messageId: 'neg-2',
+        sender: 'billing@netflix.com',
+        subject: 'Adjustment',
+        snippet: 'Adjustment -15.99 USD',
+      });
+      expect(negativeSuffix.extractedData.amount).toBeNull();
+
+      const dashedSubject = parseEmail({
+        messageId: 'dash-1',
+        sender: 'billing@netflix.com',
+        subject: 'Netflix - $15.99/mo receipt',
+      });
+      expect(dashedSubject.extractedData).toMatchObject({
+        amount: 15.99,
+        currency: 'USD',
+        billingCycle: 'monthly',
+      });
+    });
+
+    it.each([
+      ['Billed every month', 'monthly'],
+      ['Rate: $9.99/mo', 'monthly'],
+      ['Annual membership renewal', 'yearly'],
+      ['$99/yr plan', 'yearly'],
+      ['Weekly digest plan billed each week', 'weekly'],
+      ['$4/wk subscription', 'weekly'],
+    ])('detects billing cycle for "%s"', (snippet, expectedCycle) => {
+      const result = parseEmail({
+        messageId: 'cyc-1',
+        sender: 'billing@notion.so',
+        subject: 'Notion billing',
+        snippet,
+      });
+      expect(result.extractedData.billingCycle).toBe(expectedCycle);
+    });
+
+    it('does not treat words like "mocha" as "/mo" and falls back to monthly default when absent', () => {
+      const result = parseEmail({
+        messageId: 'cyc-2',
+        sender: 'billing@figma.com',
+        subject: 'Figma order',
+        snippet: 'Purchased /mocha theme pack',
+      });
+      expect(result.extractedData.billingCycle).toBe('monthly');
+      expect(result.signals).not.toContain('Detected billing cycle: monthly');
+    });
+
+    it('uses email.body when snippet is missing', () => {
+      const result = parseEmail({
+        messageId: 'body-1',
+        sender: 'billing@spotify.com',
+        subject: 'Spotify receipt',
+        body: 'Charged $10.99 per month for Premium.',
       });
 
       expect(result.parsed).toBe(true);
-      expect(result.vendorName).toBe('Vercel');
-      expect(result.extractedData.amount).toBe(20);
-      expect(result.extractedData.currency).toBe('USD');
-      expect(result.extractedData.billingCycle).toBe('monthly');
+      expect(result.vendorName).toBe('Spotify');
+      expect(result.extractedData).toMatchObject({
+        amount: 10.99,
+        currency: 'USD',
+        billingCycle: 'monthly',
+      });
     });
 
-    it('handles malformed, null, undefined, and non-string email inputs safely without throwing', () => {
-      expect(parseEmail(null)).toEqual({
-        messageId: undefined,
-        parsed: false,
-        error: 'Invalid email payload',
-      });
-      expect(parseEmail(undefined)).toEqual({
-        messageId: undefined,
-        parsed: false,
-        error: 'Invalid email payload',
-      });
-      expect(parseEmail('not-an-object').parsed).toBe(false);
-      expect(parseEmail(['bad']).parsed).toBe(false);
-
-      const partial = parseEmail({
-        messageId: 'msg-malformed',
-        sender: 42,
-        subject: null,
-        snippet: { nested: true },
+    it('handles missing fields and invalid timestamp without producing Invalid Date', () => {
+      const result = parseEmail({
+        messageId: 'missing-1',
         timestamp: 'not-a-valid-date',
       });
 
-      expect(partial.parsed).toBe(true);
-      expect(partial.vendorName).toBeNull();
-      expect(partial.extractedData.amount).toBeNull();
-      expect(partial.extractedData.currency).toBeNull();
-      expect(partial.extractedData.transactionTypes).toEqual(['unknown']);
-      expect(Number.isNaN(partial.extractedData.renewalDate.getTime())).toBe(false);
+      expect(result.parsed).toBe(true);
+      expect(result.vendorName).toBeNull();
+      expect(result.extractedData.amount).toBeNull();
+      expect(result.extractedData.transactionTypes).toEqual(['unknown']);
+      expect(Number.isFinite(result.extractedData.renewalDate.getTime())).toBe(true);
+    });
+
+    it.each([
+      [null],
+      [undefined],
+      ['raw string'],
+      [42],
+      [true],
+      [[]],
+    ])('returns parsed: false cleanly for non-object email %j', (badEmail) => {
+      const result = parseEmail(badEmail);
+      expect(result).toEqual({
+        messageId: undefined,
+        parsed: false,
+        error: 'Failed to parse email',
+      });
+    });
+
+    it('handles non-string fields and Symbol values on email objects without throwing', () => {
+      const sym = Symbol('x');
+      const result = parseEmail({
+        messageId: 123,
+        subject: null,
+        sender: sym,
+        snippet: { text: '$10' },
+        body: ['monthly'],
+        timestamp: false,
+      });
+
+      expect(result.parsed).toBe(true);
+      expect(result.messageId).toBe('123');
+      expect(result.vendorName).toBeNull();
+      expect(result.extractedData.amount).toBeNull();
     });
   });
 
   describe('parseEmails', () => {
-    it('parses arrays including mixed valid and malformed items', () => {
+    it('parses an array of emails including malformed entries without throwing', () => {
       const results = parseEmails([
         {
           messageId: 'm1',
-          sender: 'billing@netflix.com',
-          subject: 'Netflix payment receipt',
-          snippet: 'Paid $15.99 monthly',
+          sender: 'info@netflix.com',
+          subject: 'Netflix receipt',
+          snippet: '$15.99 monthly',
         },
         null,
-        { messageId: 'm2' },
+        'invalid',
       ]);
 
       expect(results).toHaveLength(3);
       expect(results[0].parsed).toBe(true);
       expect(results[0].vendorName).toBe('Netflix');
       expect(results[1].parsed).toBe(false);
-      expect(results[2].parsed).toBe(true);
+      expect(results[2].parsed).toBe(false);
     });
 
-    it('returns an empty array for non-array inputs without throwing', () => {
-      expect(parseEmails()).toEqual([]);
-      expect(parseEmails(null)).toEqual([]);
-      expect(parseEmails('invalid')).toEqual([]);
-      expect(parseEmails(123)).toEqual([]);
-      expect(parseEmails({ subject: 'test' })).toEqual([]);
-    });
+    it.each([[undefined], [null], ['emails'], [123], [{}]])(
+      'returns an empty array for non-array input %j',
+      (badInput) => {
+        expect(parseEmails(badInput)).toEqual([]);
+      }
+    );
   });
 
   describe('parseAndGroupByService', () => {
-    it('groups qualifying parsed emails by vendorName and ignores failed or low-confidence emails', () => {
+    it('groups valid high-confidence emails by vendorName and filters out low-confidence or invalid ones', () => {
       const grouped = parseAndGroupByService([
         {
           messageId: 'n1',
-          sender: 'info@mailer.netflix.com',
-          subject: 'Netflix monthly renewal receipt',
-          snippet: 'Charged $15.99 monthly subscription',
+          sender: 'Netflix <info@netflix.com>',
+          subject: 'Netflix monthly subscription receipt',
+          snippet: 'Charged $15.99 monthly',
         },
         {
           messageId: 'n2',
-          sender: 'info@mailer.netflix.com',
-          subject: 'Netflix payment confirmation',
-          snippet: 'Paid $15.99 for your monthly plan',
+          sender: 'Netflix <info@netflix.com>',
+          subject: 'Netflix monthly invoice',
+          snippet: 'Charged $15.99 monthly',
         },
         {
-          messageId: 's1',
-          sender: 'no-reply@spotify.com',
-          subject: 'Spotify Premium invoice',
-          snippet: 'Your monthly subscription payment of $10.99 was processed',
+          messageId: 'low',
+          sender: 'Unknown <hello@example-random.com>',
+          subject: 'Hello there',
+          snippet: 'Just checking in',
         },
         null,
-        {
-          messageId: 'noise',
-          sender: 'friend@gmail.com',
-          subject: 'Lunch tomorrow?',
-          snippet: 'Let me know if you are free.',
-        },
       ]);
 
-      expect(Object.keys(grouped).sort()).toEqual(['Netflix', 'Spotify']);
+      expect(Object.keys(grouped)).toEqual(['Netflix']);
       expect(grouped.Netflix).toHaveLength(2);
-      expect(grouped.Spotify).toHaveLength(1);
     });
 
-    it('returns an empty object for non-array inputs without throwing', () => {
-      expect(parseAndGroupByService()).toEqual({});
-      expect(parseAndGroupByService(null)).toEqual({});
-      expect(parseAndGroupByService('not-an-array')).toEqual({});
-      expect(parseAndGroupByService(42)).toEqual({});
+    it.each([[undefined], [null], ['not-array'], [42], [{}]])(
+      'returns an empty object for non-array input %j',
+      (badInput) => {
+        expect(parseAndGroupByService(badInput)).toEqual({});
+      }
+    );
+
+    it('guards against Object.prototype key collisions like "toString" or "constructor"', () => {
+      expect(() =>
+        parseAndGroupByService([
+          {
+            messageId: 'proto-1',
+            sender: 'toString <toString@gmail.com>',
+            subject: 'Monthly subscription invoice $20.00',
+            snippet: 'Paid $20.00 monthly',
+          },
+          {
+            messageId: 'proto-2',
+            sender: 'constructor <constructor@gmail.com>',
+            subject: 'Monthly subscription invoice $20.00',
+            snippet: 'Paid $20.00 monthly',
+          },
+        ])
+      ).not.toThrow();
+    });
+  });
+
+  describe('exported patterns', () => {
+    it('exposes BILLING_PATTERNS and TRANSACTION_PATTERNS keys', () => {
+      expect(Object.keys(BILLING_PATTERNS)).toEqual(['monthly', 'yearly', 'weekly']);
+      expect(Object.keys(TRANSACTION_PATTERNS)).toEqual([
+        'renewal',
+        'payment',
+        'invoice',
+        'subscription',
+        'trial',
+        'cancelled',
+      ]);
     });
   });
 });
