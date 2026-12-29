@@ -82,7 +82,7 @@ function registerSignalHandlers() {
 
 export async function startServer() {
   validateStartupConfig();
-    const { connectDB } = await import('./config/db.js');
+  const { connectDB } = await import('./config/db.js');
   await connectDB();
   httpServer = app.listen(PORT, () => {
     logEvent('info', 'server_listening', { port: Number(PORT) });
@@ -98,7 +98,7 @@ const isMainModule =
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMainModule) {
   startServer().catch((err) => {
-    logEvent('error', 'startup_failed', { error: err.name , message: err.message});
+    logEvent('error', 'startup_failed', { error: err.name, message: err.message });
     process.exit(1);
   });
 }
