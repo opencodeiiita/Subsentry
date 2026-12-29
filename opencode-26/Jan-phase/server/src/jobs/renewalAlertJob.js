@@ -51,3 +51,45 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     await mongoose.disconnect();
   }
 }
+const DAY_MS = 24 * 60 * 60 * 1000;
+let renewalTimer = null;
+let renewalRunning = false;
+
+/**
+ * Run the renewal job on an interval inside the server process.
+ * Starting twice is a no-op (returns the existing timer), a slow run never
+ * overlaps the next tick, and the timer is unref'd so it cannot keep the
+ * process alive on its own during shutdown. The first run happens after
+ * one interval, not on boot, so deploys do not trigger surprise emails.
+ */
+export function startRenewalAlertJob(intervalMs = DAY_MS) {
+  if (renewalTimer) return renewalTimer;
+  renewalTimer = setInterval(async () => {
+    if (renewalRunning) return;
+    renewalRunning = true;
+    try {
+      await runRenewalAlertJob();
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          level: 'error',
+          event: 'renewal_alert_job_failed',
+          error: error.name,
+        }),
+      );
+    } finally {
+      renewalRunning = false;
+    }
+  }, intervalMs);
+  renewalTimer.unref?.();
+  return renewalTimer;
+}
+
+/** Stop the scheduled job. Safe to call when it was never started. */
+export function stopRenewalAlertJob() {
+  if (!renewalTimer) return false;
+  clearInterval(renewalTimer);
+  renewalTimer = null;
+  return true;
+}
