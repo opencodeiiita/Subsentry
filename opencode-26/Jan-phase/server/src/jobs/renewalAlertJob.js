@@ -55,13 +55,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 let renewalTimer = null;
 let renewalRunning = false;
 
-/**
- * Run the renewal job on an interval inside the server process.
- * Starting twice is a no-op (returns the existing timer), a slow run never
- * overlaps the next tick, and the timer is unref'd so it cannot keep the
- * process alive on its own during shutdown. The first run happens after
- * one interval, not on boot, so deploys do not trigger surprise emails.
- */
 export function startRenewalAlertJob(intervalMs = DAY_MS) {
   if (renewalTimer) return renewalTimer;
   renewalTimer = setInterval(async () => {
@@ -86,7 +79,6 @@ export function startRenewalAlertJob(intervalMs = DAY_MS) {
   return renewalTimer;
 }
 
-/** Stop the scheduled job. Safe to call when it was never started. */
 export function stopRenewalAlertJob() {
   if (!renewalTimer) return false;
   clearInterval(renewalTimer);
