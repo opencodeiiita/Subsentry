@@ -6,6 +6,11 @@ import { SUBSCRIPTION_STATUS } from '../constants/subscription.constants.js';
 import { closeExpiredAttempts, dispatchNotification } from '../services/notificationDispatcher.js';
 import { NotificationLog } from '../models/NotificationLog.js';
 
+const DEFAULT_INTERVAL_MS = 60 * 60 * 1000;
+
+let activeTimer = null;
+let inFlightRun = null;
+
 // Each invocation retries eligible failures once. Renewal dates are UTC calendar days.
 export async function runRenewalAlertJob({ now = new Date(), emailTransport } = {}) {
   await NotificationLog.init();
@@ -33,6 +38,68 @@ export async function runRenewalAlertJob({ now = new Date(), emailTransport } = 
     }
   }
   return totals;
+}
+
+export function stopRenewalAlertScheduler() {
+  if (!activeTimer) {
+    return false;
+  }
+  clearInterval(activeTimer);
+  activeTimer = null;
+  return true;
+}
+
+export async function waitForRenewalAlertIdle() {
+  if (inFlightRun) {
+    await inFlightRun;
+  }
+}
+
+export function startRenewalAlertScheduler({
+  intervalMs = Number(process.env.RENEWAL_ALERT_INTERVAL_MS) || DEFAULT_INTERVAL_MS,
+  runJob = runRenewalAlertJob,
+  onError,
+} = {}) {
+  const safeIntervalMs =
+    Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : DEFAULT_INTERVAL_MS;
+
+  if (activeTimer) {
+    stopRenewalAlertScheduler();
+  }
+
+  activeTimer = setInterval(() => {
+    if (inFlightRun) {
+      return;
+    }
+    inFlightRun = Promise.resolve()
+      .then(() => runJob())
+      .catch((error) => {
+        if (typeof onError === 'function') {
+          onError(error);
+        } else {
+          console.error(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: 'error',
+              event: 'renewal_alert_job_failed',
+              errorName: error?.name || 'Error',
+              errorMessage: error?.message || 'Unexpected error',
+            }),
+          );
+        }
+      })
+      .finally(() => {
+        inFlightRun = null;
+      });
+  }, safeIntervalMs);
+
+  activeTimer.unref?.();
+
+  return {
+    stop: stopRenewalAlertScheduler,
+    waitForIdle: waitForRenewalAlertIdle,
+    isActive: () => activeTimer !== null,
+  };
 }
 
 // Schedule from the server directory: node src/jobs/renewalAlertJob.js
