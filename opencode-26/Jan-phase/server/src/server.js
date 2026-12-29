@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
 import mongoose from 'mongoose';
 import app, { logEvent } from './app.js';
-import { connectDB } from './config/db.js';
+// connectDB is imported lazily in startServer: db.js throws without MONGO_URI.
 import { validateEncryptionConfig } from './config/gmail.config.js';
 import { startRenewalAlertJob, stopRenewalAlertJob } from './jobs/renewalAlertJob.js';
 
@@ -82,6 +82,7 @@ function registerSignalHandlers() {
 
 export async function startServer() {
   validateStartupConfig();
+    const { connectDB } = await import('./config/db.js');
   await connectDB();
   httpServer = app.listen(PORT, () => {
     logEvent('info', 'server_listening', { port: Number(PORT) });
@@ -97,7 +98,7 @@ const isMainModule =
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMainModule) {
   startServer().catch((err) => {
-    logEvent('error', 'startup_failed', { error: err.name });
+    logEvent('error', 'startup_failed', { error: err.name , message: err.message});
     process.exit(1);
   });
 }
