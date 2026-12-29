@@ -35,6 +35,34 @@ export async function runRenewalAlertJob({ now = new Date(), emailTransport } = 
   return totals;
 }
 
+const DEFAULT_INTERVAL_MS = 60 * 60 * 1000;
+let schedulerTimer = null;
+let activeRun = null;
+
+export function startRenewalAlertScheduler(intervalMs = DEFAULT_INTERVAL_MS) {
+  if (schedulerTimer) return schedulerTimer;
+
+  schedulerTimer = setInterval(() => {
+    if (activeRun) return;
+    activeRun = runRenewalAlertJob()
+      .catch((err) => console.error(JSON.stringify({ level: 'error', event: 'renewal_alert_job_error', message: err?.message })))
+      .finally(() => { activeRun = null; });
+  }, intervalMs);
+
+  schedulerTimer.unref?.();
+  return schedulerTimer;
+}
+
+export async function stopRenewalAlertScheduler() {
+  if (schedulerTimer) {
+    clearInterval(schedulerTimer);
+    schedulerTimer = null;
+  }
+  if (activeRun) {
+    await activeRun.catch(() => {});
+  }
+}
+
 // Schedule from the server directory: node src/jobs/renewalAlertJob.js
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
