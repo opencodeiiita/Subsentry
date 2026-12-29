@@ -11,12 +11,6 @@ import attachUser from './middleware/attachUser.js';
 import { errorHandler, forwardAsyncErrors, notFoundHandler } from './middleware/errorHandler.js';
 import { apiLimiter, gmailAuthLimiter, gmailScanLimiter } from './middleware/rateLimiter.js';
 
-/**
- * Structured (JSON-per-line) logging. One event per line so log aggregators
- * can parse fields instead of scraping prose. Never log request bodies,
- * query strings, headers or credentials here: method, path (no query),
- * status, duration and request id are enough to trace a request.
- */
 export function logEvent(level, event, fields = {}) {
   const line = JSON.stringify({
     timestamp: new Date().toISOString(),
@@ -30,11 +24,6 @@ export function logEvent(level, event, fields = {}) {
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 
-/**
- * Honour an incoming x-request-id only when it is a safe token, so a client
- * cannot inject log lines or unbounded strings; otherwise mint a UUID.
- * The id is echoed on the response and attached to every log line.
- */
 function requestContext(req, res, next) {
   const incoming = req.get('x-request-id');
   req.id = incoming && REQUEST_ID_PATTERN.test(incoming) ? incoming : randomUUID();
@@ -53,7 +42,6 @@ function requestContext(req, res, next) {
   next();
 }
 
-/** Liveness: the process is up. Deliberately independent of the database. */
 function healthHandler(req, res) {
   res.status(200).json({
     status: 'ok',
@@ -62,12 +50,6 @@ function healthHandler(req, res) {
   });
 }
 
-/**
- * Readiness: only report ready when MongoDB actually answers a ping.
- * readyState alone can be stale after a dropped connection, and an
- * unbounded ping could hang the probe, so the ping races a timeout
- * (READY_TIMEOUT_MS, default 2000 ms).
- */
 async function readinessHandler(req, res) {
   const timeoutMs = Number(process.env.READY_TIMEOUT_MS) || 2000;
   if (mongoose.connection.readyState !== 1 || !mongoose.connection.db) {
@@ -131,8 +113,7 @@ export function createApp() {
   app.use(cors(corsOptions));
   app.use(express.json({ limit: '1mb' }));
 
-  // Probes sit before auth and the rate limiters so an orchestrator polling
-  // every few seconds is never throttled or rejected.
+  // Mount probes before auth and rate limiters
   app.get('/health', healthHandler);
   app.get('/ready', readinessHandler);
 
