@@ -6,47 +6,90 @@ import { calculateConfidence } from './confidenceScorer.js';
  * Extracts subscription data from email metadata using rule-based parsing
  */
 
-// Billing cycle patterns
+const MAX_PARSED_AMOUNT = 1_000_000;
+
 const BILLING_PATTERNS = {
-    monthly: /monthly|per\s*month|\/month|\/mo|each\s*month/i,
-    yearly: /yearly|annual|per\s*year|\/year|\/yr|each\s*year/i,
-    weekly: /weekly|per\s*week|\/week|each\s*week/i,
+    monthly: /\bmonthly\b|per\s*month|\/\s*(?:month|mo)\b|each\s*month|every\s*month/i,
+    yearly: /\byearly\b|\bannual(?:ly)?\b|per\s*year|\/\s*(?:year|yr)\b|each\s*year|every\s*year/i,
+    weekly: /\bweekly\b|per\s*week|\/\s*(?:week|wk)\b|each\s*week|every\s*week/i,
 };
 
-// Transaction type patterns
 const TRANSACTION_PATTERNS = {
-    renewal: /renewal|renewed|renewing|auto.?renew/i,
-    payment: /payment|paid|charged|charge|transaction/i,
-    invoice: /invoice|bill|billing|receipt/i,
-    subscription: /subscription|subscribed|subscribe/i,
-    trial: /trial|free\s*trial/i,
-    cancelled: /cancel|cancelled|canceled/i,
+    renewal: /\brenewal\b|\brenewed\b|\brenewing\b|auto.?renew/i,
+    payment: /\bpayment\b|\bpaid\b|\bcharged\b|\bcharge\b|\btransaction\b/i,
+    invoice: /\binvoice\b|\bbill\b|\bbilling\b|\breceipt\b/i,
+    subscription: /\bsubscription\b|\bsubscribed\b|\bsubscribe\b/i,
+    trial: /\btrial\b|free\s*trial/i,
+    cancelled: /\bcancel\b|\bcancelled\b|\bcanceled\b/i,
 };
 
-// Include thousands groups without treating a fragment as a price.
-const AMOUNT = /(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{1,2})?)/.source;
-const amountAfter = (symbol) => new RegExp(symbol + '\\s*(' + AMOUNT + ')(?!\\d|[.,]\\d)');
-const amountBefore = (unit) => new RegExp('(?<![\\d.,-])(' + AMOUNT + ')\\s*(?:' + unit + ')\\b', 'i');
+const NUM_PATTERN = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)';
 
-const AMOUNT_PATTERNS = [
-    ['USD', amountAfter('(?<!-)\\$')],
-    ['USD', amountBefore('USD|dollars?')],
-    ['INR', amountAfter('(?<!-)\u20b9')],
-    ['INR', amountBefore('INR|rupees?')],
-    ['EUR', amountAfter('(?<!-)\u20ac')],
-    ['EUR', amountBefore('EUR|euros?')],
-    ['GBP', amountAfter('(?<!-)\u00a3')],
-    ['GBP', amountBefore('GBP|pounds?')],
+const AMOUNT_RULES = [
+    { currency: 'USD', pattern: new RegExp(`(?<!-)(?:US\\s*)?\\$\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
+    { currency: 'USD', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:USD|dollars?)\\b`, 'i') },
+    { currency: 'USD', pattern: new RegExp(`\\bUSD\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
+    { currency: 'INR', pattern: new RegExp(`(?<!-)(?:₹|Rs\\.?)\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
+    { currency: 'INR', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:INR|rupees?)\\b`, 'i') },
+    { currency: 'INR', pattern: new RegExp(`\\bINR\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
+    { currency: 'EUR', pattern: new RegExp(`(?<!-)€\\s*(?<![\\d-])${NUM_PATTERN}`) },
+    { currency: 'EUR', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:EUR|euros?)\\b`, 'i') },
+    { currency: 'EUR', pattern: new RegExp(`\\bEUR\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
+    { currency: 'GBP', pattern: new RegExp(`(?<!-)£\\s*(?<![\\d-])${NUM_PATTERN}`) },
+    { currency: 'GBP', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:GBP|pounds?)\\b`, 'i') },
+    { currency: 'GBP', pattern: new RegExp(`\\bGBP\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
 ];
 
-const asString = (value) => (typeof value === 'string' ? value : '');
+const toCleanText = (value) => {
+    if (typeof value !== 'string') return '';
+    return value
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+};
+
+const toValidDate = (value) => {
+    if (!(value instanceof Date || typeof value === 'string' || typeof value === 'number')) {
+        return null;
+    }
+    if (typeof value === 'string' && !value.trim()) {
+        return null;
+    }
+    if (typeof value === 'number' && (!Number.isFinite(value) || value <= 0)) {
+        return null;
+    }
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.getTime()) ? parsed : null;
+};
+
+const parseNumericAmount = (raw) => {
+    if (typeof raw !== 'string') return null;
+
+    let normalized = raw;
+    if (normalized.includes(',') && normalized.includes('.')) {
+        normalized = normalized.replace(/,/g, '');
+    } else if (/^\d{1,3}(?:,\d{3})+$/.test(normalized)) {
+        normalized = normalized.replace(/,/g, '');
+    } else if (normalized.includes(',')) {
+        normalized = normalized.replace(',', '.');
+    }
+
+    const amount = Number.parseFloat(normalized);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_PARSED_AMOUNT) {
+        return null;
+    }
+    return amount;
+};
 
 /**
  * Detect billing cycle from email content
  */
 const detectBillingCycle = (text = '') => {
+    const cleanText = toCleanText(text);
+    if (!cleanText) return null;
+
     for (const [cycle, pattern] of Object.entries(BILLING_PATTERNS)) {
-        if (pattern.test(text)) {
+        if (pattern.test(cleanText)) {
             return cycle;
         }
     }
@@ -57,62 +100,67 @@ const detectBillingCycle = (text = '') => {
  * Detect transaction type from email content
  */
 const detectTransactionType = (text = '') => {
+    const cleanText = toCleanText(text);
+    if (!cleanText) return ['unknown'];
+
     const types = [];
     for (const [type, pattern] of Object.entries(TRANSACTION_PATTERNS)) {
-        if (pattern.test(text)) {
+        if (pattern.test(cleanText)) {
             types.push(type);
         }
     }
     return types.length > 0 ? types : ['unknown'];
 };
 
-// Keep the currency paired with the first valid amount in the message.
-const extractAmount = (text) => {
-    let earliest = Infinity;
-    let price = null;
+/**
+ * Extract amount from email content
+ */
+const extractAmount = (text = '') => {
+    const cleanText = toCleanText(text);
+    if (!cleanText) return null;
 
-    for (const [currency, pattern] of AMOUNT_PATTERNS) {
-        const match = text.match(pattern);
-        if (!match || match.index >= earliest) continue;
+    for (const { currency, pattern } of AMOUNT_RULES) {
+        const match = cleanText.match(pattern);
+        if (!match) continue;
 
-        const raw = match[1];
-        const normalized = /,\d{3}(?:[,.]|$)/.test(raw)
-            ? raw.replace(/,/g, '')
-            : raw.replace(',', '.');
-        const amount = Number(normalized);
-
-        if (Number.isFinite(amount) && amount > 0 && amount < 10000) {
-            earliest = match.index;
-            price = { amount, currency };
+        const amount = parseNumericAmount(match[1]);
+        if (amount !== null) {
+            return { amount, currency };
         }
     }
-
-    return price;
+    return null;
 };
 
 /**
  * Parse a single email for subscription data
- * @param {Object} email - Email object with subject, sender, and snippet or body
+ * @param {Object} email - Email object with subject, sender, snippet/body
  */
 export const parseEmail = (email) => {
     if (!email || typeof email !== 'object' || Array.isArray(email)) {
         return {
             messageId: undefined,
             parsed: false,
-            error: 'Failed to parse email'
+            error: 'Failed to parse email',
         };
     }
 
     try {
-        const { messageId, timestamp } = email;
-        const subject = asString(email.subject);
-        const sender = asString(email.sender);
-        const snippet = asString(email.snippet);
-        const content = snippet.trim() ? snippet : asString(email.body);
+        const messageId =
+            typeof email.messageId === 'string' && email.messageId.trim()
+                ? email.messageId.trim()
+                : typeof email.messageId === 'number' && Number.isFinite(email.messageId)
+                  ? String(email.messageId)
+                  : undefined;
 
-        // Combine all text for analysis
-        const combinedText = `${subject} ${content}`;
+        const subject = toCleanText(email.subject);
+        const sender = toCleanText(email.sender);
+        const snippet = toCleanText(email.snippet);
+        const body = toCleanText(email.body);
+        const parsedDate = toValidDate(email.timestamp);
 
+        const combinedText = [subject, snippet, body].filter(Boolean).join(' ');
+
+        // 1. Resolve Vendor
         const vendorResolveResult = resolveVendor(sender, sender, subject);
         const serviceName = vendorResolveResult ? vendorResolveResult.name : null;
 
@@ -121,23 +169,14 @@ export const parseEmail = (email) => {
         const transactionTypes = detectTransactionType(combinedText);
         const amountData = extractAmount(combinedText);
 
-        // A missing or invalid date shouldn't raise the confidence score.
-        const timestampIsDateLike = typeof timestamp === 'string'
-            || typeof timestamp === 'number'
-            || timestamp instanceof Date;
-        const parsedTimestamp = timestampIsDateLike ? new Date(timestamp) : null;
-        const validTimestamp = parsedTimestamp && !Number.isNaN(parsedTimestamp.getTime())
-            ? parsedTimestamp
-            : null;
-
         // 3. Calculate Confidence
         const confidenceResult = calculateConfidence({
             vendorMatch: vendorResolveResult,
             amount: amountData?.amount,
             billingCycle,
             transactionTypes,
-            renewalDate: validTimestamp,
-            originalSubject: subject
+            renewalDate: parsedDate,
+            originalSubject: subject,
         });
 
         return {
@@ -155,55 +194,57 @@ export const parseEmail = (email) => {
 
             // Extracted Info
             extractedData: {
-                billingCycle: billingCycle || 'monthly', // Default to monthly if unknown but high confidence
+                billingCycle: billingCycle || 'monthly',
                 amount: amountData?.amount || null,
                 currency: amountData?.currency || null,
                 transactionTypes,
-                renewalDate: validTimestamp || new Date(),
+                renewalDate: parsedDate || new Date(),
             },
 
             // Metadata
             originalSubject: subject,
             originalSender: sender,
-            emailTimestamp: timestamp,
+            emailTimestamp: email.timestamp,
         };
     } catch (error) {
         console.error('Error parsing email:', error);
         return {
-            messageId: email?.messageId,
+            messageId: typeof email.messageId === 'string' ? email.messageId : undefined,
             parsed: false,
-            error: 'Failed to parse email'
+            error: 'Failed to parse email',
         };
     }
 };
 
 /**
- * Parse a batch of emails in order. A non-array input returns an empty list.
+ * Parse multiple emails
  * @param {Array} emails - Array of email objects
  */
-export const parseEmails = (emails) => {
-    return Array.isArray(emails) ? emails.map(parseEmail) : [];
+export const parseEmails = (emails = []) => {
+    if (!Array.isArray(emails)) return [];
+    return emails.map(email => parseEmail(email));
 };
 
 /**
- * Group parsed emails with enough evidence to identify a vendor.
+ * Parse and group by service (Legacy support / for direct view)
  */
-export const parseAndGroupByService = (emails) => {
-    const grouped = new Map();
+export const parseAndGroupByService = (emails = []) => {
+    const parsed = parseEmails(emails);
+    const grouped = {};
 
-    for (const email of parseEmails(emails)) {
-        if (!email?.vendorName || email.confidenceScore < 30) continue;
+    for (const email of parsed) {
+        if (!email || !email.parsed || !email.vendorName || email.confidenceScore < 30) continue;
 
-        const group = grouped.get(email.vendorName);
-        if (group) {
-            group.push(email);
-        } else {
-            grouped.set(email.vendorName, [email]);
+        const key = email.vendorName;
+        if (key === '__proto__' || key === 'constructor' || key === 'toString') continue;
+
+        if (!Object.prototype.hasOwnProperty.call(grouped, key)) {
+            grouped[key] = [];
         }
+        grouped[key].push(email);
     }
 
-    return Object.fromEntries(grouped);
+    return grouped;
 };
 
 export { BILLING_PATTERNS, TRANSACTION_PATTERNS };
-
