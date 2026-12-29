@@ -103,24 +103,29 @@ const allowedOrigins = () =>
 const corsOptions = {
   origin(origin, callback) {
     const allowed = allowedOrigins();
+
     // Not configured: open in development, closed to browsers in production.
     if (allowed.length === 0) {
       return callback(null, process.env.NODE_ENV === 'production' ? false : '*');
     }
+
     // Server-to-server calls and curl send no Origin header.
     if (!origin || allowed.includes(origin)) {
       return callback(null, origin || false);
     }
+
     return callback(new Error('Not allowed by CORS'));
   },
   credentials: true,
   exposedHeaders: ['Retry-After', 'x-request-id'],
 };
 
-function createApp() {
+export function createApp() {
   const app = express();
+
   app.set('trust proxy', 1);
-  app.locals.clientUrl = process.env.CLIENT_URL;
+  app.locals.clientUrl = allowedOrigins()[0] || 'http://localhost:3000';
+
   app.use(requestContext);
   app.use(helmet());
   app.use(cors(corsOptions));
@@ -133,13 +138,20 @@ function createApp() {
 
   app.use(attachUser);
 
-  app.get('/', (req, res) => {
-    res.json({ message: 'Subsentry API is running' });
+  app.get('/', (_, res) => {
+    res.send('SubSentry API running');
   });
 
   app.use('/api', apiLimiter);
+  app.use(
+    [
+      '/api/gmail/auth',
+      '/api/gmail/auth/google',
+      '/api/gmail/auth/google/callback',
+    ],
+    gmailAuthLimiter,
+  );
   app.use('/api/gmail/scan', gmailScanLimiter);
-  app.use('/api/gmail/auth/google', gmailAuthLimiter);
 
   app.use('/api/subscriptions', forwardAsyncErrors(subscriptionRoutes));
   app.use('/api/gmail', forwardAsyncErrors(gmailRoutes));
@@ -152,5 +164,4 @@ function createApp() {
   return app;
 }
 
-export { createApp };
 export default createApp();
