@@ -299,3 +299,31 @@ describe('emailParser', () => {
     });
   });
 });
+
+const extract = (snippet) =>
+  parseEmail({ sender: 'billing@spotify.com', subject: 'Spotify receipt', snippet }).extractedData;
+
+describe('multiple amounts', () => {
+  it.each([
+    ['You saved $20.00! Total charged: $79.99', 79.99],
+    ['Get $5 off. You paid $15.00', 15],
+    ['$0.00 today, then $15.99 per month', 15.99],
+    ['Plan price $12.00. Total charged: $14.16', 14.16],
+  ])('picks the real charge in "%s"', (snippet, amount) => {
+    expect(extract(snippet).amount).toBe(amount);
+  });
+
+  it('returns no amount when the only figure is a discount', () => {
+    expect(extract('You saved $20.00 this year').amount).toBeNull();
+  });
+});
+
+describe('grouped number formats', () => {
+  it.each([
+    ['Charged ₹1,49,900', 149900, 'INR'],
+    ['Charged €1.299,00', 1299, 'EUR'],
+    ['Charged $1,299', 1299, 'USD'],
+  ])('reads "%s"', (snippet, amount, currency) => {
+    expect(extract(snippet)).toMatchObject({ amount, currency });
+  });
+});

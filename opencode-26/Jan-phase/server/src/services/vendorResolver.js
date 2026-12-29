@@ -187,7 +187,11 @@ export const resolveVendor = (senderName = '', senderEmail = '', subject = '') =
     const matches = stringSimilarity.findBestMatch(potentialName.toLowerCase(), KNOWN_SERVICE_NAMES_LOWER);
     const bestMatch = matches.bestMatch;
 
-    if (bestMatch.rating > 0.4) {
+    // "pineapple" contains "apple" and "slackline" contains "slack", but they are other companies.
+    const candidate = potentialName.toLowerCase();
+    const isLongerWord = candidate !== bestMatch.target && candidate.includes(bestMatch.target);
+
+    if (bestMatch.rating > 0.4 && !isLongerWord) {
         const matchedService = SERVICE_REGISTRY[matches.bestMatchIndex];
         return {
             name: matchedService.name,
