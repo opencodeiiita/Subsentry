@@ -39,19 +39,92 @@ const SERVICE_REGISTRY = [
     { name: 'Paramount+', icon: 'paramount_plus', patterns: [/paramount\s*\+/i] },
 ];
 
-// Extract just the names for fuzzy matching
-const KNOWN_SERVICE_NAMES = SERVICE_REGISTRY.map(s => s.name);
+// Extract lowercased names for case-insensitive fuzzy matching
+const KNOWN_SERVICE_NAMES_LOWER = SERVICE_REGISTRY.map(s => s.name.toLowerCase());
+
+const GENERIC_EMAIL_DOMAINS = new Set([
+    'gmail',
+    'yahoo',
+    'outlook',
+    'hotmail',
+    'icloud',
+    'protonmail',
+    'proton',
+    'live',
+    'aol',
+    'msn',
+    'ymail',
+]);
+
+const SECOND_LEVEL_TLDS = new Set(['co', 'com', 'org', 'net', 'edu', 'gov', 'ac']);
+
+const normalizeText = (value) => {
+    if (typeof value !== 'string') return '';
+    return value
+        .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+};
+
+const extractEmailDomainBrand = (rawEmail) => {
+    if (!rawEmail) return '';
+    // Support RFC headers like "Netflix <info@mailer.netflix.com>" as well as bare addresses
+    const bracketed = rawEmail.match(/<([^<>@\s]+@[^<>@\s]+)>/);
+    const candidate = bracketed ? bracketed[1] : rawEmail.match(/([^\s<>@]+@[^\s<>@]+)/)?.[1] || '';
+    const atIndex = candidate.lastIndexOf('@');
+    if (atIndex === -1) return '';
+
+    const host = candidate.slice(atIndex + 1).toLowerCase().replace(/[^a-z0-9.-]/g, '');
+    const labels = host.split('.').filter(Boolean);
+    if (labels.length < 2) return '';
+
+    let brandIndex = labels.length - 2;
+    if (
+        labels.length >= 3 &&
+        labels[labels.length - 1].length === 2 &&
+        SECOND_LEVEL_TLDS.has(labels[labels.length - 2])
+    ) {
+        brandIndex = labels.length - 3;
+    }
+
+    const domainPart = labels[brandIndex] || '';
+    if (!domainPart || GENERIC_EMAIL_DOMAINS.has(domainPart)) {
+        return '';
+    }
+    return domainPart;
+};
+
+const extractSenderFallbackName = (rawSenderName) => {
+    if (!rawSenderName) return '';
+    const cleaned = rawSenderName
+        .split(/[<@(]/)[0]
+        .replace(/['"]/g, '')
+        .trim();
+
+    if (!cleaned || !/[a-z0-9]/i.test(cleaned)) {
+        return '';
+    }
+    return cleaned;
+};
 
 /**
  * Resolve vendor from text inputs
  * @param {string} senderName - Sender name (e.g., "Netflix, Inc.")
  * @param {string} senderEmail - Sender email (e.g., "info@mailer.netflix.com")
  * @param {string} subject - Email subject
- * @returns {Object} - { name, icon, method, confidence }
+ * @returns {Object|null} - { name, icon, method, confidence } or null
  */
 export const resolveVendor = (senderName = '', senderEmail = '', subject = '') => {
+    const safeSenderName = normalizeText(senderName);
+    const safeSenderEmail = normalizeText(senderEmail);
+    const safeSubject = normalizeText(subject);
+
+    if (!safeSenderName && !safeSenderEmail && !safeSubject) {
+        return null;
+    }
+
     // 1. Precise Regex Matching
-    const combinedText = `${senderName} ${senderEmail} ${subject}`;
+    const combinedText = `${safeSenderName} ${safeSenderEmail} ${safeSubject}`.trim();
 
     for (const service of SERVICE_REGISTRY) {
         for (const pattern of service.patterns) {
@@ -67,44 +140,30 @@ export const resolveVendor = (senderName = '', senderEmail = '', subject = '') =
     }
 
     // 2. Domain Extraction & Clean up
-    let potentialName = '';
-
-    // Try to extract from email domain
-    if (senderEmail) {
-        const domainMatch = senderEmail.match(/@(?:.*\.)?([a-z0-9-]+)\.[a-z]+$/i);
-        if (domainMatch && domainMatch[1]) {
-            const domainPart = domainMatch[1];
-            // Skip generic domains
-            if (!['gmail', 'yahoo', 'outlook', 'hotmail', 'icloud', 'protonmail'].includes(domainPart.toLowerCase())) {
-                potentialName = domainPart;
-            }
-        }
-    }
+    let potentialName = extractEmailDomainBrand(safeSenderEmail);
 
     // Fallback to sender name if no good domain
-    if (!potentialName && senderName) {
-        potentialName = senderName.split(/[<@(]/)[0].trim().replace(/['"]/g, '');
+    if (!potentialName) {
+        potentialName = extractSenderFallbackName(safeSenderName);
     }
 
     if (!potentialName) return null;
 
-    // 3. Fuzzy Matching against known list
-    const matches = stringSimilarity.findBestMatch(potentialName, KNOWN_SERVICE_NAMES);
+    // 3. Fuzzy Matching against known list (case-insensitive)
+    const matches = stringSimilarity.findBestMatch(potentialName.toLowerCase(), KNOWN_SERVICE_NAMES_LOWER);
     const bestMatch = matches.bestMatch;
 
     if (bestMatch.rating > 0.4) {
-        // Find the icon for the best match
-        const matchedService = SERVICE_REGISTRY.find(s => s.name === bestMatch.target);
+        const matchedService = SERVICE_REGISTRY[matches.bestMatchIndex];
         return {
-            name: bestMatch.target,
-            icon: matchedService ? matchedService.icon : 'default',
+            name: matchedService.name,
+            icon: matchedService.icon,
             method: 'FUZZY_MATCH',
             confidence: bestMatch.rating
         };
     }
 
     // 4. Return the cleaned potential name if it looks valid
-    // Capitalize first letter
     const formattedName = potentialName.charAt(0).toUpperCase() + potentialName.slice(1);
 
     return {

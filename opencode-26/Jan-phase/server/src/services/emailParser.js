@@ -23,22 +23,61 @@ const TRANSACTION_PATTERNS = {
     cancelled: /cancel|cancelled|canceled/i,
 };
 
-// Amount extraction patterns (supports multiple currencies)
+// Amount extraction patterns paired with exact currency (supports comma thousands and decimals)
 const AMOUNT_PATTERNS = [
-    /\$\s*(\d+(?:[.,]\d{1,2})?)/,           // $9.99
-    /(\d+(?:[.,]\d{1,2})?)\s*(?:USD|dollars?)/i,  // 9.99 USD
-    /₹\s*(\d+(?:[.,]\d{1,2})?)/,            // ₹199
-    /(\d+(?:[.,]\d{1,2})?)\s*(?:INR|rupees?)/i,   // 199 INR
-    /€\s*(\d+(?:[.,]\d{1,2})?)/,            // €9.99
-    /(\d+(?:[.,]\d{1,2})?)\s*(?:EUR|euros?)/i,    // 9.99 EUR
-    /£\s*(\d+(?:[.,]\d{1,2})?)/,            // £9.99
-    /(\d+(?:[.,]\d{1,2})?)\s*(?:GBP|pounds?)/i,   // 9.99 GBP
+    { regex: /\$\s*(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)/, currency: 'USD' },                  // $9.99, $1,299.00
+    { regex: /\bUSD\s*(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)/i, currency: 'USD' },               // USD 9.99
+    { regex: /(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)\s*(?:USD|dollars?)\b/i, currency: 'USD' },  // 9.99 USD
+    { regex: /₹\s*(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)/, currency: 'INR' },                    // ₹199, ₹1,499
+    { regex: /\b(?:INR|Rs\.?)\s*(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)/i, currency: 'INR' },     // INR 199, Rs. 199
+    { regex: /(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)\s*(?:INR|rupees?)\b/i, currency: 'INR' },   // 199 INR
+    { regex: /€\s*(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)/, currency: 'EUR' },                    // €9.99
+    { regex: /\bEUR\s*(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)/i, currency: 'EUR' },               // EUR 9.99
+    { regex: /(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)\s*(?:EUR|euros?)\b/i, currency: 'EUR' },    // 9.99 EUR
+    { regex: /£\s*(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)/, currency: 'GBP' },                    // £9.99
+    { regex: /\bGBP\s*(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)/i, currency: 'GBP' },               // GBP 9.99
+    { regex: /(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,2})?)\s*(?:GBP|pounds?)\b/i, currency: 'GBP' },   // 9.99 GBP
 ];
+
+const toSafeString = (value) => (typeof value === 'string' ? value : '');
+
+const parseAmountNumber = (raw) => {
+    if (typeof raw !== 'string' || !raw) return NaN;
+    let normalized = raw;
+    if (raw.includes(',') && raw.includes('.')) {
+        // Choose decimal separator by whichever comes last (1,299.00 vs 1.299,00)
+        if (raw.lastIndexOf('.') > raw.lastIndexOf(',')) {
+            normalized = raw.replace(/,/g, '');
+        } else {
+            normalized = raw.replace(/\./g, '').replace(',', '.');
+        }
+    } else if (raw.includes(',')) {
+        normalized = /^\d{1,3}(?:,\d{3})+$/.test(raw)
+            ? raw.replace(/,/g, '')
+            : raw.replace(',', '.');
+    }
+    return parseFloat(normalized);
+};
+
+const parseValidDate = (value) => {
+    if (!(value instanceof Date || typeof value === 'string' || typeof value === 'number')) {
+        return null;
+    }
+    if (typeof value === 'string' && !value.trim()) {
+        return null;
+    }
+    if (typeof value === 'number' && (!Number.isFinite(value) || value <= 0)) {
+        return null;
+    }
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.getTime()) ? parsed : null;
+};
 
 /**
  * Detect billing cycle from email content
  */
 const detectBillingCycle = (text = '') => {
+    if (typeof text !== 'string' || !text.trim()) return null;
     for (const [cycle, pattern] of Object.entries(BILLING_PATTERNS)) {
         if (pattern.test(text)) {
             return cycle;
@@ -51,6 +90,7 @@ const detectBillingCycle = (text = '') => {
  * Detect transaction type from email content
  */
 const detectTransactionType = (text = '') => {
+    if (typeof text !== 'string' || !text.trim()) return ['unknown'];
     const types = [];
     for (const [type, pattern] of Object.entries(TRANSACTION_PATTERNS)) {
         if (pattern.test(text)) {
@@ -64,20 +104,13 @@ const detectTransactionType = (text = '') => {
  * Extract amount from email content
  */
 const extractAmount = (text = '') => {
-    for (const pattern of AMOUNT_PATTERNS) {
-        const match = text.match(pattern);
+    if (typeof text !== 'string' || !text.trim()) return null;
+    for (const { regex, currency } of AMOUNT_PATTERNS) {
+        const match = text.match(regex);
         if (match) {
-            // Parse the amount
-            const amountStr = match[1].replace(',', '.');
-            const amount = parseFloat(amountStr);
+            const amount = parseAmountNumber(match[1]);
 
-            if (!isNaN(amount) && amount > 0 && amount < 10000) {
-                // Detect currency
-                let currency = 'USD';
-                if (text.includes('₹') || /INR|rupee/i.test(text)) currency = 'INR';
-                else if (text.includes('€') || /EUR|euro/i.test(text)) currency = 'EUR';
-                else if (text.includes('£') || /GBP|pound/i.test(text)) currency = 'GBP';
-
+            if (Number.isFinite(amount) && amount > 0 && amount < 10000) {
                 return { amount, currency };
             }
         }
@@ -90,11 +123,27 @@ const extractAmount = (text = '') => {
  * @param {Object} email - Email object with subject, sender, snippet
  */
 export const parseEmail = (email) => {
+    if (!email || typeof email !== 'object' || Array.isArray(email)) {
+        return {
+            messageId: undefined,
+            parsed: false,
+            error: 'Failed to parse email'
+        };
+    }
+
     try {
-        const { messageId, subject = '', sender = '', snippet = '', timestamp } = email;
+        const messageId =
+            typeof email.messageId === 'string' || Number.isFinite(email.messageId)
+                ? email.messageId
+                : undefined;
+        const subject = toSafeString(email.subject);
+        const sender = toSafeString(email.sender);
+        const snippet = toSafeString(email.snippet) || toSafeString(email.body);
+        const timestamp = email.timestamp;
+        const parsedDate = parseValidDate(timestamp);
 
         // Combine all text for analysis
-        const combinedText = `${subject} ${snippet}`;
+        const combinedText = `${subject} ${snippet}`.trim();
 
         // 1. Resolve Vendor
         const vendorResolveResult = resolveVendor(sender, sender, subject);
@@ -111,7 +160,7 @@ export const parseEmail = (email) => {
             amount: amountData?.amount,
             billingCycle,
             transactionTypes,
-            renewalDate: timestamp ? new Date(timestamp) : null,
+            renewalDate: parsedDate,
             originalSubject: subject
         });
 
@@ -134,7 +183,7 @@ export const parseEmail = (email) => {
                 amount: amountData?.amount || null,
                 currency: amountData?.currency || null,
                 transactionTypes,
-                renewalDate: timestamp ? new Date(timestamp) : new Date(),
+                renewalDate: parsedDate || new Date(),
             },
 
             // Metadata
@@ -157,6 +206,7 @@ export const parseEmail = (email) => {
  * @param {Array} emails - Array of email objects
  */
 export const parseEmails = (emails = []) => {
+    if (!Array.isArray(emails)) return [];
     return emails.map(email => parseEmail(email));
 };
 
@@ -164,14 +214,15 @@ export const parseEmails = (emails = []) => {
  * Parse and group by service (Legacy support / for direct view)
  */
 export const parseAndGroupByService = (emails = []) => {
+    if (!Array.isArray(emails)) return {};
     const parsed = parseEmails(emails);
     const grouped = {};
 
     for (const email of parsed) {
-        if (!email.vendorName || email.confidenceScore < 30) continue;
+        if (!email || !email.parsed || !email.vendorName || email.confidenceScore < 30) continue;
 
         const key = email.vendorName;
-        if (!grouped[key]) {
+        if (!Object.prototype.hasOwnProperty.call(grouped, key)) {
             grouped[key] = [];
         }
         grouped[key].push(email);
