@@ -20,14 +20,6 @@ export const validateStartupConfig = () => {
 let httpServer = null;
 let shutdownPromise = null;
 
-/**
- * Graceful shutdown, safe to call more than once (a second signal returns
- * the same in-flight promise instead of racing the first): stop the
- * renewal job, stop accepting connections and let in-flight requests
- * finish, force-close anything still open after SHUTDOWN_TIMEOUT_MS
- * (default 10 s), then disconnect MongoDB. Dependencies are injectable
- * so tests can verify the sequence without a real database.
- */
 export function shutdownServer(signal = 'SIGTERM', deps = {}) {
   if (shutdownPromise) return shutdownPromise;
   const {
@@ -66,7 +58,7 @@ function registerSignalHandlers() {
   for (const signal of ['SIGTERM', 'SIGINT']) {
     process.on(signal, () => {
       if (received) {
-        // Second signal: the operator wants out now.
+        // Force exit on repeated signal
         process.exit(1);
       }
       received = true;
@@ -92,8 +84,7 @@ export async function startServer() {
   return httpServer;
 }
 
-// Only auto-start when run directly (node src/server.js), so importing this
-// module in tests does not bind a port or require a database.
+// Auto-start only when run directly
 const isMainModule =
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMainModule) {
