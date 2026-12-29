@@ -146,12 +146,11 @@ export function createApp() {
   app.use(
     [
       '/api/gmail/auth',
-      '/api/gmail/auth/google',
-      '/api/gmail/auth/google/callback',
+      '/api/gmail/callback',
     ],
     gmailAuthLimiter,
   );
-  app.use('/api/gmail/scan', gmailScanLimiter);
+    app.use(['/api/gmail/emails', '/api/gmail/sync', '/api/gmail/parse', '/api/gmail/save'], gmailScanLimiter);
 
   app.use('/api/subscriptions', forwardAsyncErrors(subscriptionRoutes));
   app.use('/api/gmail', forwardAsyncErrors(gmailRoutes));
