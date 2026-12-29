@@ -147,10 +147,13 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/shobhitaditya1-hash.png?size=80" width="48" alt="s4meer-dev avatar"> | **Shobhit Aditya** | 1st Year student at IIITA | [@shobhitaditya1-hash](https://github.com/shobhitaditya1-hash) |
 | <img src="https://github.com/SriRamkunamsetty.png?size=80" width="48" alt="SriRamkunamsetty avatar"> | **Mohan Sriram Kunamsetty** | 2nd-year B.Tech student at QIS College of Engineering and Technology, full-stack developer interested in web apps and open source. | [@SriRamkunamsetty](https://github.com/SriRamkunamsetty) |
 | <img src="https://github.com/devansh-bansal23.png?size=80" width="48" alt="devansh-bansal23 avatar"> | **Devansh Bansal** | BTech second year student interested in technology, programming and open-source development | [@devansh-bansal23](https://github.com/devansh-bansal23) |
-
 | <img src="https://github.com/VincentciusRafael.png?size=80" width="48" alt="VincentciusRafael avatar"> | **Vincentcius Rafael** | Undergraduate Information Systems student exploring full-stack development, AI, and open source. | [@VincentciusRafael](https://github.com/VincentciusRafael) |
 | <img src="https://github.com/kiyansh13karan.png?size=80" width="48" alt="kiyansh13karan avatar"> | **Karan Nayal** | Code is poetry; bugs are drama. Exploring full-stack development and open source. | [@kiyansh13karan](https://github.com/kiyansh13karan) |
 | <img src="https://github.com/preetisharma383.png?size=80" width="48" alt="preetisharma383 avatar"> | **Preeti Sharma** | MCA student and full-stack web developer interested in AI and open-source development. | [@preetisharma383](https://github.com/preetisharma383) |
+| <img src="https://github.com/icodeyou3000.png?size=80" width="48" alt="icodeyou3000 avatar"> | **Ayush Kumar** | I am a 2nd yr student in IIITA clg. I want to start my Open Source contribution journey with opencode26. | [@icodeyou3000](https://github.com/icodeyou3000) |
+| <img src="https://github.com/25cs065-ux.png?size=80" width="48" alt="25cs065-ux avatar"> | **Khushi Patel** | Second-year B.Tech CSE student at CHARUSAT, passionate about AI, software development, problem-solving, and building real-world projects. Exploring open source and always eager to learn new technologies. | [@25cs065-ux](https://github.com/25cs065-ux) |
+| <img src="https://github.com/iit2025187-crypto.png?size=80" width="48" alt="iit2025187-crypto avatar"> | **Bhaskar Sarate** | Second-year IT student at IIITA, learning machine learning. | [@iit2025187-crypto](https://github.com/iit2025187-crypto) |
+| <img src="https://github.com/sumitjp07.png?size=80" width="48" alt="sumitjp07 avatar"> | **Sumit Patil** | B.Tech student and full-stack dev contributing to OpenCode'26. | [@sumitjp07](https://github.com/sumitjp07) |
 ---
 
 ## 🧩 Notes
