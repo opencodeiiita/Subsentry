@@ -25,20 +25,36 @@ const TRANSACTION_PATTERNS = {
 
 // Amount extraction patterns (supports multiple currencies)
 const AMOUNT_PATTERNS = [
-    /\$\s*(\d+(?:[.,]\d{1,2})?)/,           // $9.99
-    /(\d+(?:[.,]\d{1,2})?)\s*(?:USD|dollars?)/i,  // 9.99 USD
-    /₹\s*(\d+(?:[.,]\d{1,2})?)/,            // ₹199
-    /(\d+(?:[.,]\d{1,2})?)\s*(?:INR|rupees?)/i,   // 199 INR
-    /€\s*(\d+(?:[.,]\d{1,2})?)/,            // €9.99
-    /(\d+(?:[.,]\d{1,2})?)\s*(?:EUR|euros?)/i,    // 9.99 EUR
-    /£\s*(\d+(?:[.,]\d{1,2})?)/,            // £9.99
-    /(\d+(?:[.,]\d{1,2})?)\s*(?:GBP|pounds?)/i,   // 9.99 GBP
+    { regex: /\$\s*(\d+,\d{1,2}(?!\d)|\d+(?:,\d{3})*(?:\.\d{1,2})?)/, currency: 'USD' },          // $9.99, $1,299.00
+    { regex: /(\d+,\d{1,2}(?!\d)|\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:USD|dollars?)/i, currency: 'USD' }, // 9.99 USD
+    { regex: /₹\s*(\d+,\d{1,2}(?!\d)|\d+(?:,\d{3})*(?:\.\d{1,2})?)/, currency: 'INR' },           // ₹199
+    { regex: /(\d+,\d{1,2}(?!\d)|\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:INR|rupees?)/i, currency: 'INR' },  // 199 INR
+    { regex: /€\s*(\d+,\d{1,2}(?!\d)|\d+(?:,\d{3})*(?:\.\d{1,2})?)/, currency: 'EUR' },           // €9.99, €9,99
+    { regex: /(\d+,\d{1,2}(?!\d)|\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:EUR|euros?)/i, currency: 'EUR' },   // 9.99 EUR
+    { regex: /£\s*(\d+,\d{1,2}(?!\d)|\d+(?:,\d{3})*(?:\.\d{1,2})?)/, currency: 'GBP' },           // £9.99
+    { regex: /(\d+,\d{1,2}(?!\d)|\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:GBP|pounds?)/i, currency: 'GBP' },  // 9.99 GBP
 ];
+
+const toSafeString = (value) => (typeof value === 'string' ? value : '');
+
+const parseValidDate = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
+const normalizeAmountString = (raw) => {
+    if (/^\d+,\d{1,2}$/.test(raw)) {
+        return raw.replace(',', '.');
+    }
+    return raw.replace(/,/g, '');
+};
 
 /**
  * Detect billing cycle from email content
  */
 const detectBillingCycle = (text = '') => {
+    if (typeof text !== 'string' || !text.trim()) return null;
     for (const [cycle, pattern] of Object.entries(BILLING_PATTERNS)) {
         if (pattern.test(text)) {
             return cycle;
@@ -51,6 +67,7 @@ const detectBillingCycle = (text = '') => {
  * Detect transaction type from email content
  */
 const detectTransactionType = (text = '') => {
+    if (typeof text !== 'string' || !text.trim()) return ['unknown'];
     const types = [];
     for (const [type, pattern] of Object.entries(TRANSACTION_PATTERNS)) {
         if (pattern.test(text)) {
@@ -64,20 +81,12 @@ const detectTransactionType = (text = '') => {
  * Extract amount from email content
  */
 const extractAmount = (text = '') => {
-    for (const pattern of AMOUNT_PATTERNS) {
-        const match = text.match(pattern);
-        if (match) {
-            // Parse the amount
-            const amountStr = match[1].replace(',', '.');
-            const amount = parseFloat(amountStr);
-
-            if (!isNaN(amount) && amount > 0 && amount < 10000) {
-                // Detect currency
-                let currency = 'USD';
-                if (text.includes('₹') || /INR|rupee/i.test(text)) currency = 'INR';
-                else if (text.includes('€') || /EUR|euro/i.test(text)) currency = 'EUR';
-                else if (text.includes('£') || /GBP|pound/i.test(text)) currency = 'GBP';
-
+    if (typeof text !== 'string' || !text.trim()) return null;
+    for (const { regex, currency } of AMOUNT_PATTERNS) {
+        const match = text.match(regex);
+        if (match && match[1]) {
+            const amount = parseFloat(normalizeAmountString(match[1]));
+            if (Number.isFinite(amount) && amount > 0 && amount < 10000) {
                 return { amount, currency };
             }
         }
@@ -87,14 +96,27 @@ const extractAmount = (text = '') => {
 
 /**
  * Parse a single email for subscription data
- * @param {Object} email - Email object with subject, sender, snippet
+ * @param {Object} email - Email object with subject, sender, snippet/body
  */
 export const parseEmail = (email) => {
+    if (!email || typeof email !== 'object' || Array.isArray(email)) {
+        return {
+            messageId: undefined,
+            parsed: false,
+            error: 'Invalid email payload',
+        };
+    }
+
     try {
-        const { messageId, subject = '', sender = '', snippet = '', timestamp } = email;
+        const messageId = email.messageId;
+        const subject = toSafeString(email.subject);
+        const sender = toSafeString(email.sender);
+        const snippet = toSafeString(email.snippet) || toSafeString(email.body);
+        const timestamp = email.timestamp;
+        const validDate = parseValidDate(timestamp);
 
         // Combine all text for analysis
-        const combinedText = `${subject} ${snippet}`;
+        const combinedText = `${subject} ${snippet}`.trim();
 
         // 1. Resolve Vendor
         const vendorResolveResult = resolveVendor(sender, sender, subject);
@@ -111,7 +133,7 @@ export const parseEmail = (email) => {
             amount: amountData?.amount,
             billingCycle,
             transactionTypes,
-            renewalDate: timestamp ? new Date(timestamp) : null,
+            renewalDate: validDate,
             originalSubject: subject
         });
 
@@ -134,7 +156,7 @@ export const parseEmail = (email) => {
                 amount: amountData?.amount || null,
                 currency: amountData?.currency || null,
                 transactionTypes,
-                renewalDate: timestamp ? new Date(timestamp) : new Date(),
+                renewalDate: validDate || new Date(),
             },
 
             // Metadata
@@ -157,6 +179,7 @@ export const parseEmail = (email) => {
  * @param {Array} emails - Array of email objects
  */
 export const parseEmails = (emails = []) => {
+    if (!Array.isArray(emails)) return [];
     return emails.map(email => parseEmail(email));
 };
 
@@ -164,14 +187,15 @@ export const parseEmails = (emails = []) => {
  * Parse and group by service (Legacy support / for direct view)
  */
 export const parseAndGroupByService = (emails = []) => {
+    if (!Array.isArray(emails)) return {};
     const parsed = parseEmails(emails);
     const grouped = {};
 
     for (const email of parsed) {
-        if (!email.vendorName || email.confidenceScore < 30) continue;
+        if (!email || !email.parsed || !email.vendorName || email.confidenceScore < 30) continue;
 
         const key = email.vendorName;
-        if (!grouped[key]) {
+        if (!Object.hasOwn(grouped, key)) {
             grouped[key] = [];
         }
         grouped[key].push(email);
@@ -181,4 +205,3 @@ export const parseAndGroupByService = (emails = []) => {
 };
 
 export { BILLING_PATTERNS, TRANSACTION_PATTERNS };
-
