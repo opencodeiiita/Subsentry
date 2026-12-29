@@ -114,6 +114,16 @@ describe('resolveVendor', () => {
       expect(resolveVendor(b64Name, 'help@custom.example', 'Invoice').name).toBe('Netflix');
       expect(resolveVendor('Netflix&#39;s Billing &amp; Support', 'info@example.com', 'Plan').name).toBe('Netflix');
     });
+
+        it('handles malformed RFC 2047 encoded words safely', () => {
+      expect(() =>
+        resolveVendor(
+          '=?UTF-8?B?%%%invalid-base64%%%?=',
+          'billing@custom.example',
+          'Invoice'
+        )
+      ).not.toThrow();
+    });
   });
 
   describe('malformed inputs', () => {

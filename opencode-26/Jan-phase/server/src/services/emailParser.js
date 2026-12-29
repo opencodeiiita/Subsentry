@@ -29,13 +29,13 @@ const AMOUNT_RULES = [
     { currency: 'USD', pattern: new RegExp(`(?<!-)(?:US\\s*)?\\$\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
     { currency: 'USD', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:USD|dollars?)\\b`, 'i') },
     { currency: 'USD', pattern: new RegExp(`\\bUSD\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
-    { currency: 'INR', pattern: new RegExp(`(?<!-)(?:₹|Rs\\.?)\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
+    { currency: 'INR', pattern: new RegExp(`(?<!-)(?:₹|Γé╣|Rs\\.?)\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
     { currency: 'INR', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:INR|rupees?)\\b`, 'i') },
     { currency: 'INR', pattern: new RegExp(`\\bINR\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
-    { currency: 'EUR', pattern: new RegExp(`(?<!-)€\\s*(?<![\\d-])${NUM_PATTERN}`) },
+    { currency: 'EUR', pattern: new RegExp(`(?<!-)(?:€|Γé¼)\\s*(?<![\\d-])${NUM_PATTERN}`) },
     { currency: 'EUR', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:EUR|euros?)\\b`, 'i') },
     { currency: 'EUR', pattern: new RegExp(`\\bEUR\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
-    { currency: 'GBP', pattern: new RegExp(`(?<!-)£\\s*(?<![\\d-])${NUM_PATTERN}`) },
+    { currency: 'GBP', pattern: new RegExp(`(?<!-)(?:£|┬ú)\\s*(?<![\\d-])${NUM_PATTERN}`) },
     { currency: 'GBP', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:GBP|pounds?)\\b`, 'i') },
     { currency: 'GBP', pattern: new RegExp(`\\bGBP\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
 ];
@@ -47,7 +47,21 @@ const toCleanText = (value) => {
         .replace(/\s+/g, ' ')
         .trim();
 };
+const extractSenderDetails = (sender) => {
+    const cleanSender = toCleanText(sender);
 
+    const emailMatch = cleanSender.match(
+        /<?([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})>?/i
+    );
+
+    const senderEmail = emailMatch?.[1] || '';
+    const senderName = cleanSender
+        .replace(emailMatch?.[0] || '', '')
+        .replace(/[<>"]/g, '')
+        .trim();
+
+    return { senderName, senderEmail };
+};
 const toValidDate = (value) => {
     if (!(value instanceof Date || typeof value === 'string' || typeof value === 'number')) {
         return null;
@@ -161,7 +175,8 @@ export const parseEmail = (email) => {
         const combinedText = [subject, snippet, body].filter(Boolean).join(' ');
 
         // 1. Resolve Vendor
-        const vendorResolveResult = resolveVendor(sender, sender, subject);
+        const { senderName, senderEmail } = extractSenderDetails(sender);
+        const vendorResolveResult = resolveVendor(senderName, senderEmail, subject);
         const serviceName = vendorResolveResult ? vendorResolveResult.name : null;
 
         // 2. Extract Data
@@ -198,7 +213,7 @@ export const parseEmail = (email) => {
                 amount: amountData?.amount || null,
                 currency: amountData?.currency || null,
                 transactionTypes,
-                renewalDate: parsedDate || new Date(),
+                renewalDate: parsedDate,
             },
 
             // Metadata

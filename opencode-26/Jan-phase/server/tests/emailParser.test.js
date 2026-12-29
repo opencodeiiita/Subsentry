@@ -50,6 +50,9 @@ describe('emailParser', () => {
       ['Invoice total 14.99 EUR', 14.99, 'EUR'],
       ['Payment £7.99 received', 7.99, 'GBP'],
       ['Charged GBP 12.50', 12.5, 'GBP'],
+      ['Charged ₹199 for Premium', 199, 'INR'],
+      ['Charged €9.99 for Pro', 9.99, 'EUR'],
+      ['Charged £7.99 for Premium', 7.99, 'GBP'],
     ])('extracts amount and currency from "%s"', (snippet, amount, currency) => {
       const result = parseEmail({
         messageId: 'cur-1',
@@ -165,7 +168,7 @@ describe('emailParser', () => {
       expect(result.vendorName).toBeNull();
       expect(result.extractedData.amount).toBeNull();
       expect(result.extractedData.transactionTypes).toEqual(['unknown']);
-      expect(Number.isFinite(result.extractedData.renewalDate.getTime())).toBe(true);
+      expect(result.extractedData.renewalDate).toBeNull();
     });
 
     it.each([
