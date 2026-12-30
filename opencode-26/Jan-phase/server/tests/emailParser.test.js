@@ -9,6 +9,22 @@ import {
 
 describe('emailParser', () => {
   describe('parseEmail', () => {
+    it.each(['$12.345', 'GBP 1,23,45', '₹1,999.999', '€7..5'])(
+      'does not turn malformed price %s into a smaller charge',
+      price => {
+        expect(parseEmail({ body: price }).extractedData).toMatchObject({
+          amount: null, currency: null,
+        });
+      },
+    );
+
+    it('skips a malformed price and keeps the next valid charge with punctuation', () => {
+      const result = parseEmail({ body: 'Correction $4.567, charged $12.50. Billed annually.' });
+      expect(result.extractedData).toMatchObject({
+        amount: 12.5, currency: 'USD', billingCycle: 'yearly',
+      });
+    });
+
     it('extracts full subscription metadata from a valid billing email', () => {
       const result = parseEmail({
         messageId: 'msg-101',
@@ -297,5 +313,33 @@ describe('emailParser', () => {
         'cancelled',
       ]);
     });
+  });
+});
+
+const extract = (snippet) =>
+  parseEmail({ sender: 'billing@spotify.com', subject: 'Spotify receipt', snippet }).extractedData;
+
+describe('multiple amounts', () => {
+  it.each([
+    ['You saved $20.00! Total charged: $79.99', 79.99],
+    ['Get $5 off. You paid $15.00', 15],
+    ['$0.00 today, then $15.99 per month', 15.99],
+    ['Plan price $12.00. Total charged: $14.16', 14.16],
+  ])('picks the real charge in "%s"', (snippet, amount) => {
+    expect(extract(snippet).amount).toBe(amount);
+  });
+
+  it('returns no amount when the only figure is a discount', () => {
+    expect(extract('You saved $20.00 this year').amount).toBeNull();
+  });
+});
+
+describe('grouped number formats', () => {
+  it.each([
+    ['Charged ₹1,49,900', 149900, 'INR'],
+    ['Charged €1.299,00', 1299, 'EUR'],
+    ['Charged $1,299', 1299, 'USD'],
+  ])('reads "%s"', (snippet, amount, currency) => {
+    expect(extract(snippet)).toMatchObject({ amount, currency });
   });
 });
