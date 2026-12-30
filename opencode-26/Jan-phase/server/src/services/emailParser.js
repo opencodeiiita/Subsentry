@@ -9,9 +9,9 @@ import { calculateConfidence } from './confidenceScorer.js';
 const MAX_PARSED_AMOUNT = 1_000_000;
 
 const BILLING_PATTERNS = {
-    monthly: /\bmonthly\b|per\s*month|\/\s*(?:month|mo)\b|each\s*month|every\s*month/i,
-    yearly: /\byearly\b|\bannual(?:ly)?\b|per\s*year|\/\s*(?:year|yr)\b|each\s*year|every\s*year/i,
-    weekly: /\bweekly\b|per\s*week|\/\s*(?:week|wk)\b|each\s*week|every\s*week/i,
+    monthly: /\bmonthly\b|\bper\s*month\b|\/\s*(?:month|mo)\b|\beach\s*month\b|\bevery\s*month\b/i,
+    yearly: /\byearly\b|\bannual(?:ly)?\b|\bper\s*year\b|\/\s*(?:year|yr)\b|\beach\s*year\b|\bevery\s*year\b/i,
+    weekly: /\bweekly\b|\bper\s*week\b|\/\s*(?:week|wk)\b|\beach\s*week\b|\bevery\s*week\b/i,
 };
 
 const TRANSACTION_PATTERNS = {
@@ -27,18 +27,18 @@ const TRANSACTION_PATTERNS = {
 const NUM_PATTERN = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?!\\d|[.,]+\\d)';
 
 const AMOUNT_RULES = [
-    { currency: 'USD', pattern: new RegExp(`(?<!-)(?:US\\s*)?\\$\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
-    { currency: 'USD', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:USD|dollars?)\\b`, 'i') },
-    { currency: 'USD', pattern: new RegExp(`\\bUSD\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
-    { currency: 'INR', pattern: new RegExp(`(?<!-)(?:₹|Rs\\.?)\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
-    { currency: 'INR', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:INR|rupees?)\\b`, 'i') },
-    { currency: 'INR', pattern: new RegExp(`\\bINR\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
-    { currency: 'EUR', pattern: new RegExp(`(?<!-)€\\s*(?<![\\d-])${NUM_PATTERN}`) },
-    { currency: 'EUR', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:EUR|euros?)\\b`, 'i') },
-    { currency: 'EUR', pattern: new RegExp(`\\bEUR\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
-    { currency: 'GBP', pattern: new RegExp(`(?<!-)£\\s*(?<![\\d-])${NUM_PATTERN}`) },
-    { currency: 'GBP', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:GBP|pounds?)\\b`, 'i') },
-    { currency: 'GBP', pattern: new RegExp(`\\bGBP\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
+    { currency: 'USD', pattern: new RegExp(`(?<![A-Za-z-\\u2212])(?:US\\s*)?\\$\\s*(?<![\\d-\\u2212])${NUM_PATTERN}`, 'i') },
+    { currency: 'USD', pattern: new RegExp(`(?<![\\d.,-\\u2212])${NUM_PATTERN}\\s*(?:USD|dollars?)\\b`, 'i') },
+    { currency: 'USD', pattern: new RegExp(`\\bUSD\\s*(?<![\\d.,-\\u2212])${NUM_PATTERN}`, 'i') },
+    { currency: 'INR', pattern: new RegExp(`(?<![-\\u2212])(?:₹|\\bRs\\.?)\\s*(?<![\\d-\\u2212])${NUM_PATTERN}`, 'i') },
+    { currency: 'INR', pattern: new RegExp(`(?<![\\d.,-\\u2212])${NUM_PATTERN}\\s*(?:INR|rupees?)\\b`, 'i') },
+    { currency: 'INR', pattern: new RegExp(`\\bINR\\s*(?<![\\d.,-\\u2212])${NUM_PATTERN}`, 'i') },
+    { currency: 'EUR', pattern: new RegExp(`(?<![-\\u2212])€\\s*(?<![\\d-\\u2212])${NUM_PATTERN}`) },
+    { currency: 'EUR', pattern: new RegExp(`(?<![\\d.,-\\u2212])${NUM_PATTERN}\\s*(?:EUR|euros?)\\b`, 'i') },
+    { currency: 'EUR', pattern: new RegExp(`\\bEUR\\s*(?<![\\d.,-\\u2212])${NUM_PATTERN}`, 'i') },
+    { currency: 'GBP', pattern: new RegExp(`(?<![-\\u2212])£\\s*(?<![\\d-\\u2212])${NUM_PATTERN}`) },
+    { currency: 'GBP', pattern: new RegExp(`(?<![\\d.,-\\u2212])${NUM_PATTERN}\\s*(?:GBP|pounds?)\\b`, 'i') },
+    { currency: 'GBP', pattern: new RegExp(`\\bGBP\\s*(?<![\\d.,-\\u2212])${NUM_PATTERN}`, 'i') },
 ];
 
 const toCleanText = (value) => {
@@ -121,12 +121,15 @@ const extractAmount = (text = '') => {
     if (!cleanText) return null;
 
     for (const { currency, pattern } of AMOUNT_RULES) {
-        const match = cleanText.match(pattern);
-        if (!match) continue;
-
-        const amount = parseNumericAmount(match[1]);
-        if (amount !== null) {
-            return { amount, currency };
+        const globalPattern = new RegExp(
+            pattern.source,
+            pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`,
+        );
+        for (const match of cleanText.matchAll(globalPattern)) {
+            const amount = parseNumericAmount(match[1]);
+            if (amount !== null) {
+                return { amount, currency };
+            }
         }
     }
     return null;
@@ -237,7 +240,7 @@ export const parseAndGroupByService = (emails = []) => {
         if (!email || !email.parsed || !email.vendorName || email.confidenceScore < 30) continue;
 
         const key = email.vendorName;
-        if (key === '__proto__' || key === 'constructor' || key === 'toString') continue;
+        if (key === '__proto__' || Object.prototype.hasOwnProperty.call(Object.prototype, key)) continue;
 
         if (!Object.prototype.hasOwnProperty.call(grouped, key)) {
             grouped[key] = [];

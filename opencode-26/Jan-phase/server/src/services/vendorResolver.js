@@ -68,30 +68,50 @@ const HTML_ENTITIES = {
     '&lt;': '<',
     '&gt;': '>',
     '&quot;': '"',
+    '&#34;': '"',
     '&#39;': "'",
+    '&#x27;': "'",
     '&apos;': "'",
+    '&#60;': '<',
+    '&#62;': '>',
     '&nbsp;': ' ',
+    '&#160;': ' ',
 };
+
+const ENCODED_WORD_SOURCE = '=\\?(UTF-8|ISO-8859-1|US-ASCII)\\?([BQ])\\?([^?]+)\\?=';
 
 const decodeEncodedWords = (text) => {
     // RFC 2047 ignores folding whitespace between adjacent encoded words.
-    const unfolded = text.replace(/(=\?UTF-8\?[BQ]\?[^?]+\?=)[ \t\r\n]+(?==\?UTF-8\?[BQ]\?[^?]+\?=)/gi, '$1');
-    return unfolded.replace(/=\?UTF-8\?([BQ])\?([^?]+)\?=/gi, (full, encoding, payload) => {
+    const unfolded = text.replace(
+        new RegExp(`(${ENCODED_WORD_SOURCE})[ \\t\\r\\n]+(?=${ENCODED_WORD_SOURCE})`, 'gi'),
+        '$1',
+    );
+    return unfolded.replace(new RegExp(ENCODED_WORD_SOURCE, 'gi'), (full, charset, encoding, payload) => {
         try {
+            let buffer;
             if (encoding.toUpperCase() === 'B') {
-                return Buffer.from(payload, 'base64').toString('utf8');
-            }
-            const withSpaces = payload.replace(/_/g, ' ');
-            const bytes = [];
-            for (let i = 0; i < withSpaces.length; i++) {
-                if (withSpaces[i] === '=' && /^[0-9A-F]{2}$/i.test(withSpaces.slice(i + 1, i + 3))) {
-                    bytes.push(parseInt(withSpaces.slice(i + 1, i + 3), 16));
-                    i += 2;
-                } else {
-                    bytes.push(withSpaces.charCodeAt(i));
+                buffer = Buffer.from(payload, 'base64');
+            } else {
+                const withSpaces = payload.replace(/_/g, ' ');
+                const bytes = [];
+                for (let i = 0; i < withSpaces.length; i++) {
+                    if (withSpaces[i] === '=' && /^[0-9A-F]{2}$/i.test(withSpaces.slice(i + 1, i + 3))) {
+                        bytes.push(parseInt(withSpaces.slice(i + 1, i + 3), 16));
+                        i += 2;
+                    } else {
+                        bytes.push(withSpaces.charCodeAt(i));
+                    }
                 }
+                buffer = Buffer.from(bytes);
             }
-            return Buffer.from(bytes).toString('utf8');
+            const normalizedCharset = charset.toUpperCase();
+            if (normalizedCharset === 'ISO-8859-1') {
+                return buffer.toString('latin1');
+            }
+            if (normalizedCharset === 'US-ASCII') {
+                return buffer.toString('ascii');
+            }
+            return buffer.toString('utf8');
         } catch {
             return full;
         }
@@ -101,7 +121,7 @@ const decodeEncodedWords = (text) => {
 const normalizeText = (value) => {
     if (typeof value !== 'string') return '';
     const decoded = decodeEncodedWords(value)
-        .replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/gi, (entity) => HTML_ENTITIES[entity.toLowerCase()] || entity);
+        .replace(/&(amp|lt|gt|quot|apos|nbsp|#34|#39|#x27|#60|#62|#160);/gi, (entity) => HTML_ENTITIES[entity.toLowerCase()] || entity);
     return decoded
         .replace(/[\u200B-\u200D\uFEFF]/g, '')
         .replace(/\s+/g, ' ')
@@ -175,9 +195,12 @@ export const resolveVendor = (senderName = '', senderEmail = '', subject = '') =
 
     // Fallback to sender display name when domain is missing or generic
     if (!potentialName && cleanName) {
-        const displayName = cleanName.split(/[<@(]/)[0].replace(/['"]/g, '').trim();
-        if (displayName && !GENERIC_LOCAL_PARTS.has(displayName.toLowerCase())) {
-            potentialName = displayName;
+        const isBareEmail = /^[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}\.?$/i.test(cleanName.replace(/['"]/g, '').trim());
+        if (!isBareEmail) {
+            const displayName = cleanName.split(/[<@(]/)[0].replace(/['"]/g, '').trim();
+            if (displayName && !GENERIC_LOCAL_PARTS.has(displayName.toLowerCase())) {
+                potentialName = displayName;
+            }
         }
     }
 

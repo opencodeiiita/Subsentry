@@ -94,6 +94,14 @@ describe('resolveVendor', () => {
     it('returns null when only a generic no-reply address is present', () => {
       expect(resolveVendor('no-reply@gmail.com', 'no-reply@gmail.com', 'Receipt')).toBeNull();
     });
+
+    it.each([
+      ['support@gmail.com', 'support@gmail.com'],
+      ['billing@outlook.com', 'billing@outlook.com'],
+      ['john.doe@yahoo.com', 'john.doe@yahoo.com'],
+    ])('does not leak local-part of bare generic email %s as a vendor name', (senderName, senderEmail) => {
+      expect(resolveVendor(senderName, senderEmail, 'Receipt')).toBeNull();
+    });
   });
 
   describe('whitespace and encoding edge cases', () => {
@@ -125,6 +133,25 @@ describe('resolveVendor', () => {
       expect(resolveVendor('Support', 'billing@custom.example', qpSubject).name).toBe('Spotify');
       expect(resolveVendor(b64Name, 'help@custom.example', 'Invoice').name).toBe('Netflix');
       expect(resolveVendor('Netflix&#39;s Billing &amp; Support', 'info@example.com', 'Plan').name).toBe('Netflix');
+    });
+
+    it('decodes ISO-8859-1 and US-ASCII RFC 2047 encoded words and hex apostrophe entities', () => {
+      expect(resolveVendor('=?ISO-8859-1?Q?Netflix?=', '', 'Receipt')).toMatchObject({
+        name: 'Netflix',
+        method: 'REGEX_MATCH',
+        confidence: 1.0,
+      });
+      expect(resolveVendor('=?US-ASCII?Q?Spotify_Billing?=', '', 'Invoice')).toMatchObject({
+        name: 'Spotify',
+        method: 'REGEX_MATCH',
+        confidence: 1.0,
+      });
+      expect(resolveVendor('=?ISO-8859-1?Q?Caf=E9_Club?=', '', 'Membership')?.name).toBe('Café Club');
+      expect(resolveVendor('Netflix&#x27;s&#160;Team', 'help@custom.example', 'Invoice')).toMatchObject({
+        name: 'Netflix',
+        method: 'REGEX_MATCH',
+        confidence: 1.0,
+      });
     });
   });
 

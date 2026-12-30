@@ -25,6 +25,84 @@ describe('emailParser', () => {
       });
     });
 
+    it('skips an out-of-range amount and still extracts a later valid amount in the same currency', () => {
+      const result = parseEmail({
+        messageId: 'range-1',
+        sender: 'billing@netflix.com',
+        subject: 'Netflix billing notice',
+        snippet: 'Account spending limit $2,000,000. Monthly charge $15.99.',
+      });
+      expect(result.extractedData).toMatchObject({
+        amount: 15.99,
+        currency: 'USD',
+        billingCycle: 'monthly',
+      });
+    });
+
+    it.each([
+      ['Your account has 2 orders 500 points awarded'],
+      ['Active users 120 this cycle'],
+      ['Support hours 24 available'],
+      ['Save dollars 20 off your next renewal'],
+    ])('does not treat words ending in "rs" as INR in "%s"', (snippet) => {
+      const result = parseEmail({
+        messageId: 'rs-false-1',
+        sender: 'billing@example.com',
+        subject: 'Account summary',
+        snippet,
+      });
+      expect(result.extractedData.amount).toBeNull();
+      expect(result.extractedData.currency).toBeNull();
+    });
+
+    it.each([
+      ['Charged C$15.99 for Pro'],
+      ['Total CA$19.99 billed'],
+      ['Renewal A$12.00 processed'],
+      ['Charged AU$12.00 today'],
+      ['Payment NZ$9.99 received'],
+      ['Total S$14.50 monthly'],
+      ['Charged HK$78.00 monthly'],
+      ['Bonus PLUS$10 credit'],
+    ])('does not misclassify non-USD dollar prefix or word-embedded US$ in "%s"', (snippet) => {
+      const result = parseEmail({
+        messageId: 'usd-prefix-1',
+        sender: 'billing@example.com',
+        subject: 'Billing update',
+        snippet,
+      });
+      expect(result.extractedData.amount).toBeNull();
+      expect(result.extractedData.currency).toBeNull();
+    });
+
+    it('still parses USD amount after words ending in "s" when separated by whitespace', () => {
+      const result = parseEmail({
+        messageId: 'usd-space-1',
+        sender: 'noreply@tm.openai.com',
+        subject: 'ChatGPT Plus $20/mo receipt',
+      });
+      expect(result.extractedData).toMatchObject({
+        amount: 20,
+        currency: 'USD',
+        billingCycle: 'monthly',
+      });
+    });
+
+    it.each([
+      ['Refund processed: \u2212$15.99'],
+      ['Credit adjustment \u221215.99 USD'],
+      ['Reversal: \u2212\u20B9499'],
+    ])('ignores Unicode minus negative amounts in "%s"', (snippet) => {
+      const result = parseEmail({
+        messageId: 'uminus-1',
+        sender: 'billing@netflix.com',
+        subject: 'Account credit',
+        snippet,
+      });
+      expect(result.extractedData.amount).toBeNull();
+      expect(result.extractedData.currency).toBeNull();
+    });
+
     it('extracts full subscription metadata from a valid billing email', () => {
       const result = parseEmail({
         messageId: 'msg-101',
@@ -154,6 +232,20 @@ describe('emailParser', () => {
       expect(result.signals).not.toContain('Detected billing cycle: monthly');
     });
 
+    it.each([
+      ['Super month sale ends soon'],
+      ['Helper week recap'],
+      ['Developer year conference pass'],
+    ])('does not match billing cycle keywords embedded inside words for "%s"', (snippet) => {
+      const result = parseEmail({
+        messageId: 'cyc-word-1',
+        sender: 'billing@figma.com',
+        subject: 'Figma update',
+        snippet,
+      });
+      expect(result.signals.some((signal) => signal.startsWith('Detected billing cycle:'))).toBe(false);
+    });
+
     it('uses email.body when snippet is missing', () => {
       const result = parseEmail({
         messageId: 'body-1',
@@ -281,23 +373,38 @@ describe('emailParser', () => {
       }
     );
 
-    it('guards against Object.prototype key collisions like "toString" or "constructor"', () => {
-      expect(() =>
-        parseAndGroupByService([
-          {
-            messageId: 'proto-1',
-            sender: 'toString <toString@gmail.com>',
-            subject: 'Monthly subscription invoice $20.00',
-            snippet: 'Paid $20.00 monthly',
-          },
-          {
-            messageId: 'proto-2',
-            sender: 'constructor <constructor@gmail.com>',
-            subject: 'Monthly subscription invoice $20.00',
-            snippet: 'Paid $20.00 monthly',
-          },
-        ])
-      ).not.toThrow();
+    it('guards against Object.prototype key collisions like "toString", "constructor", "valueOf", or "hasOwnProperty"', () => {
+      const grouped = parseAndGroupByService([
+        {
+          messageId: 'proto-1',
+          sender: 'toString <toString@gmail.com>',
+          subject: 'Monthly subscription invoice $20.00',
+          snippet: 'Paid $20.00 monthly',
+        },
+        {
+          messageId: 'proto-2',
+          sender: 'constructor <constructor@gmail.com>',
+          subject: 'Monthly subscription invoice $20.00',
+          snippet: 'Paid $20.00 monthly',
+        },
+        {
+          messageId: 'proto-3',
+          sender: 'valueOf <valueOf@gmail.com>',
+          subject: 'Monthly subscription invoice $20.00',
+          snippet: 'Paid $20.00 monthly',
+        },
+        {
+          messageId: 'proto-4',
+          sender: 'hasOwnProperty <hasOwnProperty@gmail.com>',
+          subject: 'Monthly subscription invoice $20.00',
+          snippet: 'Paid $20.00 monthly',
+        },
+      ]);
+
+      expect(Object.prototype.hasOwnProperty.call(grouped, 'toString')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(grouped, 'constructor')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(grouped, 'valueOf')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(grouped, 'hasOwnProperty')).toBe(false);
     });
   });
 
