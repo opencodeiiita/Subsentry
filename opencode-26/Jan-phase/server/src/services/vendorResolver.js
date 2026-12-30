@@ -74,7 +74,9 @@ const HTML_ENTITIES = {
 };
 
 const decodeEncodedWords = (text) => {
-    return text.replace(/=\?UTF-8\?([BQ])\?([^?]+)\?=/gi, (full, encoding, payload) => {
+    // RFC 2047 ignores folding whitespace between adjacent encoded words.
+    const unfolded = text.replace(/(=\?UTF-8\?[BQ]\?[^?]+\?=)[ \t\r\n]+(?==\?UTF-8\?[BQ]\?[^?]+\?=)/gi, '$1');
+    return unfolded.replace(/=\?UTF-8\?([BQ])\?([^?]+)\?=/gi, (full, encoding, payload) => {
         try {
             if (encoding.toUpperCase() === 'B') {
                 return Buffer.from(payload, 'base64').toString('utf8');

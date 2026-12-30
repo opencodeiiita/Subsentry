@@ -9,6 +9,22 @@ import {
 
 describe('emailParser', () => {
   describe('parseEmail', () => {
+    it.each(['$12.345', 'GBP 1,23,45', '₹1,999.999', '€7..5'])(
+      'does not turn malformed price %s into a smaller charge',
+      price => {
+        expect(parseEmail({ body: price }).extractedData).toMatchObject({
+          amount: null, currency: null,
+        });
+      },
+    );
+
+    it('skips a malformed price and keeps the next valid charge with punctuation', () => {
+      const result = parseEmail({ body: 'Correction $4.567, charged $12.50. Billed annually.' });
+      expect(result.extractedData).toMatchObject({
+        amount: 12.5, currency: 'USD', billingCycle: 'yearly',
+      });
+    });
+
     it('extracts full subscription metadata from a valid billing email', () => {
       const result = parseEmail({
         messageId: 'msg-101',
