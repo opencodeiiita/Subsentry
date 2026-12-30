@@ -153,6 +153,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/25cs065-ux.png?size=80" width="48" alt="25cs065-ux avatar"> | **Khushi Patel** | Second-year B.Tech CSE student at CHARUSAT, passionate about AI, software development, problem-solving, and building real-world projects. Exploring open source and always eager to learn new technologies. | [@25cs065-ux](https://github.com/25cs065-ux) |
 | <img src="https://github.com/iit2025187-crypto.png?size=80" width="48" alt="iit2025187-crypto avatar"> | **Bhaskar Sarate** | Second-year IT student at IIITA, learning machine learning. | [@iit2025187-crypto](https://github.com/iit2025187-crypto) |
 | <img src="https://github.com/sumitjp07.png?size=80" width="48" alt="sumitjp07 avatar"> | **Sumit Patil** | B.Tech student and full-stack dev contributing to OpenCode'26. | [@sumitjp07](https://github.com/sumitjp07) |
+| <img src="https://github.com/sai4794.png?size=80" width="48" alt="sai4794 avatar"> | **Thota Sai Teja** | Final-year B.Tech CSE (AI & ML) student at Nalla Malla Reddy Engineering College; interested in AI/ML, LLM agents, and backend systems. | [@sai4794](https://github.com/sai4794) |
 ---
 
 ## 🧩 Notes
