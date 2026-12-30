@@ -41,7 +41,7 @@ const AMOUNT_RULES = [
     { currency: 'USD', pattern: new RegExp(`(?<!-)(?:US\\s*)?\\$\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
     { currency: 'USD', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:USD|dollars?)\\b`, 'i') },
     { currency: 'USD', pattern: new RegExp(`\\bUSD\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
-    { currency: 'INR', pattern: new RegExp(`(?<!-)(?:₹|Rs\\.?)\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
+    { currency: 'INR', pattern: new RegExp(`(?<!-)(?:₹|\\bRs\\.?)\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
     { currency: 'INR', pattern: new RegExp(`(?<![\\d.,-])${NUM_PATTERN}\\s*(?:INR|rupees?)\\b`, 'i') },
     { currency: 'INR', pattern: new RegExp(`\\bINR\\s*(?<![\\d.,-])${NUM_PATTERN}`, 'i') },
     { currency: 'EUR', pattern: new RegExp(`(?<!-)€\\s*(?<![\\d-])${NUM_PATTERN}`) },
