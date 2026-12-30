@@ -11,6 +11,7 @@ This project exists because of your time, effort, and curiosity.
 | <img src="https://github.com/SiddheshCodes4554.png?size=80" width="48" alt="SiddheshCodes4554 avatar"> | **Siddhesh Gawade** | 2nd-year student at Ajeenkya DY Patil University who loves building web apps, AI tools, and robotics projects. | [@SiddheshCodes4554](https://github.com/SiddheshCodes4554) |
 | <img src="https://github.com/winbycode-git.png?size=80" width="48" alt="winbycode-git avatar"> | **Jay katariya** | 1st year student at IIITA | [@winbycode-git](https://github.com/winbycode-git) |
 | <img src="https://github.com/Chirag-2510.png?size=80" width="48" alt="Chirag-2510 avatar"> | **Chirag K Viramgama** | Second-year B.Tech student at IIIT Allahabad, interested in C++, full-stack development, competitive programming and open-source contributions. | [@Chirag-2510](https://github.com/Chirag-2510) |
+| <img src="https://github.com/sanvichavan115-png.png?size=80" width="48" alt="sanvichavan115-png avatar"> | **Sanvi Sanjeev Chavan** | Second-year B.Tech AI & ML student at Universal AI University, exploring machine learning, web development, and open-source contributions. | [@sanvichavan115-png](https://github.com/sanvichavan115-png) |
 ---
 
 ## ➕ How to add yourself (append at the end)
