@@ -343,3 +343,21 @@ describe('grouped number formats', () => {
     expect(extract(snippet)).toMatchObject({ amount, currency });
   });
 });
+
+describe('INR Rs word-boundary guard', () => {
+  it.each([
+    'Your subscription covers 12 months',
+    'Includes 30 days of access for orders 19.99',
+    'Valid for 2 years of membership',
+  ])('does not misread words ending in "rs" as INR in "%s"', (snippet) => {
+    expect(extract(snippet)).toMatchObject({ amount: null, currency: null });
+  });
+
+  it.each([
+    ['Paid Rs. 499 for Spotify', 499],
+    ['Charged Rs 1,299.00 monthly', 1299],
+    ['Billing: ₹199/mo', 199],
+  ])('still parses valid INR amounts in "%s"', (snippet, amount) => {
+    expect(extract(snippet)).toMatchObject({ amount, currency: 'INR' });
+  });
+});
