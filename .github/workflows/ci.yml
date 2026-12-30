@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: opencode-26/week1/server
+        working-directory: opencode-26/Jan-phase/server
 
     steps:
       - name: Checkout repository
@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: opencode-26/week1/client
+        working-directory: opencode-26/Jan-phase/client
 
     steps:
       - name: Checkout repository
