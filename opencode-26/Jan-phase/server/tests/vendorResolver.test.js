@@ -97,6 +97,18 @@ describe('resolveVendor', () => {
   });
 
   describe('whitespace and encoding edge cases', () => {
+    it('joins adjacent encoded words across a folded sender header', () => {
+      const sender = '=?UTF-8?Q?Net?=\r\n\t=?UTF-8?B?ZmxpeA==?=';
+      expect(resolveVendor(sender, null, undefined)).toMatchObject({
+        name: 'Netflix', method: 'REGEX_MATCH', confidence: 1,
+      });
+    });
+
+    it('keeps intentional spaces inside encoded words', () => {
+      const sender = '=?UTF-8?Q?Quartz_?= =?UTF-8?Q?Labs?=';
+      expect(resolveVendor(sender)?.name).toBe('Quartz Labs');
+    });
+
     it('normalizes extra whitespace and zero-width characters', () => {
       expect(resolveVendor('  Net\u200Bflix \n\t Billing  ', 'info@netflix.com', 'Receipt')).toEqual({
         name: 'Netflix',

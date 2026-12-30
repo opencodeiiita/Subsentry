@@ -24,12 +24,13 @@ const TRANSACTION_PATTERNS = {
 };
 
 // Order matters: the grouped formats must be tried before the plain number.
+// Reject partial prices while allowing sentence punctuation after the amount.
 const NUM_PATTERN = '(' + [
     '\\d{1,2}(?:,\\d{2})+,\\d{3}(?:\\.\\d{1,2})?', // Indian: 1,49,900.00
     '\\d{1,3}(?:\\.\\d{3})+,\\d{1,2}', // European: 1.299,00
     '\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?', // US: 1,299.99
     '\\d+(?:[.,]\\d{1,2})?',
-].join('|') + ')';
+].join('|') + ')(?!\\d|[.,]+\\d)';
 
 // Words that mark an amount as a saving rather than a charge, or as the real charge.
 const DISCOUNT_BEFORE = /\b(?:save[ds]?|discount(?: of)?|cashback(?: of)?)\b[^.!?\d]{0,12}$/i;
