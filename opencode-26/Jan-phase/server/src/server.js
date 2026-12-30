@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { validateEncryptionConfig } from './config/gmail.config.js';
+import { validateClerkAuthConfig } from './middleware/attachUser.js';
 
 const PORT = process.env.PORT || 5000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -33,6 +34,7 @@ export const validateStartupConfig = () => {
   }
 
   validateEncryptionConfig();
+  validateClerkAuthConfig();
 };
 
 function closeHttpServer(server) {

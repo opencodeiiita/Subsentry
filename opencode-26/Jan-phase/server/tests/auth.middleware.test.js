@@ -4,7 +4,11 @@ import request from 'supertest';
 import app from '../src/app.js';
 import crypto from 'node:crypto';
 import express from 'express';
-import attachUser from '../src/middleware/attachUser.js';
+import attachUser, {
+  parseAuthorizedParties,
+  parseClerkIssuer,
+  validateClerkAuthConfig,
+} from '../src/middleware/attachUser.js';
 import requireAuth from '../src/middleware/requireAuth.js';
 
 function base64Url(input) {
@@ -214,6 +218,7 @@ describe('attachUser + requireAuth real Clerk RS256 verification', () => {
   const originalJwtKey = process.env.CLERK_JWT_KEY;
   const originalSecretKey = process.env.CLERK_SECRET_KEY;
   const originalAzp = process.env.CLERK_AUTHORIZED_PARTIES;
+  const originalIssuer = process.env.CLERK_ISSUER;
   const originalSkew = process.env.CLERK_CLOCK_SKEW_MS;
 
   afterEach(() => {
@@ -223,6 +228,8 @@ describe('attachUser + requireAuth real Clerk RS256 verification', () => {
     else process.env.CLERK_SECRET_KEY = originalSecretKey;
     if (originalAzp === undefined) delete process.env.CLERK_AUTHORIZED_PARTIES;
     else process.env.CLERK_AUTHORIZED_PARTIES = originalAzp;
+    if (originalIssuer === undefined) delete process.env.CLERK_ISSUER;
+    else process.env.CLERK_ISSUER = originalIssuer;
     if (originalSkew === undefined) delete process.env.CLERK_CLOCK_SKEW_MS;
     else process.env.CLERK_CLOCK_SKEW_MS = originalSkew;
   });
@@ -334,6 +341,15 @@ describe('attachUser + requireAuth real Clerk RS256 verification', () => {
   });
 
   it('rejects unauthenticated and forged requests on analytics and alerts routes on app', async () => {
+    const { publicKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    process.env.CLERK_JWT_KEY = publicKey;
+    delete process.env.CLERK_SECRET_KEY;
+    process.env.CLERK_AUTHORIZED_PARTIES = 'http://localhost:3000';
+
     for (const path of ['/api/subscriptions', '/api/analytics/overview', '/api/alerts/rules']) {
       const noAuthRes = await request(app).get(path).set('x-user-id', 'user_alice');
       expect(noAuthRes.status).toBe(401);
@@ -346,5 +362,95 @@ describe('attachUser + requireAuth real Clerk RS256 verification', () => {
       expect(badBearerRes.status).toBe(401);
       expect(badBearerRes.body.error.code).toBe('INVALID_TOKEN');
     }
+  });
+
+  it('fails closed when CLERK_AUTHORIZED_PARTIES is missing/empty and rejects wrong azp or iss', async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+
+    process.env.CLERK_JWT_KEY = publicKey;
+    delete process.env.CLERK_SECRET_KEY;
+    process.env.CLERK_AUTHORIZED_PARTIES = 'http://localhost:3000, https://subsentry.app/';
+    process.env.CLERK_ISSUER = 'https://clerk.example.com/';
+
+    expect(parseAuthorizedParties()).toEqual(['http://localhost:3000', 'https://subsentry.app']);
+    expect(parseClerkIssuer()).toBe('https://clerk.example.com');
+    expect(validateClerkAuthConfig()).toEqual({
+      authorizedParties: ['http://localhost:3000', 'https://subsentry.app'],
+      issuer: 'https://clerk.example.com',
+    });
+
+    const testApp = express();
+    testApp.use(attachUser);
+    testApp.get('/protected', requireAuth, (req, res) => {
+      res.status(200).json({ userId: req.user.id });
+    });
+
+    const now = Math.floor(Date.now() / 1000);
+    const validToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://clerk.example.com',
+        azp: 'https://subsentry.app',
+        iat: now - 10,
+        exp: now + 300,
+      },
+      privateKey,
+    );
+    const wrongAzpToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://clerk.example.com',
+        azp: 'https://evil.example.com',
+        iat: now - 10,
+        exp: now + 300,
+      },
+      privateKey,
+    );
+    const wrongIssToken = createRs256Jwt(
+      {
+        sub: 'user_alice',
+        iss: 'https://untrusted-issuer.example.com',
+        azp: 'https://subsentry.app',
+        iat: now - 10,
+        exp: now + 300,
+      },
+      privateKey,
+    );
+
+    const okRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${validToken}`);
+    expect(okRes.status).toBe(200);
+    expect(okRes.body).toEqual({ userId: 'user_alice' });
+
+    const badAzpRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${wrongAzpToken}`);
+    expect(badAzpRes.status).toBe(401);
+    expect(badAzpRes.body.error.code).toBe('INVALID_TOKEN');
+
+    const badIssRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${wrongIssToken}`);
+    expect(badIssRes.status).toBe(401);
+    expect(badIssRes.body.error.code).toBe('INVALID_TOKEN_ISSUER');
+
+    // Missing CLERK_AUTHORIZED_PARTIES must fail closed at both startup validation and middleware.
+    delete process.env.CLERK_AUTHORIZED_PARTIES;
+    expect(() => validateClerkAuthConfig()).toThrow(/CLERK_AUTHORIZED_PARTIES/);
+
+    const missingAzpRes = await request(testApp)
+      .get('/protected')
+      .set('Authorization', `Bearer ${validToken}`);
+    expect(missingAzpRes.status).toBe(401);
+    expect(missingAzpRes.body.error.code).toBe('AUTH_CONFIG_ERROR');
+
+    // Malformed origin must be rejected by startup validation.
+    process.env.CLERK_AUTHORIZED_PARTIES = 'https://*.example.com';
+    expect(() => validateClerkAuthConfig()).toThrow(/Invalid authorized party origin/);
   });
 });

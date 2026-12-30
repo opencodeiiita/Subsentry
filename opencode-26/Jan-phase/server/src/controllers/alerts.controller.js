@@ -40,8 +40,14 @@ export const updateRules = async (req, res) => {
         const { daysBefore, channels, enabled } = req.body;
 
         // Validation
-        if (daysBefore && (daysBefore < 1 || daysBefore > 30)) {
-            return res.status(400).json({ message: 'daysBefore must be between 1 and 30' });
+        if (daysBefore !== undefined && (!Number.isInteger(daysBefore) || daysBefore < 1 || daysBefore > 30)) {
+            return res.status(400).json({ message: 'daysBefore must be an integer between 1 and 30' });
+        }
+        if (channels !== undefined && (!Array.isArray(channels) || channels.some((c) => typeof c !== 'string'))) {
+            return res.status(400).json({ message: 'channels must be an array of strings' });
+        }
+        if (enabled !== undefined && typeof enabled !== 'boolean') {
+            return res.status(400).json({ message: 'enabled must be a boolean' });
         }
 
         const rules = await AlertRule.findOneAndUpdate(
