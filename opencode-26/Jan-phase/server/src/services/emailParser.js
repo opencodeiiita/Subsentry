@@ -23,7 +23,8 @@ const TRANSACTION_PATTERNS = {
     cancelled: /\bcancel\b|\bcancelled\b|\bcanceled\b/i,
 };
 
-const NUM_PATTERN = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)';
+// Reject partial prices while allowing sentence punctuation after the amount.
+const NUM_PATTERN = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?!\\d|[.,]+\\d)';
 
 const AMOUNT_RULES = [
     { currency: 'USD', pattern: new RegExp(`(?<!-)(?:US\\s*)?\\$\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
