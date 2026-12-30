@@ -5,6 +5,26 @@ const isProduction = () => process.env.NODE_ENV === 'production';
 const send = (res, status, code, message, extra) =>
   res.status(status).json({ success: false, error: { code, message, ...extra } });
 
+const logServerError = (req, status, err) => {
+  const error = {
+    name: err?.name || 'Error',
+    message: err?.message || 'Internal server error',
+  };
+  if (!isProduction() && err?.stack) error.stack = err.stack;
+
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      msg: 'request failed',
+      requestId: req.id || null,
+      method: req.method,
+      path: req.route?.path || req.path,
+      statusCode: status,
+      error,
+    })
+  );
+};
+
 /** Unknown routes get JSON instead of Express's default HTML page. */
 export const notFoundHandler = (req, res) => {
   send(res, 404, 'NOT_FOUND', `Route ${req.method} ${req.path} not found.`);
@@ -46,7 +66,7 @@ export const errorHandler = (err, req, res, _next) => {
   const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
 
   if (status >= 500) {
-    console.error(`[${req.method} ${req.originalUrl}]`, err);
+    logServerError(req, status, err);
   }
 
   // Client errors keep their message; server errors hide internals in production.

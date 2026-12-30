@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
+import mongoose from 'mongoose';
 import subscriptionRoutes from './routes/subscription.routes.js';
 import gmailRoutes from './routes/gmail.routes.js';
 import analyticsRoutes from './routes/analytics.routes.js';
@@ -31,8 +33,49 @@ const corsOptions = {
     return callback(new Error('Not allowed by CORS'));
   },
   credentials: true,
-  exposedHeaders: ['Retry-After'],
+  exposedHeaders: ['Retry-After', 'X-Request-Id'],
 };
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** Accept a safe caller-supplied request id, otherwise generate a fresh one. */
+export function resolveRequestId(incomingId) {
+  if (typeof incomingId === 'string') {
+    const candidate = incomingId.trim();
+    if (REQUEST_ID_PATTERN.test(candidate)) return candidate;
+  }
+  return randomUUID();
+}
+
+/**
+ * Attach an X-Request-Id to every request/response and emit one structured
+ * JSON log line per completed request. Never log headers, bodies or query
+ * strings, because they can contain tokens or personal data.
+ */
+export function requestContext(req, res, next) {
+  const requestId = resolveRequestId(req.get('x-request-id'));
+  req.id = requestId;
+  res.locals.requestId = requestId;
+  res.setHeader('X-Request-Id', requestId);
+
+  const startedAt = process.hrtime.bigint();
+  res.on('finish', () => {
+    const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+    console.log(
+      JSON.stringify({
+        level: 'info',
+        msg: 'request completed',
+        requestId,
+        method: req.method,
+        path: req.route?.path || req.path,
+        statusCode: res.statusCode,
+        durationMs: Math.round(durationMs * 1000) / 1000,
+      })
+    );
+  });
+
+  next();
+}
 
 export function createApp() {
   const app = express();
@@ -40,6 +83,7 @@ export function createApp() {
   app.set('trust proxy', 1);
   app.locals.clientUrl = allowedOrigins()[0] || 'http://localhost:3000';
 
+  app.use(requestContext);
   app.use(helmet());
   app.use(cors(corsOptions));
   app.use(express.json({ limit: '1mb' }));
@@ -47,6 +91,23 @@ export function createApp() {
 
   app.get('/', (_, res) => {
     res.send('SubSentry API running');
+  });
+
+  // Liveness: deliberately synchronous and database-free so probes cannot hang.
+  app.get('/health', (_req, res) => {
+    res.status(200).json({
+      status: 'ok',
+      uptime: Number(process.uptime().toFixed(3)),
+    });
+  });
+
+  // Readiness: only reports whether Mongoose already has an active connection.
+  app.get('/ready', (_req, res) => {
+    const isReady = mongoose.connection.readyState === 1;
+    res.status(isReady ? 200 : 503).json({
+      status: isReady ? 'ready' : 'not_ready',
+      database: isReady ? 'connected' : 'disconnected',
+    });
   });
 
   app.use('/api', apiLimiter);
