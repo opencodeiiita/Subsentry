@@ -182,3 +182,71 @@ export async function deleteSubscription(
 
   return response.json();
 }
+
+export async function getUserPreferences(
+  token: string
+): Promise<{ displayCurrency: string }> {
+  const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error('Failed to load user preferences');
+  }
+
+  const data = await response.json().catch(() => null);
+  return {
+    displayCurrency:
+      typeof data?.displayCurrency === 'string' && data.displayCurrency
+        ? data.displayCurrency
+        : 'USD',
+  };
+}
+
+export async function updateUserPreferences(
+  token: string,
+  displayCurrency: string
+): Promise<{ displayCurrency: string }> {
+  const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ displayCurrency }),
+  });
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw new Error(data?.message || 'Failed to update display currency');
+  }
+
+  return data;
+}
+
+export async function exportSubscriptions(
+  token: string,
+  format: 'csv' | 'json'
+): Promise<{ blob: Blob; filename: string }> {
+  const params = new URLSearchParams({ format });
+  const response = await fetch(`${API_BASE_URL}/api/subscriptions/export?${params}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.message || `Failed to export subscriptions (${format.toUpperCase()})`);
+  }
+
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = /filename="([^"]+)"/i.exec(disposition);
+  const filename = match?.[1] || `subscriptions.${format}`;
+  const blob = await response.blob();
+  return { blob, filename };
+}

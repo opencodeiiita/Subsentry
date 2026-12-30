@@ -124,3 +124,91 @@ export const deleteSubscription = async (req, res, next) => {
     return next(error);
   }
 };
+
+const EXPORT_CSV_HEADERS = [
+  'name',
+  'amount',
+  'currency',
+  'billingCycle',
+  'category',
+  'status',
+  'renewalDate',
+  'isTrial',
+  'trialEndsAt',
+  'source',
+  'createdAt',
+  'updatedAt',
+];
+
+function sanitizeCsvCell(value) {
+  if (value === null || value === undefined) {
+    return '';
+  }
+
+  let str = value instanceof Date ? value.toISOString() : String(value);
+  if (/^[\t\r\n=+\-@]/.test(str)) {
+    str = `'${str}`;
+  }
+
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function formatSubscriptionsCsv(subscriptions) {
+  const rows = [EXPORT_CSV_HEADERS.join(',')];
+  for (const sub of subscriptions) {
+    const row = EXPORT_CSV_HEADERS.map((column) => sanitizeCsvCell(sub[column]));
+    rows.push(row.join(','));
+  }
+  return `${rows.join('\r\n')}\r\n`;
+}
+
+export const exportUserSubscriptions = async (req, res, next) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+
+    const rawFormat = req.query?.format;
+    const format =
+      rawFormat === undefined ? 'json' : String(rawFormat).trim().toLowerCase();
+
+    if (format !== 'csv' && format !== 'json') {
+      return res.status(400).json({
+        message: 'Unsupported export format. Expected csv or json.',
+      });
+    }
+
+    const subscriptions = await Subscription.find({ userId })
+      .sort({ renewalDate: 1 })
+      .select('-__v')
+      .lean();
+
+    if (format === 'csv') {
+      const csv = formatSubscriptionsCsv(subscriptions);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="subscriptions.csv"'
+      );
+      return res.status(200).send(csv);
+    }
+
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      count: subscriptions.length,
+      subscriptions,
+    };
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="subscriptions.json"'
+    );
+    return res.status(200).send(JSON.stringify(payload, null, 2));
+  } catch (error) {
+    return next(error);
+  }
+};

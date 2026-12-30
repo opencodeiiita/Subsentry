@@ -3,6 +3,7 @@
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
+import { getUserPreferences, updateUserPreferences } from '@/lib/api';
 import {
   CURRENCY_OPTIONS,
   formatCurrency,
@@ -60,6 +61,7 @@ export default function AnalyticsPage() {
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
   const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [activeCurrency, setActiveCurrency] = useState('USD');
   const [rateTimestamp, setRateTimestamp] = useState<string | null>(null);
   const [isEstimated, setIsEstimated] = useState(false);
@@ -69,6 +71,33 @@ export default function AnalyticsPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+
+    const loadPreferences = async () => {
+      try {
+        const token = await getToken?.();
+        if (!token) return;
+        const prefs = await getUserPreferences(token);
+        if (!cancelled && prefs.displayCurrency) {
+          setDisplayCurrency(prefs.displayCurrency);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to load user preferences, defaulting to USD', err);
+        }
+      } finally {
+        if (!cancelled) setPrefsLoaded(true);
+      }
+    };
+
+    loadPreferences();
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken]);
+
+  useEffect(() => {
+    if (!prefsLoaded) return;
     let cancelled = false;
 
     const fetchAnalytics = async () => {
@@ -114,7 +143,21 @@ export default function AnalyticsPage() {
     return () => {
       cancelled = true;
     };
-  }, [getToken, displayCurrency]);
+  }, [getToken, displayCurrency, prefsLoaded]);
+
+  const handleDisplayCurrencyChange = async (nextCurrency: string) => {
+    setDisplayCurrency(nextCurrency);
+    try {
+      const token = await getToken?.();
+      if (!token) return;
+      const updated = await updateUserPreferences(token, nextCurrency);
+      if (updated.displayCurrency) {
+        setDisplayCurrency(updated.displayCurrency);
+      }
+    } catch (err) {
+      console.error('Failed to persist display currency preference', err);
+    }
+  };
 
   const maxTrend = Math.max(0, ...trendSeries.map((point) => point.amount));
   const hasTrend = trendSeries.length > 0 && (categories.length > 0 || maxTrend > 0);
@@ -139,7 +182,7 @@ export default function AnalyticsPage() {
         <select
           aria-label="Display currency"
           value={displayCurrency}
-          onChange={(e) => setDisplayCurrency(e.target.value)}
+          onChange={(e) => void handleDisplayCurrencyChange(e.target.value)}
           className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
         >
           {CURRENCY_OPTIONS.map((option) => (
