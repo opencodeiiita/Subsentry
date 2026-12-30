@@ -529,4 +529,113 @@ describe('Graceful shutdown and renewalAlertJob scheduler cleanup', () => {
     expect(readyRes.status).toBe(503);
     expect(readyRes.body.status).toBe('shutting_down');
   });
+
+  it('GET /ready returns 503 immediately when MongoDB is disconnecting (readyState 3)', async () => {
+    mockMongooseReadyState(3);
+    const testApp = createApp();
+    const res = await request(testApp).get('/ready');
+
+    expect(res.status).toBe(503);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body.status).toBe('not_ready');
+    expect(res.body.db).toBe('disconnecting');
+  });
+
+  it('GET /health stays 200 during graceful shutdown while /ready returns 503', async () => {
+    mockMongooseReadyState(1);
+    const testApp = createApp();
+    testApp.locals.isShuttingDown = true;
+
+    const healthRes = await request(testApp).get('/health');
+    const readyRes = await request(testApp).get('/ready');
+
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers['cache-control']).toBe('no-store');
+    expect(healthRes.body.status).toBe('ok');
+    expect(readyRes.status).toBe(503);
+    expect(readyRes.body.status).toBe('shutting_down');
+  });
+
+  it('exposes X-Request-Id in CORS Access-Control-Expose-Headers for allowed origins', async () => {
+    const origin = 'http://localhost:3000';
+    const prevClientUrl = process.env.CLIENT_URL;
+    process.env.CLIENT_URL = origin;
+    try {
+      const testApp = createApp();
+      const res = await request(testApp).get('/health').set('Origin', origin);
+
+      expect(res.status).toBe(200);
+      expect(res.headers['access-control-expose-headers']).toContain('X-Request-Id');
+    } finally {
+      if (prevClientUrl === undefined) {
+        delete process.env.CLIENT_URL;
+      } else {
+        process.env.CLIENT_URL = prevClientUrl;
+      }
+    }
+  });
+
+  it('continues closing server and DB and exits 1 when stopScheduler throws', async () => {
+    const { createGracefulShutdown } = await import('../src/server.js');
+    const testApp = createApp();
+    const server = {
+      close: vi.fn((cb) => cb()),
+      closeIdleConnections: vi.fn(),
+    };
+    const closeDb = vi.fn().mockResolvedValue(undefined);
+    const logger = vi.fn();
+    const exit = vi.fn();
+
+    const shutdown = createGracefulShutdown({
+      server,
+      appInstance: testApp,
+      stopScheduler: vi.fn().mockRejectedValue(new Error('scheduler boom')),
+      closeDb,
+      timeoutMs: 2000,
+      logger,
+      exit,
+    });
+
+    await shutdown('SIGTERM');
+
+    expect(server.close).toHaveBeenCalledTimes(1);
+    expect(closeDb).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(logger).toHaveBeenCalledWith(
+      'error',
+      expect.objectContaining({ event: 'shutdown_scheduler_error' }),
+    );
+  });
+
+  it('continues closing DB and exits 1 when server.close reports an error', async () => {
+    const { createGracefulShutdown } = await import('../src/server.js');
+    const testApp = createApp();
+    const server = {
+      close: vi.fn((cb) => cb(new Error('server close boom'))),
+      closeIdleConnections: vi.fn(),
+    };
+    const closeDb = vi.fn().mockResolvedValue(undefined);
+    const logger = vi.fn();
+    const exit = vi.fn();
+
+    const shutdown = createGracefulShutdown({
+      server,
+      appInstance: testApp,
+      stopScheduler: vi.fn().mockResolvedValue(undefined),
+      closeDb,
+      timeoutMs: 2000,
+      logger,
+      exit,
+    });
+
+    await shutdown('SIGTERM');
+
+    expect(server.close).toHaveBeenCalledTimes(1);
+    expect(closeDb).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(logger).toHaveBeenCalledWith(
+      'error',
+      expect.objectContaining({ event: 'shutdown_server_close_error' }),
+    );
+  });
 });
