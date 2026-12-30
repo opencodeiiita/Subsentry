@@ -60,6 +60,9 @@ const GENERIC_EMAIL_DOMAINS = new Set([
     'mail',
 ]);
 
+// Extras that companies add to their own domain names, e.g. slackhq.com or makenotion.com.
+const BRAND_AFFIXES = new Set(['hq', 'make', 'get', 'mail', 'email', 'app', 'pro', 'gov', 'sign', 'music', 'billing', 'team']);
+
 const SECOND_LEVEL_TLDS = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac']);
 const GENERIC_LOCAL_PARTS = new Set(['noreply', 'no-reply', 'donotreply', 'do-not-reply', 'mailer-daemon']);
 
@@ -189,7 +192,14 @@ export const resolveVendor = (senderName = '', senderEmail = '', subject = '') =
     const matches = stringSimilarity.findBestMatch(potentialName.toLowerCase(), KNOWN_SERVICE_NAMES_LOWER);
     const bestMatch = matches.bestMatch;
 
-    if (bestMatch.rating > 0.4) {
+    // "pineapple" contains "apple" and "slackline" contains "slack", but they are other companies.
+    const candidate = potentialName.toLowerCase();
+    const isLongerWord =
+        candidate !== bestMatch.target &&
+        candidate.includes(bestMatch.target) &&
+        !BRAND_AFFIXES.has(candidate.replace(bestMatch.target, ''));
+
+    if (bestMatch.rating > 0.4 && !isLongerWord) {
         const matchedService = SERVICE_REGISTRY[matches.bestMatchIndex];
         return {
             name: matchedService.name,

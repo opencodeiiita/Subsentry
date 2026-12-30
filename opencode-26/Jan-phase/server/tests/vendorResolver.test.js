@@ -154,3 +154,22 @@ describe('resolveVendor', () => {
     });
   });
 });
+
+describe('look-alike vendor names', () => {
+  it.each([
+    ['billing@pineapple.com', 'Pineapple'],
+    ['news@slackline.io', 'Slackline'],
+  ])('does not fuzzy match %s to a shorter known service', (email, name) => {
+    expect(resolveVendor('', email, 'Receipt')).toMatchObject({ name, method: 'EXTRACTION' });
+  });
+});
+
+describe('official brand domain variants', () => {
+  it.each([
+    ['billing@slackhq.com', 'Slack'],
+    ['team@makenotion.com', 'Notion'],
+    ['billing@zoomgov.com', 'Zoom'],
+  ])('still matches %s to %s', (email, name) => {
+    expect(resolveVendor('', email, 'Receipt')).toMatchObject({ name, method: 'FUZZY_MATCH' });
+  });
+});

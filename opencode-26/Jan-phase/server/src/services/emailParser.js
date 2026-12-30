@@ -23,8 +23,19 @@ const TRANSACTION_PATTERNS = {
     cancelled: /\bcancel\b|\bcancelled\b|\bcanceled\b/i,
 };
 
+// Order matters: the grouped formats must be tried before the plain number.
 // Reject partial prices while allowing sentence punctuation after the amount.
-const NUM_PATTERN = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?!\\d|[.,]+\\d)';
+const NUM_PATTERN = '(' + [
+    '\\d{1,2}(?:,\\d{2})+,\\d{3}(?:\\.\\d{1,2})?', // Indian: 1,49,900.00
+    '\\d{1,3}(?:\\.\\d{3})+,\\d{1,2}', // European: 1.299,00
+    '\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?', // US: 1,299.99
+    '\\d+(?:[.,]\\d{1,2})?',
+].join('|') + ')(?!\\d|[.,]+\\d)';
+
+// Words that mark an amount as a saving rather than a charge, or as the real charge.
+const DISCOUNT_BEFORE = /\b(?:save[ds]?|discount(?: of)?|cashback(?: of)?)\b[^.!?\d]{0,12}$/i;
+const DISCOUNT_AFTER = /^\s*(?:off\b|discount\b|cashback\b|saved\b)/i;
+const CHARGE_BEFORE = /\b(?:total|charged|then|renews? at|amount due)\b[^.!?\d]{0,20}$/i;
 
 const AMOUNT_RULES = [
     { currency: 'USD', pattern: new RegExp(`(?<!-)(?:US\\s*)?\\$\\s*(?<![\\d-])${NUM_PATTERN}`, 'i') },
@@ -68,8 +79,11 @@ const parseNumericAmount = (raw) => {
 
     let normalized = raw;
     if (normalized.includes(',') && normalized.includes('.')) {
-        normalized = normalized.replace(/,/g, '');
-    } else if (/^\d{1,3}(?:,\d{3})+$/.test(normalized)) {
+        // Whichever separator comes last is the decimal point.
+        normalized = normalized.lastIndexOf(',') > normalized.lastIndexOf('.')
+            ? normalized.replace(/\./g, '').replace(',', '.')
+            : normalized.replace(/,/g, '');
+    } else if (/^\d{1,3}(?:,\d{2,3})*,\d{3}$/.test(normalized)) {
         normalized = normalized.replace(/,/g, '');
     } else if (normalized.includes(',')) {
         normalized = normalized.replace(',', '.');
@@ -120,16 +134,23 @@ const extractAmount = (text = '') => {
     const cleanText = toCleanText(text);
     if (!cleanText) return null;
 
+    const candidates = [];
     for (const { currency, pattern } of AMOUNT_RULES) {
-        const match = cleanText.match(pattern);
-        if (!match) continue;
+        const globalPattern = new RegExp(pattern.source, `${pattern.flags}g`);
+        for (const match of cleanText.matchAll(globalPattern)) {
+            const amount = parseNumericAmount(match[1]);
+            if (amount === null) continue; // also drops $0.00 trial lines
 
-        const amount = parseNumericAmount(match[1]);
-        if (amount !== null) {
-            return { amount, currency };
+            const before = cleanText.slice(0, match.index);
+            const after = cleanText.slice(match.index + match[0].length);
+            if (DISCOUNT_BEFORE.test(before) || DISCOUNT_AFTER.test(after)) continue;
+
+            candidates.push({ amount, currency, isCharge: CHARGE_BEFORE.test(before) });
         }
     }
-    return null;
+
+    const best = candidates.find((c) => c.isCharge) || candidates[0];
+    return best ? { amount: best.amount, currency: best.currency } : null;
 };
 
 /**
