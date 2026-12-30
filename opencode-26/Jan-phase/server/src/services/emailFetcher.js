@@ -37,6 +37,7 @@ const SUBSCRIPTION_KEYWORDS = [
 ];
 
 const METADATA_BATCH_SIZE = 10;
+const DEFAULT_MAX_RESULTS = 20;
 
 /**
  * Build Gmail search query from keywords
@@ -184,7 +185,8 @@ const getValidAccessToken = async (userId, forceRefresh = false, retryOptions = 
         }
 
         if (!newTokens?.access_token) {
-            return invalidateToken('Gmail authorization expired or was revoked. Please reconnect Gmail.');
+            await markNeedsReconnect(connection);
+            throw new GmailReconnectError();
         }
 
         gmailToken.accessToken = encryptToken(newTokens.access_token);
