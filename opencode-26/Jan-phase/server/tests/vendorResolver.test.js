@@ -97,6 +97,18 @@ describe('resolveVendor', () => {
   });
 
   describe('whitespace and encoding edge cases', () => {
+    it('joins adjacent encoded words across a folded sender header', () => {
+      const sender = '=?UTF-8?Q?Net?=\r\n\t=?UTF-8?B?ZmxpeA==?=';
+      expect(resolveVendor(sender, null, undefined)).toMatchObject({
+        name: 'Netflix', method: 'REGEX_MATCH', confidence: 1,
+      });
+    });
+
+    it('keeps intentional spaces inside encoded words', () => {
+      const sender = '=?UTF-8?Q?Quartz_?= =?UTF-8?Q?Labs?=';
+      expect(resolveVendor(sender)?.name).toBe('Quartz Labs');
+    });
+
     it('normalizes extra whitespace and zero-width characters', () => {
       expect(resolveVendor('  Net\u200Bflix \n\t Billing  ', 'info@netflix.com', 'Receipt')).toEqual({
         name: 'Netflix',
@@ -140,5 +152,24 @@ describe('resolveVendor', () => {
         confidence: 1.0,
       });
     });
+  });
+});
+
+describe('look-alike vendor names', () => {
+  it.each([
+    ['billing@pineapple.com', 'Pineapple'],
+    ['news@slackline.io', 'Slackline'],
+  ])('does not fuzzy match %s to a shorter known service', (email, name) => {
+    expect(resolveVendor('', email, 'Receipt')).toMatchObject({ name, method: 'EXTRACTION' });
+  });
+});
+
+describe('official brand domain variants', () => {
+  it.each([
+    ['billing@slackhq.com', 'Slack'],
+    ['team@makenotion.com', 'Notion'],
+    ['billing@zoomgov.com', 'Zoom'],
+  ])('still matches %s to %s', (email, name) => {
+    expect(resolveVendor('', email, 'Receipt')).toMatchObject({ name, method: 'FUZZY_MATCH' });
   });
 });
