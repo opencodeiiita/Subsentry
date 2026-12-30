@@ -7,6 +7,10 @@ This project exists because of your time, effort, and curiosity.
 
 | <img src="https://github.com/0x-code-ss.png?size=80" width="48" alt="0x-code-ss avatar"> | **Shivansh Singh** | Fresher at IIITA IT branch , interested in learning open source contributions and cyber security | [@0x-code-ss](https://github.com/0x-code-ss) |
 
+| <img src="https://github.com/sai4794.png?size=80" width="48" alt="sai4794 avatar"> | **Thota Sai Teja** | Final-year B.Tech CSE (AI & ML) student at Nalla Malla Reddy Engineering College; interested in AI/ML, LLM agents, and backend systems. | [@sai4794](https://github.com/sai4794) |
+| <img src="https://github.com/SiddheshCodes4554.png?size=80" width="48" alt="SiddheshCodes4554 avatar"> | **Siddhesh Gawade** | 2nd-year student at Ajeenkya DY Patil University who loves building web apps, AI tools, and robotics projects. | [@SiddheshCodes4554](https://github.com/SiddheshCodes4554) |
+| <img src="https://github.com/winbycode-git.png?size=80" width="48" alt="winbycode-git avatar"> | **Jay katariya** | 1st year student at IIITA | [@winbycode-git](https://github.com/winbycode-git) |
+| <img src="https://github.com/Chirag-2510.png?size=80" width="48" alt="Chirag-2510 avatar"> | **Chirag K Viramgama** | Second-year B.Tech student at IIIT Allahabad, interested in C++, full-stack development, competitive programming and open-source contributions. | [@Chirag-2510](https://github.com/Chirag-2510) |
 ---
 
 ## ➕ How to add yourself (append at the end)
@@ -153,7 +157,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/25cs065-ux.png?size=80" width="48" alt="25cs065-ux avatar"> | **Khushi Patel** | Second-year B.Tech CSE student at CHARUSAT, passionate about AI, software development, problem-solving, and building real-world projects. Exploring open source and always eager to learn new technologies. | [@25cs065-ux](https://github.com/25cs065-ux) |
 | <img src="https://github.com/iit2025187-crypto.png?size=80" width="48" alt="iit2025187-crypto avatar"> | **Bhaskar Sarate** | Second-year IT student at IIITA, learning machine learning. | [@iit2025187-crypto](https://github.com/iit2025187-crypto) |
 | <img src="https://github.com/sumitjp07.png?size=80" width="48" alt="sumitjp07 avatar"> | **Sumit Patil** | B.Tech student and full-stack dev contributing to OpenCode'26. | [@sumitjp07](https://github.com/sumitjp07) |
-| <img src="https://github.com/Chirag-2510.png?size=80" width="48" alt="Chirag-2510 avatar"> | **Chirag K Viramgama** | Second-year B.Tech student at IIIT Allahabad, interested in C++, full-stack development, competitive programming and open-source contributions. | [@Chirag-2510](https://github.com/Chirag-2510) |
+| <img src="https://github.com/gkm563.png?size=80" width="48" alt="gkm563 avatar"> | **Gautam Kumar Maurya** | Third-year B.Tech CSE student at UIT Prayagraj, MediaWiki contributor and WikiClub Tech UIT Envoy exploring open-source full-stack systems. | [@gkm563](https://github.com/gkm563) |
 ---
 
 ## 🧩 Notes
