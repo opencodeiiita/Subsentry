@@ -1,4 +1,5 @@
-import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
@@ -11,7 +12,12 @@ import attachUser from './middleware/attachUser.js';
 import { errorHandler, forwardAsyncErrors, notFoundHandler } from './middleware/errorHandler.js';
 import { apiLimiter, gmailAuthLimiter, gmailScanLimiter } from './middleware/rateLimiter.js';
 
-const REQUEST_ID_PATTERN = /^[\x21-\x7e]{1,128}$/;
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const CONTROL_CHARS_PATTERN = /[\x00-\x1f\x7f]/g;
+const MONGO_URI_CREDS_PATTERN = /mongodb(?:\+srv)?:\/\/[^/\s]+@/gi;
+const BEARER_TOKEN_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
+const SECRET_PARAM_PATTERN =
+  /([?&](?:token|access_token|refresh_token|code|secret|password|api_key|apikey)=)[^&\s]+/gi;
 
 const MONGO_READY_STATES = {
   0: 'disconnected',
@@ -20,20 +26,28 @@ const MONGO_READY_STATES = {
   3: 'disconnecting',
 };
 
-export function logJson(level, payload) {
-  const entry = JSON.stringify({
-    timestamp: new Date().toISOString(),
-    level,
-    ...payload,
-  });
+const requestContextStorage = new AsyncLocalStorage();
 
-  if (level === 'error') {
-    console.error(entry);
-  } else if (level === 'warn') {
-    console.warn(entry);
-  } else {
-    console.log(entry);
-  }
+/** Return the active correlation ID for the current async execution context, if any. */
+export function getRequestId() {
+  return requestContextStorage.getStore()?.requestId ?? null;
+}
+
+function sanitizeLogText(value, maxLen = 240) {
+  if (value === null || value === undefined) return '';
+  const cleaned = String(value)
+    .replace(CONTROL_CHARS_PATTERN, ' ')
+    .replace(MONGO_URI_CREDS_PATTERN, 'mongodb://[REDACTED]@')
+    .replace(BEARER_TOKEN_PATTERN, 'Bearer [REDACTED]')
+    .replace(SECRET_PARAM_PATTERN, '$1[REDACTED]')
+    .trim();
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}...` : cleaned;
+}
+
+function getSafePath(req) {
+  const raw = req?.originalUrl || req?.url || req?.path || '/';
+  const withoutQuery = String(raw).split('?')[0].split('#')[0];
+  return sanitizeLogText(withoutQuery || '/', 512) || '/';
 }
 
 function resolveRequestId(rawHeader) {
@@ -43,13 +57,7 @@ function resolveRequestId(rawHeader) {
       return trimmed;
     }
   }
-  return crypto.randomUUID();
-}
-
-function getSafePath(req) {
-  const rawUrl = req.originalUrl || req.url || req.path || '/';
-  const queryIndex = rawUrl.indexOf('?');
-  return queryIndex === -1 ? rawUrl : rawUrl.slice(0, queryIndex);
+  return randomUUID();
 }
 
 function resolveErrorStatus(err) {
@@ -70,48 +78,106 @@ function resolveErrorStatus(err) {
     : 500;
 }
 
-function requestContextAndLogger(req, res, next) {
-  const requestId = resolveRequestId(req.get('x-request-id'));
-  const path = getSafePath(req);
-  const startNs = process.hrtime.bigint();
+/** Emit a single-line structured JSON log without leaking sensitive request metadata. */
+export function logJson(level, payload = {}) {
+  const activeRequestId = getRequestId();
+  let outputLevel = level;
+  let line;
 
-  req.requestId = requestId;
-  res.setHeader('X-Request-Id', requestId);
-
-  res.on('finish', () => {
-    const durationMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
-    const statusCode = res.statusCode;
-    const level = statusCode >= 500 ? 'error' : statusCode >= 400 ? 'warn' : 'info';
-
-    logJson(level, {
-      event: 'http_request',
-      requestId,
-      method: req.method,
-      path,
-      statusCode,
-      durationMs: Math.round(durationMs * 100) / 100,
-    });
-  });
-
-  next();
-}
-
-function structuredErrorLogger(err, req, res, next) {
-  const statusCode = resolveErrorStatus(err);
-
-  if (statusCode >= 500) {
-    logJson('error', {
-      event: 'http_error',
-      requestId: req.requestId,
-      method: req.method,
-      path: getSafePath(req),
-      statusCode,
-      errorName: err?.name || 'Error',
-      errorMessage: err?.message || 'Unexpected error',
+  try {
+    const entry = {
+      timestamp: new Date().toISOString(),
+      level,
+      ...(activeRequestId && !payload.requestId ? { requestId: activeRequestId } : {}),
+      ...payload,
+    };
+    line = JSON.stringify(entry);
+  } catch (err) {
+    outputLevel = 'error';
+    line = JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level: 'error',
+      event: 'logger_serialization_error',
+      errorMessage: sanitizeLogText(err?.message || 'Unable to serialize log entry'),
     });
   }
 
-  next(err);
+  if (outputLevel === 'error') {
+    console.error(line);
+  } else if (outputLevel === 'warn') {
+    console.warn(line);
+  } else {
+    console.log(line);
+  }
+}
+
+export function requestContextLogger(req, res, next) {
+  const requestId = resolveRequestId(req.get('x-request-id'));
+  const path = getSafePath(req);
+  const startNs = process.hrtime.bigint();
+  let logged = false;
+
+  req.requestId = requestId;
+  req.id = requestId;
+  res.setHeader('X-Request-Id', requestId);
+
+  const emitRequestLog = (aborted = false) => {
+    if (logged) return;
+    logged = true;
+
+    const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+    const statusCode = aborted && !res.headersSent ? 499 : res.statusCode;
+    const level = statusCode >= 500 ? 'error' : statusCode >= 400 ? 'warn' : 'info';
+
+    const logPayload = {
+      event: 'http_request',
+      requestId,
+      method: sanitizeLogText(req.method || 'UNKNOWN', 16),
+      path,
+      statusCode,
+      durationMs: Math.round(elapsedMs * 100) / 100,
+    };
+
+    if (aborted) {
+      logPayload.aborted = true;
+    }
+    if (res.locals?.requestError) {
+      logPayload.error = res.locals.requestError;
+    }
+
+    requestContextStorage.run({ requestId }, () => {
+      logJson(level, logPayload);
+    });
+  };
+
+  res.once('finish', () => emitRequestLog(false));
+  res.once('close', () => {
+    if (!res.writableFinished) {
+      emitRequestLog(true);
+    }
+  });
+
+  requestContextStorage.run({ requestId }, () => next());
+}
+
+export function captureRequestError(err, req, res, next) {
+  const statusCode = resolveErrorStatus(err);
+
+  if (!res.headersSent && req.requestId) {
+    res.setHeader('X-Request-Id', req.requestId);
+  }
+
+  if (statusCode >= 500) {
+    res.locals.requestError = {
+      name: sanitizeLogText(err?.name || 'Error', 64) || 'Error',
+      ...(typeof err?.code === 'string' && err.code
+        ? { code: sanitizeLogText(err.code, 64) }
+        : {}),
+      message: sanitizeLogText(err?.message || 'Unexpected error', 240) || 'Unexpected error',
+    };
+  }
+
+  return errorHandler(err, req, res, next);
 }
 
 /** CLIENT_URL may list several origins, comma-separated (e.g. local + staging). */
@@ -146,11 +212,11 @@ export function createApp() {
   app.locals.clientUrl = allowedOrigins()[0] || 'http://localhost:3000';
   app.locals.isShuttingDown = false;
 
-  app.use(requestContextAndLogger);
+  app.use(requestContextLogger);
   app.use(helmet());
   app.use(cors(corsOptions));
-  app.use(express.json({ limit: '1mb' }));
 
+  // Keep liveness and readiness outside auth, body parsing, and rate limiters.
   app.get('/', (_, res) => {
     res.send('SubSentry API running');
   });
@@ -159,21 +225,22 @@ export function createApp() {
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({
       status: 'ok',
-      uptime: Math.floor(process.uptime()),
+      service: 'subsentry-api',
+      uptimeSeconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
     });
   });
 
   app.get('/ready', (_, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const readyState = mongoose.connection.readyState;
+    const readyState = mongoose.connection?.readyState ?? 0;
     const dbState = MONGO_READY_STATES[readyState] || 'unknown';
     const timestamp = new Date().toISOString();
 
     if (app.locals.isShuttingDown) {
       return res.status(503).json({
         status: 'shutting_down',
-        db: dbState,
+        db: { readyState, state: dbState },
         timestamp,
       });
     }
@@ -181,18 +248,19 @@ export function createApp() {
     if (readyState === 1) {
       return res.status(200).json({
         status: 'ready',
-        db: dbState,
+        db: { readyState: 1, state: 'connected' },
         timestamp,
       });
     }
 
     return res.status(503).json({
       status: 'not_ready',
-      db: dbState,
+      db: { readyState, state: dbState },
       timestamp,
     });
   });
 
+  app.use(express.json({ limit: '1mb' }));
   app.use(attachUser);
 
   app.use('/api', apiLimiter);
@@ -205,8 +273,7 @@ export function createApp() {
   app.use('/api/alerts', forwardAsyncErrors(alertsRoutes));
 
   app.use(notFoundHandler);
-  app.use(structuredErrorLogger);
-  app.use(errorHandler);
+  app.use(captureRequestError);
 
   return app;
 }

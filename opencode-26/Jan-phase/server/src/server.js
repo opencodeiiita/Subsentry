@@ -1,18 +1,27 @@
 import 'dotenv/config';
-import { pathToFileURL } from 'node:url';
-import mongoose from 'mongoose';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import app, { logJson } from './app.js';
-import { connectDB } from './config/db.js';
 import { validateEncryptionConfig } from './config/gmail.config.js';
-import {
-  startRenewalAlertScheduler,
-  stopRenewalAlertScheduler,
-  waitForRenewalAlertIdle,
-} from './jobs/renewalAlertJob.js';
 
 const PORT = process.env.PORT || 5000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
+
+function defaultJsonLogger(level, payload = {}) {
+  const line = JSON.stringify({
+    timestamp: new Date().toISOString(),
+    level,
+    ...payload,
+  });
+  if (level === 'error') {
+    console.error(line);
+  } else if (level === 'warn') {
+    console.warn(line);
+  } else {
+    console.log(line);
+  }
+}
 
 export const validateStartupConfig = () => {
   const skipValidation =
@@ -26,16 +35,47 @@ export const validateStartupConfig = () => {
   validateEncryptionConfig();
 };
 
+function closeHttpServer(server) {
+  if (!server || typeof server.close !== 'function') {
+    return Promise.resolve();
+  }
+
+  if (server.listening === false) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve, reject) => {
+    server.close((err) => {
+      if (err) {
+        reject(err);
+      } else {
+        resolve();
+      }
+    });
+    server.closeIdleConnections?.();
+  });
+}
+
+/**
+ * Create an idempotent graceful shutdown handler for SIGTERM/SIGINT.
+ * Marks readiness 503 immediately, drains scheduler & HTTP traffic, closes MongoDB,
+ * and enforces a bounded timeout fallback.
+ */
 export function createGracefulShutdown({
   server,
-  appInstance = app,
+  appInstance,
   stopScheduler = async () => {
-    stopRenewalAlertScheduler();
-    await waitForRenewalAlertIdle();
+    const { stopRenewalAlertScheduler } = await import('./jobs/renewalAlertJob.js');
+    return stopRenewalAlertScheduler({ waitForIdle: true });
   },
-  closeDb = () => mongoose.connection.close(false),
+  closeDb = async () => {
+    const { default: mongoose } = await import('mongoose');
+    if (mongoose.connection?.readyState !== 0) {
+      await mongoose.connection.close(false);
+    }
+  },
   timeoutMs = Number(process.env.SHUTDOWN_TIMEOUT_MS) || DEFAULT_SHUTDOWN_TIMEOUT_MS,
-  logger = logJson,
+  logger = defaultJsonLogger,
   exit = (code) => process.exit(code),
 } = {}) {
   const safeTimeoutMs =
@@ -51,108 +91,95 @@ export function createGracefulShutdown({
       return shutdownPromise;
     }
 
-    shutdownPromise = (async () => {
-      let exitCode = 0;
-      let timedOut = false;
+    if (appInstance?.locals) {
+      appInstance.locals.isShuttingDown = true;
+    }
 
-      if (appInstance?.locals) {
-        appInstance.locals.isShuttingDown = true;
+    logger('info', {
+      event: 'shutdown_started',
+      signal,
+      timeoutMs: safeTimeoutMs,
+    });
+
+    let settled = false;
+    let exitCode = 0;
+    let forceTimer = null;
+
+    const runStep = async (stepName, fn) => {
+      if (typeof fn !== 'function') return;
+      try {
+        await fn();
+      } catch (err) {
+        exitCode = 1;
+        logger('error', {
+          event: `shutdown_${stepName}_error`,
+          signal,
+          errorName: err?.name || 'Error',
+          errorMessage: String(err?.message || 'Unexpected error').slice(0, 240),
+        });
       }
+    };
 
-      logger('info', {
-        event: 'shutdown_started',
-        signal,
-        timeoutMs: safeTimeoutMs,
-      });
+    const cleanupPromise = (async () => {
+      await runStep('scheduler', stopScheduler);
+      await runStep('server_close', () => closeHttpServer(server));
+      await runStep('db_close', closeDb);
 
-      const forceTimer = setTimeout(() => {
-        timedOut = true;
+      if (!settled) {
+        settled = true;
+        clearTimeout(forceTimer);
+        logger('info', {
+          event: 'shutdown_completed',
+          signal,
+          exitCode,
+        });
+        exit(exitCode);
+      }
+      return exitCode;
+    })();
+
+    const timeoutPromise = new Promise((resolve) => {
+      forceTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          server?.closeAllConnections?.();
+        } catch {
+          // Ignore connection termination errors during timeout fallback.
+        }
         logger('error', {
           event: 'shutdown_timeout',
           signal,
           timeoutMs: safeTimeoutMs,
         });
         exit(1);
+        resolve(1);
       }, safeTimeoutMs);
       forceTimer.unref?.();
+    });
 
-      try {
-        try {
-          if (typeof stopScheduler === 'function') {
-            await stopScheduler();
-          }
-        } catch (err) {
-          exitCode = 1;
-          logger('error', {
-            event: 'shutdown_scheduler_error',
-            signal,
-            errorName: err?.name || 'Error',
-            errorMessage: err?.message || 'Unexpected error',
-          });
-        }
-
-        if (server && typeof server.close === 'function') {
-          try {
-            await new Promise((resolve, reject) => {
-              server.close((err) => {
-                if (err) {
-                  reject(err);
-                } else {
-                  resolve();
-                }
-              });
-              server.closeIdleConnections?.();
-            });
-          } catch (err) {
-            exitCode = 1;
-            logger('error', {
-              event: 'shutdown_server_close_error',
-              signal,
-              errorName: err?.name || 'Error',
-              errorMessage: err?.message || 'Unexpected error',
-            });
-          }
-        }
-
-        if (typeof closeDb === 'function') {
-          try {
-            await closeDb();
-          } catch (err) {
-            exitCode = 1;
-            logger('error', {
-              event: 'shutdown_db_close_error',
-              signal,
-              errorName: err?.name || 'Error',
-              errorMessage: err?.message || 'Unexpected error',
-            });
-          }
-        }
-
-        if (!timedOut) {
-          logger('info', {
-            event: 'shutdown_completed',
-            signal,
-            exitCode,
-          });
-          exit(exitCode);
-        }
-      } finally {
-        clearTimeout(forceTimer);
-      }
-    })();
+    shutdownPromise = Promise.race([cleanupPromise, timeoutPromise]).finally(() => {
+      clearTimeout(forceTimer);
+    });
+    // Suppress late errors if timeout settled first.
+    cleanupPromise.catch(() => {});
 
     return shutdownPromise;
   };
 }
 
+/** Attach SIGTERM and SIGINT listeners once and return an idempotent unregister callback. */
 export function registerShutdownHandlers(shutdownFn, proc = process) {
-  const onSigTerm = () => shutdownFn('SIGTERM');
-  const onSigInt = () => shutdownFn('SIGINT');
+  let unregistered = false;
+  const onSigTerm = () => void shutdownFn('SIGTERM');
+  const onSigInt = () => void shutdownFn('SIGINT');
 
   proc.on('SIGTERM', onSigTerm);
   proc.on('SIGINT', onSigInt);
 
   return () => {
+    if (unregistered) return;
+    unregistered = true;
     proc.off('SIGTERM', onSigTerm);
     proc.off('SIGINT', onSigInt);
   };
@@ -160,12 +187,22 @@ export function registerShutdownHandlers(shutdownFn, proc = process) {
 
 export async function startServer() {
   validateStartupConfig();
-  await connectDB();
+  const [
+    { default: app, logJson },
+    { connectDB },
+    { startRenewalAlertScheduler, stopRenewalAlertScheduler },
+  ] = await Promise.all([
+    import('./app.js'),
+    import('./config/db.js'),
+    import('./jobs/renewalAlertJob.js'),
+  ]);
 
-  let scheduler = null;
+  await connectDB();
+  app.locals.isShuttingDown = false;
+
   const server = app.listen(PORT, () => {
     if (process.env.ENABLE_RENEWAL_ALERT_SCHEDULER !== 'false') {
-      scheduler = startRenewalAlertScheduler();
+      startRenewalAlertScheduler();
     }
     logJson('info', {
       event: 'server_started',
@@ -176,17 +213,28 @@ export async function startServer() {
   const shutdown = createGracefulShutdown({
     server,
     appInstance: app,
-    stopScheduler: async () => {
-      scheduler?.stop();
-      await waitForRenewalAlertIdle();
-    },
+    stopScheduler: () => stopRenewalAlertScheduler({ waitForIdle: true }),
+    logger: logJson,
   });
-  registerShutdownHandlers(shutdown);
+  const unregisterSignals = registerShutdownHandlers(shutdown);
+  server.once('close', unregisterSignals);
 
   return server;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function isDirectExecution() {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      fs.realpathSync(path.resolve(process.argv[1])) ===
+      fs.realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectExecution()) {
   startServer().catch((err) => {
     console.error(`[Startup Error] ${err.message}`);
     process.exit(1);

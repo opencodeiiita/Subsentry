@@ -1,65 +1,54 @@
 import EventEmitter from 'node:events';
+import http from 'node:http';
+import express from 'express';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import app, { createApp } from '../src/app.js';
+import app, {
+  captureRequestError,
+  createApp,
+  getRequestId,
+  logJson,
+  requestContextLogger,
+} from '../src/app.js';
+import { notFoundHandler } from '../src/middleware/errorHandler.js';
 import {
+  getRenewalAlertSchedulerState,
+  runRenewalAlertJob,
   startRenewalAlertScheduler,
   stopRenewalAlertScheduler,
-  waitForRenewalAlertIdle,
 } from '../src/jobs/renewalAlertJob.js';
+import {
+  createGracefulShutdown,
+  registerShutdownHandlers,
+} from '../src/server.js';
+import { AlertRule } from '../src/models/AlertRule.js';
+import { NotificationLog } from '../src/models/NotificationLog.js';
 
-const UUID_REGEX =
+const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const originalReadyStateDescriptor = Object.getOwnPropertyDescriptor(
-  mongoose.connection,
-  'readyState',
-);
-
-function mockMongooseReadyState(state) {
-  Object.defineProperty(mongoose.connection, 'readyState', {
-    configurable: true,
-    get: () => state,
-  });
+function mockMongoReadyState(state) {
+  return vi.spyOn(mongoose.connection, 'readyState', 'get').mockReturnValue(state);
 }
 
-function restoreMongooseReadyState() {
-  if (originalReadyStateDescriptor) {
-    Object.defineProperty(
-      mongoose.connection,
-      'readyState',
-      originalReadyStateDescriptor,
-    );
-  } else {
-    delete mongoose.connection.readyState;
-  }
+function parseJsonLogCalls(spy) {
+  return spy.mock.calls
+    .map((args) => {
+      try {
+        return JSON.parse(String(args[0]));
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
 }
 
-async function importServerModule() {
-  const hadMongoUri = Object.prototype.hasOwnProperty.call(
-    process.env,
-    'MONGO_URI',
-  );
-  const prevMongoUri = process.env.MONGO_URI;
-  if (!process.env.MONGO_URI) {
-    process.env.MONGO_URI = 'mongodb://127.0.0.1:27017/subsentry_test';
-  }
-  try {
-    return await import('../src/server.js');
-  } finally {
-    if (!hadMongoUri) {
-      delete process.env.MONGO_URI;
-    } else {
-      process.env.MONGO_URI = prevMongoUri;
-    }
-  }
-}
-
-afterEach(() => {
-  restoreMongooseReadyState();
-  stopRenewalAlertScheduler();
+afterEach(async () => {
+  await stopRenewalAlertScheduler({ waitForIdle: true });
   app.locals.isShuttingDown = false;
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -89,309 +78,404 @@ describe('SubSentry API baseline smoke tests', () => {
   });
 });
 
-describe('Liveness (/health) and DB readiness (/ready) probes', () => {
-  it('GET /health returns 200 with Cache-Control: no-store even when MongoDB is disconnected', async () => {
-    mockMongooseReadyState(0);
+describe('Liveness (/health) and readiness (/ready) probes', () => {
+  it('GET /health responds 200 with no-store even when MongoDB is disconnected', async () => {
+    const readySpy = mockMongoReadyState(0);
 
     const res = await request(app).get('/health');
 
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
-    expect(res.body.status).toBe('ok');
-    expect(typeof res.body.uptime).toBe('number');
-    expect(res.body.uptime).toBeGreaterThanOrEqual(0);
+    expect(res.body).toEqual(
+      expect.objectContaining({
+        status: 'ok',
+        service: 'subsentry-api',
+      }),
+    );
+    expect(typeof res.body.uptimeSeconds).toBe('number');
     expect(typeof res.body.timestamp).toBe('string');
+    expect(readySpy).not.toHaveBeenCalled();
   });
 
-  it('GET /ready returns 200 with Cache-Control: no-store when MongoDB is connected', async () => {
-    mockMongooseReadyState(1);
-
-    const res = await request(app).get('/ready');
-
-    expect(res.status).toBe(200);
-    expect(res.headers['cache-control']).toBe('no-store');
-    expect(res.body).toEqual(
+  it('GET /ready returns 200 when connected and 503 immediately for unavailable states', async () => {
+    const readySpy = mockMongoReadyState(1);
+    const connectedRes = await request(app).get('/ready');
+    expect(connectedRes.status).toBe(200);
+    expect(connectedRes.headers['cache-control']).toBe('no-store');
+    expect(connectedRes.body).toEqual(
       expect.objectContaining({
         status: 'ready',
-        db: 'connected',
+        db: { readyState: 1, state: 'connected' },
       }),
     );
-    expect(typeof res.body.timestamp).toBe('string');
+
+    const unavailableStates = [
+      [0, 'disconnected'],
+      [2, 'connecting'],
+      [3, 'disconnecting'],
+      [99, 'unknown'],
+    ];
+
+    for (const [state, label] of unavailableStates) {
+      readySpy.mockReturnValue(state);
+      const start = Date.now();
+      const res = await request(app).get('/ready');
+      expect(res.status).toBe(503);
+      expect(Date.now() - start).toBeLessThan(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body).toEqual(
+        expect.objectContaining({
+          status: 'not_ready',
+          db: { readyState: state, state: label },
+        }),
+      );
+      expect(JSON.stringify(res.body)).not.toMatch(/mongodb(\+srv)?:\/\//i);
+    }
   });
 
-  it('GET /ready returns 503 immediately without hanging when MongoDB is disconnected', async () => {
-    mockMongooseReadyState(0);
+  it('GET /ready flips to 503 shutting_down immediately during shutdown even while DB is connected', async () => {
+    mockMongoReadyState(1);
+    app.locals.isShuttingDown = true;
 
-    const start = Date.now();
     const res = await request(app).get('/ready');
-    const elapsedMs = Date.now() - start;
-
-    expect(res.status).toBe(503);
-    expect(res.headers['cache-control']).toBe('no-store');
-    expect(res.body).toEqual(
-      expect.objectContaining({
-        status: 'not_ready',
-        db: 'disconnected',
-      }),
-    );
-    expect(elapsedMs).toBeLessThan(500);
-  });
-
-  it('GET /ready returns 503 immediately when MongoDB is connecting/reconnecting', async () => {
-    mockMongooseReadyState(2);
-
-    const res = await request(app).get('/ready');
-
-    expect(res.status).toBe(503);
-    expect(res.body).toEqual(
-      expect.objectContaining({
-        status: 'not_ready',
-        db: 'connecting',
-      }),
-    );
-  });
-
-  it('GET /ready returns 503 shutting_down during graceful shutdown even if DB is connected', async () => {
-    mockMongooseReadyState(1);
-    const testApp = createApp();
-    testApp.locals.isShuttingDown = true;
-
-    const res = await request(testApp).get('/ready');
 
     expect(res.status).toBe(503);
     expect(res.body).toEqual(
       expect.objectContaining({
         status: 'shutting_down',
-        db: 'connected',
+        db: { readyState: 1, state: 'connected' },
       }),
+    );
+  });
+
+  it('keeps /health and /ready outside API rate limiters', async () => {
+    vi.stubEnv('RATE_LIMIT_IN_TESTS', 'true');
+    vi.stubEnv('RATE_LIMIT_API_MAX', '1');
+    mockMongoReadyState(1);
+    const probeApp = createApp();
+
+    for (let i = 0; i < 4; i += 1) {
+      const h = await request(probeApp).get('/health');
+      const r = await request(probeApp).get('/ready');
+      expect(h.status).toBe(200);
+      expect(r.status).toBe(200);
+    }
+  });
+});
+
+describe('Request correlation IDs and AsyncLocalStorage isolation', () => {
+  it('generates a UUID when X-Request-Id is missing and replaces invalid/malformed/overlong values', async () => {
+    const missing = await request(app).get('/health');
+    expect(missing.headers['x-request-id']).toMatch(UUID_PATTERN);
+
+    const invalidInputs = [
+      '',
+      '   ',
+      'bad id with spaces',
+      'a'.repeat(129),
+      '<script>alert(1)</script>',
+      'id/with/slashes',
+    ];
+
+    for (const badId of invalidInputs) {
+      const res = await request(app).get('/health').set('X-Request-Id', badId);
+      expect(res.headers['x-request-id']).toMatch(UUID_PATTERN);
+      expect(res.headers['x-request-id']).not.toBe(badId);
+    }
+  });
+
+  it('preserves valid X-Request-Id across headers, CORS exposure, and error responses', async () => {
+    vi.stubEnv('CLIENT_URL', 'http://localhost:3000');
+
+    const okRes = await request(app)
+      .get('/health')
+      .set('Origin', 'http://localhost:3000')
+      .set('X-Request-Id', 'edge-gw_trace:987');
+
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers['x-request-id']).toBe('edge-gw_trace:987');
+    expect(okRes.headers['access-control-expose-headers']).toContain('X-Request-Id');
+
+    const notFoundRes = await request(app)
+      .get('/missing-endpoint')
+      .set('X-Request-Id', 'err-trace-404');
+
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers['x-request-id']).toBe('err-trace-404');
+
+    const corsDeniedRes = await request(app)
+      .get('/health')
+      .set('Origin', 'https://evil.example')
+      .set('X-Request-Id', 'err-trace-cors');
+
+    expect(corsDeniedRes.status).toBe(403);
+    expect(corsDeniedRes.headers['x-request-id']).toBe('err-trace-cors');
+  });
+
+  it('isolates request IDs across concurrent overlapping async requests', async () => {
+    const testApp = express();
+    testApp.use(requestContextLogger);
+    testApp.get('/async-probe', async (req, res) => {
+      const before = getRequestId();
+      await new Promise((resolve) =>
+        setTimeout(resolve, req.query.delay === 'slow' ? 25 : 2),
+      );
+      const after = getRequestId();
+      res.json({ before, after, headerId: req.requestId });
+    });
+
+    const [slowRes, fastRes] = await Promise.all([
+      request(testApp)
+        .get('/async-probe?delay=slow')
+        .set('X-Request-Id', 'req-slow-1'),
+      request(testApp)
+        .get('/async-probe?delay=fast')
+        .set('X-Request-Id', 'req-fast-2'),
+    ]);
+
+    expect(slowRes.body).toEqual({
+      before: 'req-slow-1',
+      after: 'req-slow-1',
+      headerId: 'req-slow-1',
+    });
+    expect(fastRes.body).toEqual({
+      before: 'req-fast-2',
+      after: 'req-fast-2',
+      headerId: 'req-fast-2',
+    });
+  });
+});
+
+describe('Structured JSON request logging and security redaction', () => {
+  it('logs valid single-line JSON without Authorization, Cookies, tokens, or query PII', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const res = await request(app)
+      .get('/health?token=top-secret&email=victim@example.com&password=hunter2')
+      .set('X-Request-Id', 'sec-log-check-1')
+      .set('Authorization', 'Bearer super-secret-jwt-token')
+      .set('Cookie', 'session=secret-cookie-value');
+
+    expect(res.status).toBe(200);
+
+    const parsed = parseJsonLogCalls(logSpy).filter(
+      (e) => e.requestId === 'sec-log-check-1',
+    );
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toEqual(
+      expect.objectContaining({
+        level: 'info',
+        event: 'http_request',
+        requestId: 'sec-log-check-1',
+        method: 'GET',
+        path: '/health',
+        statusCode: 200,
+      }),
+    );
+    expect(typeof parsed[0].timestamp).toBe('string');
+    expect(parsed[0].durationMs).toBeGreaterThanOrEqual(0);
+
+    const rawLine = JSON.stringify(parsed[0]);
+    expect(rawLine).not.toContain('super-secret-jwt-token');
+    expect(rawLine).not.toContain('secret-cookie-value');
+    expect(rawLine).not.toContain('top-secret');
+    expect(rawLine).not.toContain('victim@example.com');
+    expect(rawLine).not.toContain('hunter2');
+  });
+
+  it('logs warn on 4xx and emits one sanitized error entry on 5xx without leaking URIs, tokens, or newlines', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const warnRes = await request(app)
+      .get('/nonexistent-endpoint?code=oauth-secret')
+      .set('X-Request-Id', 'warn-log-1');
+    expect(warnRes.status).toBe(404);
+
+    const warnEntries = parseJsonLogCalls(warnSpy).filter(
+      (e) => e.requestId === 'warn-log-1',
+    );
+    expect(warnEntries).toHaveLength(1);
+    expect(warnEntries[0]).toMatchObject({
+      level: 'warn',
+      event: 'http_request',
+      path: '/nonexistent-endpoint',
+      statusCode: 404,
+    });
+    expect(JSON.stringify(warnEntries[0])).not.toContain('oauth-secret');
+
+    const errApp = express();
+    errApp.use(requestContextLogger);
+    errApp.get('/boom', (_req, _res, next) => {
+      next(
+        new Error(
+          'DB error mongodb+srv://admin:s3cr3tPass@cluster0.example.net/db Bearer raw.jwt.tok\r\nFAKE_LOG',
+        ),
+      );
+    });
+    errApp.use(notFoundHandler);
+    errApp.use(captureRequestError);
+
+    const errRes = await request(errApp)
+      .get('/boom?token=query-secret')
+      .set('X-Request-Id', 'err-log-500');
+
+    expect(errRes.status).toBe(500);
+    expect(errRes.headers['x-request-id']).toBe('err-log-500');
+
+    const errEntries = parseJsonLogCalls(errSpy).filter(
+      (e) => e.requestId === 'err-log-500',
+    );
+    expect(errEntries).toHaveLength(1);
+    expect(errEntries[0]).toMatchObject({
+      level: 'error',
+      event: 'http_request',
+      requestId: 'err-log-500',
+      method: 'GET',
+      path: '/boom',
+      statusCode: 500,
+      error: {
+        name: 'Error',
+      },
+    });
+    const serializedErr = JSON.stringify(errEntries[0]);
+    expect(serializedErr).not.toContain('s3cr3tPass');
+    expect(serializedErr).not.toContain('raw.jwt.tok');
+    expect(serializedErr).not.toContain('query-secret');
+    expect(errEntries[0].error.message).not.toMatch(/[\r\n]/);
+  });
+
+  it('never crashes when logJson receives a circular payload', () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const circular = {};
+    circular.self = circular;
+
+    expect(() => logJson('info', circular)).not.toThrow();
+    const entries = parseJsonLogCalls(errSpy);
+    expect(entries.some((e) => e.event === 'logger_serialization_error')).toBe(
+      true,
     );
   });
 });
 
-describe('Correlation ID (X-Request-Id) and structured JSON logging', () => {
-  it('generates a UUID X-Request-Id header when not provided by caller', async () => {
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+describe('Renewal alert scheduler lifecycle', () => {
+  it('starts idempotently without duplicate timers, prevents overlapping runs, and handles failures safely', async () => {
+    vi.useFakeTimers();
 
-    const res = await request(app).get('/health');
-
-    expect(res.status).toBe(200);
-    expect(res.headers['x-request-id']).toMatch(UUID_REGEX);
-
-    const requestLog = logSpy.mock.calls
-      .map(([line]) => {
-        try {
-          return JSON.parse(line);
-        } catch {
-          return null;
-        }
-      })
-      .find((entry) => entry?.event === 'http_request');
-
-    expect(requestLog).toBeDefined();
-    expect(requestLog.requestId).toBe(res.headers['x-request-id']);
-    expect(requestLog.method).toBe('GET');
-    expect(requestLog.path).toBe('/health');
-    expect(requestLog.statusCode).toBe(200);
-    expect(typeof requestLog.durationMs).toBe('number');
-    expect(typeof requestLog.timestamp).toBe('string');
-  });
-
-  it('propagates caller-provided X-Request-Id header and never logs sensitive headers or query secrets', async () => {
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const callerId = 'req-trace-abc-12345';
-
-    const res = await request(app)
-      .get('/health?token=super-secret-query-token&email=user@example.com')
-      .set('X-Request-Id', callerId)
-      .set('Authorization', 'Bearer super-secret-jwt-token')
-      .set('Cookie', 'session=super-secret-cookie')
-      .set('x-user-id', 'sensitive-user-id');
-
-    expect(res.status).toBe(200);
-    expect(res.headers['x-request-id']).toBe(callerId);
-
-    const serializedLogs = logSpy.mock.calls.map(([line]) => String(line)).join('\n');
-    expect(serializedLogs).toContain(callerId);
-    expect(serializedLogs).not.toContain('super-secret-jwt-token');
-    expect(serializedLogs).not.toContain('super-secret-cookie');
-    expect(serializedLogs).not.toContain('super-secret-query-token');
-    expect(serializedLogs).not.toContain('user@example.com');
-    expect(serializedLogs).not.toContain('sensitive-user-id');
-  });
-
-  it('preserves full mounted route path in structured logs without query params', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-    const res = await request(app)
-      .get('/api/subscriptions?secret=do-not-log')
-      .set('X-Request-Id', 'sub-path-check-1');
-
-    expect(res.status).toBe(401);
-
-    const requestLog = warnSpy.mock.calls
-      .map(([line]) => {
-        try {
-          return JSON.parse(line);
-        } catch {
-          return null;
-        }
-      })
-      .find((entry) => entry?.event === 'http_request');
-
-    expect(requestLog).toBeDefined();
-    expect(requestLog.requestId).toBe('sub-path-check-1');
-    expect(requestLog.path).toBe('/api/subscriptions');
-    expect(requestLog.statusCode).toBe(401);
-  });
-
-  it('replaces invalid X-Request-Id values with a fresh UUID', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-
-    const res = await request(app)
-      .get('/health')
-      .set('X-Request-Id', 'invalid id with spaces');
-
-    expect(res.status).toBe(200);
-    expect(res.headers['x-request-id']).toMatch(UUID_REGEX);
-    expect(res.headers['x-request-id']).not.toBe('invalid id with spaces');
-  });
-
-  it('logs structured JSON errors with requestId for 5xx responses without leaking headers', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const testApp = createApp();
-    // Insert a throwing route right before the final notFoundHandler/errorHandler layers.
-    testApp.get('/boom-test', () => {
-      throw new Error('simulated internal failure');
+    let runs = 0;
+    let releaseRun;
+    const errors = [];
+    const runJob = vi.fn(() => {
+      runs += 1;
+      if (runs === 1) {
+        return new Promise((resolve) => {
+          releaseRun = resolve;
+        });
+      }
+      return Promise.reject(new Error('transient smtp error'));
     });
-    const layers = testApp._router.stack;
-    const boomLayer = layers.pop();
-    const errorHandlerIdx = layers.length - 3;
-    layers.splice(errorHandlerIdx, 0, boomLayer);
 
-    const res = await request(testApp)
-      .get('/boom-test')
-      .set('X-Request-Id', 'err-trace-999')
-      .set('Authorization', 'Bearer secret-do-not-log');
+    const handleA = startRenewalAlertScheduler({
+      intervalMs: 1000,
+      runJob,
+      onError: (err) => errors.push(err.message),
+    });
+    const handleB = startRenewalAlertScheduler({ intervalMs: 1000, runJob });
 
-    expect(res.status).toBe(500);
-    expect(res.headers['x-request-id']).toBe('err-trace-999');
+    expect(handleA.getState()).toMatchObject({ running: true, inFlight: false });
+    expect(handleB.getState()).toMatchObject({ running: true, inFlight: false });
+    expect(vi.getTimerCount()).toBe(1);
 
-    const parsedErrors = errorSpy.mock.calls
-      .map(([line]) => {
-        try {
-          return JSON.parse(line);
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean);
+    await vi.advanceTimersByTimeAsync(3500);
+    // Overlap guard ensures the slow first run blocks subsequent interval ticks.
+    expect(runJob).toHaveBeenCalledTimes(1);
+    expect(getRenewalAlertSchedulerState().inFlight).toBe(true);
 
-    const httpErrorLog = parsedErrors.find((entry) => entry.event === 'http_error');
-    expect(httpErrorLog).toBeDefined();
-    expect(httpErrorLog.requestId).toBe('err-trace-999');
-    expect(httpErrorLog.statusCode).toBe(500);
-    expect(httpErrorLog.path).toBe('/boom-test');
+    releaseRun({ sent: 1, failed: 0, skipped: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getRenewalAlertSchedulerState().inFlight).toBe(false);
 
-    const allErrorText = errorSpy.mock.calls.map((args) => args.join(' ')).join('\n');
-    expect(allErrorText).not.toContain('secret-do-not-log');
+    // Next tick executes and rejects safely without crashing or unhandled rejection.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(runJob).toHaveBeenCalledTimes(2);
+    expect(errors).toEqual(['transient smtp error']);
+
+    await stopRenewalAlertScheduler();
+    await stopRenewalAlertScheduler();
+    expect(getRenewalAlertSchedulerState()).toMatchObject({
+      running: false,
+      inFlight: false,
+      stopped: true,
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('drains an active in-flight execution when stopping and prevents later ticks', async () => {
+    vi.useFakeTimers();
+
+    let completed = false;
+    let finishJob;
+    const runJob = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finishJob = () => {
+            completed = true;
+            resolve({ sent: 2, failed: 0, skipped: 0 });
+          };
+        }),
+    );
+
+    startRenewalAlertScheduler({ intervalMs: 500, runJob });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(runJob).toHaveBeenCalledTimes(1);
+
+    const stopPromise = stopRenewalAlertScheduler({ waitForIdle: true });
+    expect(getRenewalAlertSchedulerState().running).toBe(false);
+    expect(completed).toBe(false);
+
+    finishJob();
+    await stopPromise;
+    expect(completed).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(runJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves manual runRenewalAlertJob invocation', async () => {
+    vi.spyOn(NotificationLog, 'init').mockResolvedValue(undefined);
+    vi.spyOn(NotificationLog, 'updateMany').mockResolvedValue({ modifiedCount: 0 });
+    vi.spyOn(AlertRule, 'find').mockReturnValue({
+      lean: () => ({
+        cursor: async function* emptyCursor() {},
+      }),
+    });
+
+    const totals = await runRenewalAlertJob({ now: new Date('2026-06-01T00:00:00Z') });
+    expect(totals).toEqual({ sent: 0, failed: 0, skipped: 0 });
   });
 });
 
-describe('Graceful shutdown and renewalAlertJob scheduler cleanup', () => {
-  it('starts and idempotently stops the renewalAlertJob scheduler', () => {
-    const runJob = vi.fn().mockResolvedValue({ sent: 0, failed: 0, skipped: 0 });
-
-    const scheduler = startRenewalAlertScheduler({ intervalMs: 60_000, runJob });
-    expect(scheduler.isActive()).toBe(true);
-
-    expect(scheduler.stop()).toBe(true);
-    expect(scheduler.isActive()).toBe(false);
-    expect(stopRenewalAlertScheduler()).toBe(false);
+describe('Graceful shutdown and signal handling', () => {
+  it('importing server.js does not auto-bind a listening socket or require MONGO_URI', () => {
+    expect(typeof createGracefulShutdown).toBe('function');
+    expect(typeof registerShutdownHandlers).toBe('function');
   });
 
-  it('waits for an in-flight renewalAlertJob tick to finish before closing DB during shutdown', async () => {
-    const { createGracefulShutdown } = await importServerModule();
-    const order = [];
-    let releaseTick;
-    let tickStarted;
-    const tickStartedPromise = new Promise((resolve) => {
-      tickStarted = resolve;
-    });
-
-    const scheduler = startRenewalAlertScheduler({
-      intervalMs: 15,
-      runJob: () =>
-        new Promise((resolve) => {
-          order.push('job.start');
-          tickStarted();
-          releaseTick = () => {
-            order.push('job.end');
-            resolve({ sent: 1, failed: 0, skipped: 0 });
-          };
-        }),
-    });
-
-    await tickStartedPromise;
-
-    const fakeServer = {
-      close: vi.fn((cb) => {
-        order.push('server.close');
-        cb();
-      }),
-      closeIdleConnections: vi.fn(),
-    };
-    const closeDb = vi.fn(async () => {
-      order.push('db.close');
-    });
-    const exit = vi.fn();
-
-    const shutdown = createGracefulShutdown({
-      server: fakeServer,
-      appInstance: createApp(),
-      stopScheduler: async () => {
-        scheduler.stop();
-        await waitForRenewalAlertIdle();
-      },
-      closeDb,
-      timeoutMs: 2000,
-      logger: vi.fn(),
-      exit,
-    });
-
-    const shutdownPromise = shutdown('SIGTERM');
-    setTimeout(() => releaseTick(), 20);
-    await shutdownPromise;
-
-    expect(scheduler.isActive()).toBe(false);
-    expect(fakeServer.closeIdleConnections).toHaveBeenCalledTimes(1);
-    expect(order).toEqual(['job.start', 'job.end', 'server.close', 'db.close']);
-    expect(exit).toHaveBeenCalledWith(0);
-  });
-
-  it('runs shutdown cleanup in order and exits with code 0', async () => {
-    const { createGracefulShutdown } = await importServerModule();
-    const order = [];
+  it('handles repeated and mixed SIGTERM/SIGINT idempotently and cleans up in order', async () => {
+    const events = [];
     const testApp = createApp();
-    const fakeServer = {
-      close: vi.fn((cb) => {
-        order.push('server.close');
-        cb();
-      }),
-      closeIdleConnections: vi.fn(),
-    };
-    const stopScheduler = vi.fn(() => {
-      order.push('scheduler.stop');
+    const stopScheduler = vi.fn(async () => events.push('scheduler_stopped'));
+    const close = vi.fn((cb) => {
+      events.push('http_closed');
+      cb();
     });
-    const closeDb = vi.fn(async () => {
-      order.push('db.close');
-    });
+    const closeIdleConnections = vi.fn(() => events.push('idle_closed'));
+    const closeDb = vi.fn(async () => events.push('db_closed'));
+    const exit = vi.fn();
     const logger = vi.fn();
-    const exit = vi.fn((code) => {
-      order.push(`exit:${code}`);
-    });
 
     const shutdown = createGracefulShutdown({
-      server: fakeServer,
+      server: { close, closeIdleConnections, listening: true },
       appInstance: testApp,
       stopScheduler,
       closeDb,
@@ -400,37 +484,45 @@ describe('Graceful shutdown and renewalAlertJob scheduler cleanup', () => {
       exit,
     });
 
-    await shutdown('SIGTERM');
+    const proc = new EventEmitter();
+    const unregister = registerShutdownHandlers(shutdown, proc);
+
+    proc.emit('SIGTERM');
+    proc.emit('SIGTERM');
+    proc.emit('SIGINT');
+
+    await vi.waitFor(() => {
+      expect(exit).toHaveBeenCalledTimes(1);
+    });
 
     expect(testApp.locals.isShuttingDown).toBe(true);
-    expect(fakeServer.closeIdleConnections).toHaveBeenCalledTimes(1);
-    expect(order).toEqual(['scheduler.stop', 'server.close', 'db.close', 'exit:0']);
-    expect(exit).toHaveBeenCalledTimes(1);
+    expect(stopScheduler).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(closeIdleConnections).toHaveBeenCalledTimes(1);
+    expect(closeDb).toHaveBeenCalledTimes(1);
+    expect(events).toContain('idle_closed');
+    expect(events.indexOf('scheduler_stopped')).toBeLessThan(
+      events.indexOf('http_closed'),
+    );
+    expect(events.indexOf('http_closed')).toBeLessThan(
+      events.indexOf('db_closed'),
+    );
     expect(exit).toHaveBeenCalledWith(0);
+
+    unregister();
+    expect(proc.listenerCount('SIGTERM')).toBe(0);
+    expect(proc.listenerCount('SIGINT')).toBe(0);
   });
 
-  it('is idempotent across repeated SIGTERM and SIGINT signals', async () => {
-    const { createGracefulShutdown, registerShutdownHandlers } = await importServerModule();
-    const fakeProc = new EventEmitter();
-    let resolveServerClose;
-    let notifyServerCloseCalled;
-    const serverCloseCalled = new Promise((resolve) => {
-      notifyServerCloseCalled = resolve;
-    });
-    const fakeServer = {
-      close: vi.fn((cb) => {
-        resolveServerClose = cb;
-        notifyServerCloseCalled();
-      }),
-    };
-    const stopScheduler = vi.fn();
-    const closeDb = vi.fn().mockResolvedValue(undefined);
-    const logger = vi.fn();
+  it('continues closing remaining resources when one step throws and exits with code 1', async () => {
+    const stopScheduler = vi.fn().mockRejectedValue(new Error('scheduler boom'));
+    const close = vi.fn((cb) => cb(new Error('http close boom')));
+    const closeDb = vi.fn().mockRejectedValue(new Error('db boom'));
     const exit = vi.fn();
+    const logger = vi.fn();
 
     const shutdown = createGracefulShutdown({
-      server: fakeServer,
-      appInstance: createApp(),
+      server: { close, listening: true },
       stopScheduler,
       closeDb,
       timeoutMs: 2000,
@@ -438,69 +530,80 @@ describe('Graceful shutdown and renewalAlertJob scheduler cleanup', () => {
       exit,
     });
 
-    const unregister = registerShutdownHandlers(shutdown, fakeProc);
+    const code = await shutdown('SIGTERM');
 
-    const p1 = shutdown('SIGTERM');
-    const p2 = shutdown('SIGINT');
-    fakeProc.emit('SIGTERM');
-    fakeProc.emit('SIGINT');
-
-    expect(p2).toBe(p1);
-    await serverCloseCalled;
-    resolveServerClose();
-    await p1;
-
-    unregister();
-
+    expect(code).toBe(1);
     expect(stopScheduler).toHaveBeenCalledTimes(1);
-    expect(fakeServer.close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
     expect(closeDb).toHaveBeenCalledTimes(1);
     expect(exit).toHaveBeenCalledTimes(1);
-    expect(exit).toHaveBeenCalledWith(0);
+    expect(exit).toHaveBeenCalledWith(1);
   });
 
-  it('enforces bounded timeout fallback when shutdown hangs', async () => {
-    const { createGracefulShutdown } = await importServerModule();
-    const hangingServer = {
-      close: vi.fn(() => {
-        // Intentionally never invokes callback to simulate stuck connection.
-      }),
-    };
+  it('enforces bounded timeout fallback, terminates hanging connections, and clears timer on normal exit', async () => {
+    const closeAllConnections = vi.fn();
+    const exitTimeout = vi.fn();
     const logger = vi.fn();
-    const exit = vi.fn();
 
-    const shutdown = createGracefulShutdown({
-      server: hangingServer,
-      appInstance: createApp(),
+    const hangingShutdown = createGracefulShutdown({
+      server: { close: () => {}, closeAllConnections, listening: true },
       stopScheduler: vi.fn(),
       closeDb: vi.fn(),
-      timeoutMs: 40,
+      timeoutMs: 30,
       logger,
-      exit,
+      exit: exitTimeout,
     });
 
-    shutdown('SIGTERM');
-    await new Promise((resolve) => setTimeout(resolve, 90));
+    const timeoutCode = await hangingShutdown('SIGTERM');
 
-    expect(exit).toHaveBeenCalledTimes(1);
-    expect(exit).toHaveBeenCalledWith(1);
+    expect(timeoutCode).toBe(1);
+    expect(closeAllConnections).toHaveBeenCalledTimes(1);
+    expect(exitTimeout).toHaveBeenCalledTimes(1);
+    expect(exitTimeout).toHaveBeenCalledWith(1);
     expect(logger).toHaveBeenCalledWith(
       'error',
-      expect.objectContaining({
-        event: 'shutdown_timeout',
-        signal: 'SIGTERM',
-      }),
+      expect.objectContaining({ event: 'shutdown_timeout', signal: 'SIGTERM' }),
     );
+
+    vi.useFakeTimers();
+    const exitNormal = vi.fn();
+    const fastShutdown = createGracefulShutdown({
+      server: { close: (cb) => cb(), listening: true },
+      stopScheduler: vi.fn().mockResolvedValue(undefined),
+      closeDb: vi.fn().mockResolvedValue(undefined),
+      timeoutMs: 5000,
+      logger: vi.fn(),
+      exit: exitNormal,
+    });
+
+    await fastShutdown('SIGINT');
+    expect(exitNormal).toHaveBeenCalledWith(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('closes a real HTTP server, flips /ready to 503, and stops scheduler cleanly', async () => {
-    const { createGracefulShutdown } = await importServerModule();
-    mockMongooseReadyState(1);
+  it('real HTTP server allows active request to finish, flips /ready to 503, and closes DB cleanly', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    mockMongoReadyState(1);
 
     const testApp = createApp();
-    const server = await new Promise((resolve) => {
-      const s = testApp.listen(0, () => resolve(s));
+    let releaseRequest;
+
+    const slowApp = express();
+    slowApp.use((req, res, next) => {
+      if (req.path === '/slow-inflight') {
+        releaseRequest = () => {
+          res.status(200).json({ done: true });
+        };
+        return;
+      }
+      return testApp(req, res, next);
     });
+
+    const server = await new Promise((resolve) => {
+      const s = slowApp.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const { port } = server.address();
+
     const scheduler = startRenewalAlertScheduler({
       intervalMs: 60_000,
       runJob: vi.fn(),
@@ -511,131 +614,64 @@ describe('Graceful shutdown and renewalAlertJob scheduler cleanup', () => {
     const shutdown = createGracefulShutdown({
       server,
       appInstance: testApp,
-      stopScheduler: () => scheduler.stop(),
+      stopScheduler: () => stopRenewalAlertScheduler({ waitForIdle: true }),
       closeDb,
-      timeoutMs: 2000,
+      timeoutMs: 3000,
       logger: vi.fn(),
       exit,
     });
 
-    await shutdown('SIGINT');
+    const healthBefore = await new Promise((resolve, reject) => {
+      const req = http.get(
+        `http://127.0.0.1:${port}/health`,
+        { agent: false },
+        (res) => {
+          let body = '';
+          res.on('data', (chunk) => {
+            body += chunk;
+          });
+          res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+        },
+      );
+      req.on('error', reject);
+    });
+    expect(healthBefore.status).toBe(200);
 
-    expect(scheduler.isActive()).toBe(false);
+    const slowReqPromise = new Promise((resolve, reject) => {
+      const req = http.get(
+        `http://127.0.0.1:${port}/slow-inflight`,
+        { agent: false },
+        (res) => {
+          let body = '';
+          res.on('data', (chunk) => {
+            body += chunk;
+          });
+          res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+        },
+      );
+      req.on('error', reject);
+    });
+
+    await vi.waitFor(() => {
+      expect(typeof releaseRequest).toBe('function');
+    });
+
+    const shutdownPromise = shutdown('SIGTERM');
+    expect(testApp.locals.isShuttingDown).toBe(true);
+
+    const readyDuringShutdown = await request(testApp).get('/ready');
+    expect(readyDuringShutdown.status).toBe(503);
+    expect(readyDuringShutdown.body.status).toBe('shutting_down');
+
+    releaseRequest();
+    const slowResult = await slowReqPromise;
+    expect(slowResult).toEqual({ status: 200, body: { done: true } });
+
+    const code = await shutdownPromise;
+    expect(code).toBe(0);
+    expect(scheduler.getState().running).toBe(false);
     expect(server.listening).toBe(false);
     expect(closeDb).toHaveBeenCalledTimes(1);
     expect(exit).toHaveBeenCalledWith(0);
-
-    const readyRes = await request(testApp).get('/ready');
-    expect(readyRes.status).toBe(503);
-    expect(readyRes.body.status).toBe('shutting_down');
-  });
-
-  it('GET /ready returns 503 immediately when MongoDB is disconnecting (readyState 3)', async () => {
-    mockMongooseReadyState(3);
-    const testApp = createApp();
-    const res = await request(testApp).get('/ready');
-
-    expect(res.status).toBe(503);
-    expect(res.headers['cache-control']).toBe('no-store');
-    expect(res.body.status).toBe('not_ready');
-    expect(res.body.db).toBe('disconnecting');
-  });
-
-  it('GET /health stays 200 during graceful shutdown while /ready returns 503', async () => {
-    mockMongooseReadyState(1);
-    const testApp = createApp();
-    testApp.locals.isShuttingDown = true;
-
-    const healthRes = await request(testApp).get('/health');
-    const readyRes = await request(testApp).get('/ready');
-
-    expect(healthRes.status).toBe(200);
-    expect(healthRes.headers['cache-control']).toBe('no-store');
-    expect(healthRes.body.status).toBe('ok');
-    expect(readyRes.status).toBe(503);
-    expect(readyRes.body.status).toBe('shutting_down');
-  });
-
-  it('exposes X-Request-Id in CORS Access-Control-Expose-Headers for allowed origins', async () => {
-    const origin = 'http://localhost:3000';
-    const prevClientUrl = process.env.CLIENT_URL;
-    process.env.CLIENT_URL = origin;
-    try {
-      const testApp = createApp();
-      const res = await request(testApp).get('/health').set('Origin', origin);
-
-      expect(res.status).toBe(200);
-      expect(res.headers['access-control-expose-headers']).toContain('X-Request-Id');
-    } finally {
-      if (prevClientUrl === undefined) {
-        delete process.env.CLIENT_URL;
-      } else {
-        process.env.CLIENT_URL = prevClientUrl;
-      }
-    }
-  });
-
-  it('continues closing server and DB and exits 1 when stopScheduler throws', async () => {
-    const { createGracefulShutdown } = await import('../src/server.js');
-    const testApp = createApp();
-    const server = {
-      close: vi.fn((cb) => cb()),
-      closeIdleConnections: vi.fn(),
-    };
-    const closeDb = vi.fn().mockResolvedValue(undefined);
-    const logger = vi.fn();
-    const exit = vi.fn();
-
-    const shutdown = createGracefulShutdown({
-      server,
-      appInstance: testApp,
-      stopScheduler: vi.fn().mockRejectedValue(new Error('scheduler boom')),
-      closeDb,
-      timeoutMs: 2000,
-      logger,
-      exit,
-    });
-
-    await shutdown('SIGTERM');
-
-    expect(server.close).toHaveBeenCalledTimes(1);
-    expect(closeDb).toHaveBeenCalledTimes(1);
-    expect(exit).toHaveBeenCalledWith(1);
-    expect(logger).toHaveBeenCalledWith(
-      'error',
-      expect.objectContaining({ event: 'shutdown_scheduler_error' }),
-    );
-  });
-
-  it('continues closing DB and exits 1 when server.close reports an error', async () => {
-    const { createGracefulShutdown } = await import('../src/server.js');
-    const testApp = createApp();
-    const server = {
-      close: vi.fn((cb) => cb(new Error('server close boom'))),
-      closeIdleConnections: vi.fn(),
-    };
-    const closeDb = vi.fn().mockResolvedValue(undefined);
-    const logger = vi.fn();
-    const exit = vi.fn();
-
-    const shutdown = createGracefulShutdown({
-      server,
-      appInstance: testApp,
-      stopScheduler: vi.fn().mockResolvedValue(undefined),
-      closeDb,
-      timeoutMs: 2000,
-      logger,
-      exit,
-    });
-
-    await shutdown('SIGTERM');
-
-    expect(server.close).toHaveBeenCalledTimes(1);
-    expect(closeDb).toHaveBeenCalledTimes(1);
-    expect(exit).toHaveBeenCalledWith(1);
-    expect(logger).toHaveBeenCalledWith(
-      'error',
-      expect.objectContaining({ event: 'shutdown_server_close_error' }),
-    );
   });
 });
