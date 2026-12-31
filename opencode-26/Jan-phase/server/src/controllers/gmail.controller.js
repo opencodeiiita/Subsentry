@@ -10,7 +10,7 @@ import {
     generateState,
 } from '../config/gmail.config.js';
 import { SubscriptionCandidate } from '../models/SubscriptionCandidate.js';
-import { fetchTransactionalEmails, markNeedsReconnect } from '../services/emailFetcher.js';
+import { fetchTransactionalEmails, GmailFetchError, markNeedsReconnect } from '../services/emailFetcher.js';
 import {
     GmailReconnectError, gmailStatus, isRateLimited, isRevoked, isTransient,
 } from '../services/gmailRetry.js';

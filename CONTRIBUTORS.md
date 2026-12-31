@@ -14,6 +14,7 @@ This project exists because of your time, effort, and curiosity.
 | <img src="https://github.com/sanvichavan115-png.png?size=80" width="48" alt="sanvichavan115-png avatar"> | **Sanvi Sanjeev Chavan** | Second-year B.Tech AI & ML student at Universal AI University, exploring machine learning, web development, and open-source contributions. | [@sanvichavan115-png](https://github.com/sanvichavan115-png) |
 | <img src="https://github.com/preetisharma383.png?size=80" width="48" alt="preetisharma383 avatar"> | **Preeti Sharma** | MCA student and full-stack web developer interested in AI and open-source development. | [@preetisharma383](https://github.com/preetisharma383) |
 | <img src="https://github.com/KeerthanadeviBaskaran.png?size=80" width="48" alt="KeerthanadeviBaskaran avatar"> | **Keerthanadevi Baskaran** | 3rd year B.Tech AI and Data Science student interested in Python, Data Science, AI/ML, and open-source development. | [@KeerthanadeviBaskaran](https://github.com/KeerthanadeviBaskaran) |
+| <img src="https://github.com/ankush850.png?size=80" width="48" alt="ankush850 avatar"> | **Ankush Singh Rawat** | Looking to gain new experience in open source. | [@ankush850](https://github.com/ankush850) |
 ---
 
 ## ➕ How to add yourself (append at the end)
@@ -162,7 +163,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/iit2025187-crypto.png?size=80" width="48" alt="iit2025187-crypto avatar"> | **Bhaskar Sarate** | Second-year IT student at IIITA, learning machine learning. | [@iit2025187-crypto](https://github.com/iit2025187-crypto) |
 | <img src="https://github.com/sumitjp07.png?size=80" width="48" alt="sumitjp07 avatar"> | **Sumit Patil** | B.Tech student and full-stack dev contributing to OpenCode'26. | [@sumitjp07](https://github.com/sumitjp07) |
 | <img src="https://github.com/gkm563.png?size=80" width="48" alt="gkm563 avatar"> | **Gautam Kumar Maurya** | Third-year B.Tech CSE student at UIT Prayagraj, MediaWiki contributor and WikiClub Tech UIT Envoy exploring open-source full-stack systems. | [@gkm563](https://github.com/gkm563) |
-| <img src="https://github.com/ankush850.png?size=80" width="48" alt="ankush850 avatar"> | **Ankush Singh Rawat** | Looking to gain new experience in open source. | [@ankush850](https://github.com/ankush850) |
+| <img src="https://github.com/neerpatel2255.png?size=80" width="48" alt="neerpatel2255 avatar"> | **Neer Patel** | Second-year CSE (AI & ML) student at VIT Chennai interested in full-stack development and open source. | [@neerpatel2255](https://github.com/neerpatel2255) |
 ---
 
 ## 🧩 Notes
