@@ -76,7 +76,7 @@ export function convertCurrencyWithMeta(
   const fromRate = rates[from];
   const toRate = rates[to];
 
-  if (!fromRate || !toRate || fromRate <= 0 || toRate <= 0) {
+  if (!Number.isFinite(fromRate) || !Number.isFinite(toRate) || fromRate <= 0 || toRate <= 0) {
     return { amount: safeAmount, isSupported: false, converted: false };
   }
   if (from === to) {
