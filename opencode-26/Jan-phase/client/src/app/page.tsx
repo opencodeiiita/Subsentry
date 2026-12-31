@@ -1,4 +1,5 @@
 'use client';
+import Image from "next/image";
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -120,7 +121,7 @@ export default function Home() {
           <nav className="relative z-10 flex items-center justify-between px-6 lg:px-12 py-6">
             <Link href="/" className="flex items-center gap-3 group">
               <div className="relative">
-                <img
+                <Image width={40} height={40}
                   src="/logo.svg"
                   alt="SubSentry Logo"
                   className="w-10 h-10 rounded-xl shadow-lg shadow-blue-500/25 group-hover:shadow-blue-500/40 transition-shadow duration-300"
