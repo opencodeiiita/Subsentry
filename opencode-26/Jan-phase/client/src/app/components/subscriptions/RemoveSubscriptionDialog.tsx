@@ -4,9 +4,7 @@ import { useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, Trash2, Loader2, AlertCircle } from 'lucide-react';
 import { Subscription } from '@/lib/api';
-import { cn, formatCurrency } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
-import { getServiceIcon, getServiceColors } from '@/lib/service-icons';
+import { cn, formatCurrency } from '@/lib/utils';import { getServiceIcon, getServiceColors } from '@/lib/service-icons';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 
 interface RemoveSubscriptionDialogProps {

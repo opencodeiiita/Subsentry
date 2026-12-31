@@ -1,7 +1,7 @@
 'use client';
 
+import { Subscription } from '@/lib/api';
 import { Card } from '@/components/ui/card';
-import { AnalyticsOverview, Subscription } from '@/lib/api';
 import { convertCurrency, formatCurrency, isSupportedCurrency } from '@/lib/utils';
 import { Calendar, CreditCard, TrendingUp, Zap } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';

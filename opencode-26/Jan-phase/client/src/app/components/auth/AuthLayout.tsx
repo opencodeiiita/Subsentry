@@ -2,6 +2,7 @@
 
 import { ReactNode } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 
 interface AuthLayoutProps {
   children: ReactNode;
@@ -17,11 +18,13 @@ export default function AuthLayout({ children, mode }: AuthLayoutProps) {
         <div className="mb-10">
           <Link href="/" className="inline-flex items-center gap-3 group">
             <div className="relative">
-              <img
-                src="/logo.svg"
-                alt="SubSentry Logo"
-                className="w-10 h-10 rounded-xl shadow-lg shadow-blue-500/25 group-hover:shadow-blue-500/40 transition-shadow duration-300"
-              />
+             <Image
+                 src="/logo.svg"
+                 alt="SubSentry Logo"
+                 width={40}
+                 height={40}
+                 className="w-10 h-10 rounded-xl shadow-lg shadow-blue-500/25 group-hover:shadow-blue-500/40 transition-shadow duration-300"
+             />
             </div>
             <span className="text-2xl font-bold text-white tracking-tight">
               SubSentry
