@@ -1,7 +1,5 @@
 'use client';
 
-import Image from 'next/image';
-
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
@@ -125,8 +123,6 @@ export default function Home() {
               <div className="relative">
                 <Image
                   src="/logo.svg"
-                width={40}
-                height={40}
                   alt="SubSentry Logo"
                   width={40}
                   height={40}
