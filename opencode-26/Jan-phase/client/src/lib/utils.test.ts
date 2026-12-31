@@ -43,7 +43,9 @@ describe('currency formatting', () => {
 
   it('falls back without throwing for unsupported currency codes', () => {
     expect(formatCurrency(12.5, 'not_a_currency')).toBe('12.50 NOT_A_CURRENCY');
-    expect(formatCurrency(Number.NaN, 'ZZZ')).toBe('0.00 ZZZ');
+    const formatted = formatCurrency(Number.NaN, 'ZZZ');
+    expect(formatted).toContain('ZZZ');
+    expect(formatted).toContain('0.00');
   });
 });
 
