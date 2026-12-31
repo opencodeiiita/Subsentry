@@ -1,109 +1,186 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  formatCurrency,
+  DEFAULT_FX_RATES,
+  cn,
   convertCurrency,
   convertCurrencyWithMeta,
-  isSupportedCurrency,
+  formatCurrency,
+  formatDate,
+  formatFxRateDate,
+  getBillingCycleLabel,
+  getCategoryColor,
   getDaysUntilRenewal,
+  getSourceIcon,
+  getStatusColor,
+  isSupportedCurrency,
   isUrgentRenewal,
 } from './utils';
 
-describe('formatCurrency', () => {
-  it('formats USD with two decimal places', () => {
-    expect(formatCurrency(12.5, 'USD')).toBe('$12.50');
-  });
-
-  it('normalizes currency codes', () => {
-    expect(formatCurrency(20, ' usd ')).toBe('$20.00');
-  });
-
-  it('handles invalid numeric amounts', () => {
-    expect(formatCurrency(Number.NaN)).toBe('$0.00');
-  });
-
-  it('falls back for malformed currency codes', () => {
-    expect(formatCurrency(12.5, 'INVALID')).toBe('12.50 INVALID');
-  });
-
-  it('formats negative amounts correctly', () => {
-    expect(formatCurrency(-10)).toBe('-$10.00');
-  });
-});
-
-describe('currency conversion', () => {
-  const rates = { USD: 1, INR: 83, EUR: 0.92 };
-
-  it('converts USD to INR', () => {
-    expect(convertCurrency(10, 'USD', 'INR', rates)).toBe(830);
-  });
-
-  it('converts between two non-USD currencies', () => {
-    expect(convertCurrency(83, 'INR', 'EUR', rates)).toBeCloseTo(0.92);
-  });
-
-  it('does not convert the same currency', () => {
-    expect(convertCurrencyWithMeta(100, 'USD', 'USD', rates))
-      .toEqual({
-        amount: 100,
-        isSupported: true,
-        converted: false,
-      });
-  });
-
-  it('handles unsupported currencies', () => {
-    expect(convertCurrencyWithMeta(50, 'USD', 'XYZ', rates))
-      .toEqual({
-        amount: 50,
-        isSupported: false,
-        converted: false,
-      });
-  });
-
-  it('handles non-finite amounts', () => {
-    expect(convertCurrency(Number.NaN, 'USD', 'INR', rates)).toBe(0);
-  });
-
-  it('validates positive exchange rates', () => {
-    expect(isSupportedCurrency(' inr ', rates)).toBe(true);
-    expect(isSupportedCurrency('XYZ', rates)).toBe(false);
-    expect(isSupportedCurrency('USD', { USD: 0 })).toBe(false);
-  });
-});
-
-describe('renewal calculations', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(2027, 0, 5, 12));
-  });
-
+describe('client utils', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('returns zero for renewals due today', () => {
-    expect(getDaysUntilRenewal(new Date(2027, 0, 5))).toBe(0);
+  describe('cn', () => {
+    it('joins truthy class names and ignores falsy values', () => {
+      expect(cn('px-2', false, null, undefined, 'py-1', { active: true, hidden: false })).toBe(
+        'px-2 py-1 active'
+      );
+    });
   });
 
-  it('calculates an upcoming renewal', () => {
-    expect(getDaysUntilRenewal(new Date(2027, 0, 8))).toBe(3);
+  describe('formatCurrency', () => {
+    it('formats standard currencies with en-US locale conventions', () => {
+      expect(formatCurrency(15.99, 'USD')).toBe('$15.99');
+      expect(formatCurrency(1499, 'INR')).toBe('₹1,499.00');
+      expect(formatCurrency(9.5, 'EUR')).toBe('€9.50');
+    });
+
+    it('normalizes lowercase and padded currency codes and defaults empty codes to USD', () => {
+      expect(formatCurrency(10, ' usd ')).toBe('$10.00');
+      expect(formatCurrency(10, '')).toBe('$10.00');
+    });
+
+    it('sanitizes non-finite amounts to zero', () => {
+      expect(formatCurrency(Number.NaN, 'USD')).toBe('$0.00');
+      expect(formatCurrency(Number.POSITIVE_INFINITY, 'USD')).toBe('$0.00');
+    });
+
+    it('falls back cleanly for invalid currency codes', () => {
+      expect(formatCurrency(12.5, 'not_a_currency')).toBe('12.50 NOT_A_CURRENCY');
+    });
   });
 
-  it('returns a negative number for overdue renewals', () => {
-    expect(getDaysUntilRenewal(new Date(2027, 0, 4))).toBe(-1);
+  describe('isSupportedCurrency', () => {
+    it('recognizes supported codes case-insensitively and trims whitespace', () => {
+      expect(isSupportedCurrency('USD')).toBe(true);
+      expect(isSupportedCurrency(' inr ')).toBe(true);
+      expect(isSupportedCurrency('ZZZ')).toBe(false);
+      expect(isSupportedCurrency('')).toBe(false);
+    });
+
+    it('rejects non-positive and non-finite custom rates', () => {
+      expect(isSupportedCurrency('ABC', { ABC: 0 })).toBe(false);
+      expect(isSupportedCurrency('ABC', { ABC: -1.5 })).toBe(false);
+      expect(isSupportedCurrency('ABC', { ABC: Number.NaN })).toBe(false);
+      expect(isSupportedCurrency('ABC', { ABC: Number.POSITIVE_INFINITY })).toBe(false);
+    });
   });
 
-  it('marks renewals due within three days as urgent', () => {
-    expect(isUrgentRenewal(new Date(2027, 0, 5))).toBe(true);
-    expect(isUrgentRenewal(new Date(2027, 0, 8))).toBe(true);
+  describe('convertCurrencyWithMeta & convertCurrency', () => {
+    it('returns unconverted amount when source and target currencies match', () => {
+      expect(convertCurrencyWithMeta(25, 'usd', ' USD ')).toEqual({
+        amount: 25,
+        isSupported: true,
+        converted: false,
+      });
+    });
+
+    it('converts between supported currencies via USD base rate', () => {
+      const result = convertCurrencyWithMeta(10, 'USD', 'INR');
+      expect(result.isSupported).toBe(true);
+      expect(result.converted).toBe(true);
+      expect(result.amount).toBeCloseTo(10 * DEFAULT_FX_RATES.INR, 6);
+
+      const eurToGbp = convertCurrency(100, 'EUR', 'GBP');
+      expect(eurToGbp).toBeCloseTo((100 / DEFAULT_FX_RATES.EUR) * DEFAULT_FX_RATES.GBP, 6);
+    });
+
+    it('returns unconverted amount with isSupported=false for unknown or invalid rates', () => {
+      expect(convertCurrencyWithMeta(40, 'XYZ', 'USD')).toEqual({
+        amount: 40,
+        isSupported: false,
+        converted: false,
+      });
+      expect(convertCurrencyWithMeta(40, 'USD', 'BAD', { USD: 1, BAD: 0 })).toEqual({
+        amount: 40,
+        isSupported: false,
+        converted: false,
+      });
+    });
+
+    it('coerces non-finite amounts to zero', () => {
+      expect(convertCurrency(Number.NaN, 'USD', 'EUR')).toBe(0);
+    });
   });
 
-  it('does not mark distant or overdue renewals as urgent', () => {
-    expect(isUrgentRenewal(new Date(2027, 0, 9))).toBe(false);
-    expect(isUrgentRenewal(new Date(2027, 0, 4))).toBe(false);
+  describe('date helpers', () => {
+    it('formats FX rate timestamps and returns empty string for missing or invalid values', () => {
+      expect(formatFxRateDate('2026-12-01T12:00:00.000Z')).toBe('Dec 1, 2026');
+      expect(formatFxRateDate(null)).toBe('');
+      expect(formatFxRateDate(undefined)).toBe('');
+      expect(formatFxRateDate('')).toBe('');
+      expect(formatFxRateDate('not-a-date')).toBe('');
+    });
+
+    it('formats Date objects and date strings consistently', () => {
+      expect(formatDate(new Date(2026, 5, 15))).toBe('Jun 15, 2026');
+      expect(formatDate('2026-06-15T12:00:00.000Z')).toBe('Jun 15, 2026');
+    });
+
+    it('computes days until renewal and urgency boundary accurately', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 11, 10, 14, 30, 0));
+
+      const overdue = new Date(2026, 11, 9, 8, 0, 0);
+      const today = new Date(2026, 11, 10, 23, 59, 0);
+      const inThreeDays = new Date(2026, 11, 13, 0, 0, 0);
+      const inFourDays = new Date(2026, 11, 14, 0, 0, 0);
+
+      expect(getDaysUntilRenewal(overdue)).toBe(-1);
+      expect(getDaysUntilRenewal(today)).toBe(0);
+      expect(getDaysUntilRenewal(inThreeDays)).toBe(3);
+      expect(getDaysUntilRenewal(inFourDays)).toBe(4);
+
+      expect(isUrgentRenewal(overdue)).toBe(false);
+      expect(isUrgentRenewal(today)).toBe(true);
+      expect(isUrgentRenewal(inThreeDays)).toBe(true);
+      expect(isUrgentRenewal(inFourDays)).toBe(false);
+    });
   });
 
-  it('handles invalid renewal dates', () => {
-    expect(getDaysUntilRenewal('invalid-date')).toBeNaN();
-    expect(isUrgentRenewal('invalid-date')).toBe(false);
+  describe('UI mapping helpers', () => {
+    it('maps known categories and falls back to other', () => {
+      expect(getCategoryColor('entertainment')).toEqual({
+        bg: 'bg-purple-500/20',
+        text: 'text-purple-400',
+      });
+      expect(getCategoryColor('unknown-cat')).toEqual(getCategoryColor('other'));
+    });
+
+    it('maps known statuses and falls back to active', () => {
+      expect(getStatusColor('paused')).toEqual({
+        bg: 'bg-amber-500/20',
+        text: 'text-amber-400',
+      });
+      expect(getStatusColor('cancelled')).toEqual({
+        bg: 'bg-red-500/20',
+        text: 'text-red-400',
+      });
+      expect(getStatusColor('unknown-status')).toEqual(getStatusColor('active'));
+    });
+
+    it('maps billing cycle labels and passes through unknown values', () => {
+      expect(getBillingCycleLabel('monthly')).toBe('Monthly');
+      expect(getBillingCycleLabel('yearly')).toBe('Yearly');
+      expect(getBillingCycleLabel('weekly')).toBe('Weekly');
+      expect(getBillingCycleLabel('custom')).toBe('Custom');
+      expect(getBillingCycleLabel('quarterly')).toBe('quarterly');
+    });
+
+    it('returns React elements for known and fallback subscription sources', () => {
+      const manualIcon = getSourceIcon('manual');
+      const gmailIcon = getSourceIcon('gmail');
+      const importedIcon = getSourceIcon('imported');
+      const fallbackIcon = getSourceIcon('other');
+
+      expect(React.isValidElement(manualIcon)).toBe(true);
+      expect(React.isValidElement(gmailIcon)).toBe(true);
+      expect(React.isValidElement(importedIcon)).toBe(true);
+      expect(React.isValidElement(fallbackIcon)).toBe(true);
+      expect((manualIcon as React.ReactElement).type).not.toBe((gmailIcon as React.ReactElement).type);
+      expect((importedIcon as React.ReactElement).type).not.toBe((fallbackIcon as React.ReactElement).type);
+    });
   });
 });

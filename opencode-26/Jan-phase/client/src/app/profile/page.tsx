@@ -4,6 +4,7 @@ import Image from 'next/image';
 
 import { Card } from '@/components/ui/card';
 import { useUser } from '@clerk/nextjs';
+import Image from 'next/image';
 import DashboardLayout from '../components/DashboardLayout';
 
 export default function ProfilePage() {
@@ -29,6 +30,9 @@ export default function ProfilePage() {
                 height={64}
                 unoptimized
                 alt={user.fullName ?? 'User avatar'}
+                width={64}
+                height={64}
+                unoptimized
                 className="w-16 h-16 rounded-full object-cover"
               />
             ) : (

@@ -3,6 +3,7 @@
 import Image from 'next/image';
 
 import { ReactNode } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 
 interface AuthLayoutProps {
@@ -24,6 +25,8 @@ export default function AuthLayout({ children, mode }: AuthLayoutProps) {
                 width={40}
                 height={40}
                 alt="SubSentry Logo"
+                width={40}
+                height={40}
                 className="w-10 h-10 rounded-xl shadow-lg shadow-blue-500/25 group-hover:shadow-blue-500/40 transition-shadow duration-300"
               />
             </div>
