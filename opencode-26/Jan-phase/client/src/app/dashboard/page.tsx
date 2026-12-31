@@ -355,6 +355,7 @@ export default function Dashboard() {
                 const serviceColors = getServiceColors(sub.name);
                 const iconBg = serviceColors?.bg || categoryColors.bg;
                 const iconText = serviceColors?.text || categoryColors.text;
+
                 return (
                   <div
                     key={sub._id}
@@ -391,7 +392,6 @@ export default function Dashboard() {
                     </div>
                     <div className="text-right hidden sm:block">
                       {(() => {
-                        const nativeCurrency = (sub.currency || 'USD').toUpperCase();
                         const converted = convertCurrencyWithMeta(
                           sub.amount,
                           nativeCurrency,
