@@ -355,7 +355,6 @@ export default function Dashboard() {
                 const serviceColors = getServiceColors(sub.name);
                 const iconBg = serviceColors?.bg || categoryColors.bg;
                 const iconText = serviceColors?.text || categoryColors.text;
-                const nativeCurrency = (sub.currency || 'USD').trim().toUpperCase();
 
                 return (
                   <div
