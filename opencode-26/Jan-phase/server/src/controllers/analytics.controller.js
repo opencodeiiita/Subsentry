@@ -31,7 +31,7 @@ function buildCategories(converted, monthlySpend) {
         .slice(0, MAX_CATEGORIES)
         .map(([category, spend]) => ({
             category,
-            spend: round(spend),
+            spend: roundCurrency(spend),
             percentage: monthlySpend > 0 ? Math.round((spend / monthlySpend) * 100) : 0,
         }));
 }
@@ -48,7 +48,7 @@ function buildTrend(converted, today = new Date()) {
 
         return {
             month: month.toLocaleString('default', { month: 'short' }),
-            amount: round(amount),
+            amount: roundCurrency(amount),
         };
     });
 }
