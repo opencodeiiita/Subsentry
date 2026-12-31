@@ -2,7 +2,11 @@
 
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Subscription } from '@/lib/api';
+import {
+  getUserPreferences,
+  Subscription,
+  updateUserPreferences,
+} from '@/lib/api';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
 import {
   cn,
@@ -46,6 +50,8 @@ export default function Dashboard() {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const [analytics, setAnalytics] = useState<{
     monthlySpend?: number;
     yearlySpend?: number;
@@ -61,6 +67,33 @@ export default function Dashboard() {
   const [fxRates, setFxRates] = useState<Record<string, number>>(DEFAULT_FX_RATES);
 
   useEffect(() => {
+    let cancelled = false;
+
+    const loadPreferences = async () => {
+      try {
+        const token = await getToken?.();
+        if (!token || cancelled) return;
+        const prefs = await getUserPreferences(token);
+        if (!cancelled && prefs.displayCurrency) {
+          setDisplayCurrency(prefs.displayCurrency);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to load currency preference', err);
+        }
+      } finally {
+        if (!cancelled) setPrefsLoaded(true);
+      }
+    };
+
+    loadPreferences();
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken]);
+
+  useEffect(() => {
+    if (!prefsLoaded) return;
     let cancelled = false;
 
     const fetchData = async () => {
@@ -129,7 +162,24 @@ export default function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [getToken, displayCurrency]);
+  }, [getToken, displayCurrency, prefsLoaded]);
+
+  const handleCurrencyChange = async (nextCurrency: string) => {
+    const previousCurrency = displayCurrency;
+    setDisplayCurrency(nextCurrency);
+    setPreferenceError(null);
+
+    try {
+      const token = await getToken?.();
+      if (!token) return;
+      const saved = await updateUserPreferences(token, nextCurrency);
+      setDisplayCurrency(saved.displayCurrency);
+    } catch (err) {
+      console.error('Failed to save currency preference', err);
+      setDisplayCurrency(previousCurrency);
+      setPreferenceError('Could not save display currency preference. Reverted.');
+    }
+  };
 
   const urgentRenewals = subscriptions.filter(
     (s) => s.status === 'active' && isUrgentRenewal(s.renewalDate)
@@ -258,7 +308,7 @@ export default function Dashboard() {
         <select
           aria-label="Display currency"
           value={displayCurrency}
-          onChange={(e) => setDisplayCurrency(e.target.value)}
+          onChange={(e) => void handleCurrencyChange(e.target.value)}
           className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
         >
           {CURRENCY_OPTIONS.map((option) => (
@@ -268,6 +318,14 @@ export default function Dashboard() {
           ))}
         </select>
       </div>
+      {preferenceError && (
+        <div
+          role="alert"
+          className="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+        >
+          {preferenceError}
+        </div>
+      )}
       {unsupportedCurrencies.length > 0 && (
         <div
           role="alert"

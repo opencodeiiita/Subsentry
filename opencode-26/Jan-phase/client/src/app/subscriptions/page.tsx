@@ -7,14 +7,17 @@ import {
   AnalyticsOverview,
   Subscription,
   deleteSubscription,
+  exportSubscriptions,
   getAnalyticsOverview,
   getSubscriptions,
+  getUserPreferences,
   updateSubscription,
+  updateUserPreferences,
 } from '@/lib/api';
 import { cn, CURRENCY_OPTIONS } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CreditCard, ListFilter, Plus, RefreshCw } from 'lucide-react';
+import { CreditCard, Download, ListFilter, Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import CurrencyNote from '../components/CurrencyNote';
@@ -41,6 +44,9 @@ export default function SubscriptionsPage() {
   const [error, setError] = useState<string | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // View state
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -87,9 +93,35 @@ export default function SubscriptionsPage() {
     fetchSubscriptions();
   }, [getToken]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadPreferences = async () => {
+      try {
+        const token = await getToken();
+        if (!token || cancelled) return;
+        const prefs = await getUserPreferences(token);
+        if (!cancelled && prefs.displayCurrency) {
+          setDisplayCurrency(prefs.displayCurrency);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to load currency preference', err);
+        }
+      } finally {
+        if (!cancelled) setPrefsLoaded(true);
+      }
+    };
+
+    loadPreferences();
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken]);
+
   // Reload the totals whenever a subscription or the display currency changes
   useEffect(() => {
-    if (subscriptions.length === 0) return;
+    if (!prefsLoaded || subscriptions.length === 0) return;
     let ignore = false;
 
     const fetchTotals = async () => {
@@ -109,7 +141,56 @@ export default function SubscriptionsPage() {
     return () => {
       ignore = true;
     };
-  }, [getToken, displayCurrency, subscriptions]);
+  }, [getToken, displayCurrency, subscriptions, prefsLoaded]);
+
+  const handleCurrencyChange = async (nextCurrency: string) => {
+    const previousCurrency = displayCurrency;
+    setDisplayCurrency(nextCurrency);
+    setActionError(null);
+
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const saved = await updateUserPreferences(token, nextCurrency);
+      setDisplayCurrency(saved.displayCurrency);
+    } catch (err) {
+      console.error('Failed to save currency preference', err);
+      setDisplayCurrency(previousCurrency);
+      setActionError('Could not save display currency preference. Reverted.');
+    }
+  };
+
+  const handleExport = async (format: 'csv' | 'json') => {
+    try {
+      setExportingFormat(format);
+      setActionError(null);
+      const token = await getToken();
+      if (!token) {
+        setActionError('Authentication required to export subscriptions.');
+        return;
+      }
+
+      const { blob, filename } = await exportSubscriptions(token, format);
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      console.error('Failed to export subscriptions', err);
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to export subscriptions.'
+      );
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   // Calculate active filters count
   const activeFiltersCount = [
@@ -238,7 +319,7 @@ export default function SubscriptionsPage() {
             <select
               aria-label="Display currency"
               value={displayCurrency}
-              onChange={(e) => setDisplayCurrency(e.target.value)}
+              onChange={(e) => void handleCurrencyChange(e.target.value)}
               className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
             >
               {CURRENCY_OPTIONS.map((option) => (
@@ -279,6 +360,28 @@ export default function SubscriptionsPage() {
 
           <Button
             variant="secondary"
+            size="sm"
+            onClick={() => void handleExport('csv')}
+            disabled={isLoading || exportingFormat !== null}
+            className="gap-1.5"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            <span>{exportingFormat === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void handleExport('json')}
+            disabled={isLoading || exportingFormat !== null}
+            className="gap-1.5"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            <span>{exportingFormat === 'json' ? 'Exporting...' : 'Export JSON'}</span>
+          </Button>
+
+          <Button
+            variant="secondary"
             size="icon"
             onClick={handleRefresh}
             disabled={isLoading}
@@ -297,6 +400,15 @@ export default function SubscriptionsPage() {
           </Link>
         </div>
       </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-300"
+        >
+          {actionError}
+        </div>
+      )}
 
       {/* Content */}
       {isLoading ? (

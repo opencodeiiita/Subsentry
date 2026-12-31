@@ -182,3 +182,75 @@ export async function deleteSubscription(
 
   return response.json();
 }
+
+export interface UserPreferences {
+  displayCurrency: string;
+  isDefault: boolean;
+  updatedAt?: string;
+}
+
+export async function getUserPreferences(token: string): Promise<UserPreferences> {
+  const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || typeof data?.displayCurrency !== 'string') {
+    throw new Error(data?.message || 'Failed to load preferences');
+  }
+  return data;
+}
+
+export async function updateUserPreferences(
+  token: string,
+  displayCurrency: string
+): Promise<UserPreferences> {
+  const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ displayCurrency }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || typeof data?.displayCurrency !== 'string') {
+    throw new Error(data?.message || 'Failed to save preferences');
+  }
+  return data;
+}
+
+function parseExportFilename(disposition: string | null, format: 'csv' | 'json'): string {
+  if (disposition) {
+    const match = disposition.match(/filename="?([^";\r\n]+)"?/i);
+    if (match?.[1]) {
+      const cleaned = match[1].replace(/[\\/:*?"<>|]/g, '').trim();
+      if (cleaned) return cleaned;
+    }
+  }
+  return `subsentry-subscriptions.${format}`;
+}
+
+export async function exportSubscriptions(
+  token: string,
+  format: 'csv' | 'json'
+): Promise<{ blob: Blob; filename: string }> {
+  const params = new URLSearchParams({ format });
+  const response = await fetch(`${API_BASE_URL}/api/subscriptions/export?${params}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.message || 'Failed to export subscriptions');
+  }
+
+  const blob = await response.blob();
+  const filename = parseExportFilename(response.headers.get('Content-Disposition'), format);
+  return { blob, filename };
+}
