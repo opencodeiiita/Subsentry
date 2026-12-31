@@ -1,5 +1,7 @@
 'use client';
 
+import Image from 'next/image';
+
 import { Card } from '@/components/ui/card';
 import { useUser } from '@clerk/nextjs';
 import Image from 'next/image';
@@ -24,6 +26,9 @@ export default function ProfilePage() {
             {user?.imageUrl ? (
               <Image
                 src={user.imageUrl}
+                width={64}
+                height={64}
+                unoptimized
                 alt={user.fullName ?? 'User avatar'}
                 width={64}
                 height={64}
