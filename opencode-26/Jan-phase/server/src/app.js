@@ -7,6 +7,7 @@ import mongoose from 'mongoose';
 import subscriptionRoutes from './routes/subscription.routes.js';
 import gmailRoutes from './routes/gmail.routes.js';
 import analyticsRoutes from './routes/analytics.routes.js';
+import accountRoutes from './routes/account.routes.js';
 import alertsRoutes from './routes/alerts.routes.js';
 import attachUser from './middleware/attachUser.js';
 import { errorHandler, forwardAsyncErrors, notFoundHandler } from './middleware/errorHandler.js';
@@ -270,6 +271,7 @@ export function createApp() {
   app.use('/api/subscriptions', forwardAsyncErrors(subscriptionRoutes));
   app.use('/api/gmail', forwardAsyncErrors(gmailRoutes));
   app.use('/api/analytics', forwardAsyncErrors(analyticsRoutes));
+  app.use('/api/account', forwardAsyncErrors(accountRoutes));
   app.use('/api/alerts', forwardAsyncErrors(alertsRoutes));
 
   app.use(notFoundHandler);

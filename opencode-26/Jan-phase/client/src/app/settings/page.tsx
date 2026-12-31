@@ -1,6 +1,7 @@
 'use client';
 
 import { useAuth } from '@clerk/nextjs';
+import * as Dialog from '@radix-ui/react-dialog';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
@@ -84,15 +85,109 @@ const gmailNotices = new Map<string, GmailNotice>([
   ['error', { message: 'Gmail connection failed. Try again.', tone: 'error' }],
 ]);
 
+function DangerZone({ email, disabled, onDeleted }: {
+  email?: string;
+  disabled: boolean;
+  onDeleted: () => void;
+}) {
+  const { getToken, userId } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
+
+  async function deleteData() {
+    if (confirmation !== 'DELETE' || deleting || !userId) return;
+    setDeleting(true);
+    setError('');
+    try {
+      const token = await getToken();
+      if (!token) throw new Error();
+      const response = await fetch(`${API_BASE_URL}/api/account/data`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: confirmation }),
+      });
+      if (!response.ok || !(await response.json()).success) throw new Error();
+    } catch {
+      setError('Could not confirm deletion. Check your connection and sign-in, then try again.');
+      setDeleting(false);
+      return;
+    }
+
+    clearSyncProgress(email);
+    try {
+      const prefix = `subsentry:gmail-sync:${userId}:`;
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(prefix)) localStorage.removeItem(key);
+      }
+    } catch {
+      // Storage may be blocked even though the server completed the purge.
+    }
+    onDeleted();
+    window.scrollTo(0, 0);
+  }
+
+  return (
+    <section className="rounded-2xl border border-red-400/30 bg-[#130e12] p-5">
+      <h2 className="text-lg font-semibold text-red-300">Danger Zone</h2>
+      <p className="mt-1 mb-4 text-sm text-gray-300">
+        Permanently delete your SubSentry data and disconnect Gmail. Your sign-in stays active.
+      </p>
+      <Dialog.Root open={open} onOpenChange={next => {
+        if (deleting) return;
+        setOpen(next);
+        setConfirmation('');
+        setError('');
+      }}>
+        <Dialog.Trigger disabled={disabled || !userId}
+          className="rounded-lg border border-red-400/50 px-4 py-2 text-sm font-semibold text-red-300 hover:bg-red-400/10 disabled:opacity-50">
+          Delete all data
+        </Dialog.Trigger>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/75" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-white/15 bg-[#10141b] p-6 text-white shadow-xl">
+            <Dialog.Title className="text-xl font-semibold">Delete all SubSentry data?</Dialog.Title>
+            <Dialog.Description className="mt-3 text-sm leading-6 text-gray-300">
+              This disconnects Gmail and permanently removes your subscriptions, scan results,
+              ignored emails, alert preferences and notification history. This cannot be undone.
+            </Dialog.Description>
+            <label className="mt-5 block text-sm">
+              Type <strong className="font-mono text-red-300">DELETE</strong> to confirm
+              <input value={confirmation} onChange={event => setConfirmation(event.target.value)}
+                disabled={deleting} autoComplete="off" spellCheck={false}
+                className="mt-2 w-full rounded-lg border border-white/25 bg-black/30 px-3 py-2 font-mono focus:outline-red-300" />
+            </label>
+            {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
+            <div className="mt-6 flex flex-wrap justify-end gap-3 text-sm font-semibold">
+              <Dialog.Close disabled={deleting} className="rounded-lg border border-white/20 px-4 py-2">Cancel</Dialog.Close>
+              <button type="button" onClick={deleteData} disabled={confirmation !== 'DELETE' || deleting}
+                className="rounded-lg bg-red-700 px-4 py-2 hover:bg-red-600 disabled:opacity-50">
+                {deleting ? 'Deleting…' : 'Permanently delete'}
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </section>
+  );
+}
+
 export default function SettingsPage() {
+  const { userId } = useAuth();
+  const [purge, setPurge] = useState({ userId: '', version: 0 });
   return (
     <Suspense fallback={null}>
-      <SettingsContent />
+      <SettingsContent
+        key={`${userId}:${purge.version}`}
+        deleted={purge.userId === userId}
+        onDeleted={() => setPurge({ userId: userId ?? '', version: purge.version + 1 })}
+      />
     </Suspense>
   );
 }
 
-function SettingsContent() {
+function SettingsContent({ deleted, onDeleted }: { deleted: boolean; onDeleted: () => void }) {
   const { getToken, userId } = useAuth();
   const gmailState = useSearchParams().get('gmail');
   const [tokenWarning, setTokenWarning] = useState<boolean>(false);
@@ -638,7 +733,12 @@ function SettingsContent() {
   return (
     <DashboardLayout title="Settings" subtitle="Gmail ingestion controls">
       <div className="space-y-6">
-        {gmailNotice && (
+        {deleted && (
+          <p role="status" className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            Your SubSentry data was deleted. Gmail is disconnected.
+          </p>
+        )}
+        {!deleted && gmailNotice && (
           <div
             role="status"
             aria-live="polite"
@@ -1052,6 +1152,7 @@ function SettingsContent() {
             </div>
           </div>
         )}
+        <DangerZone email={status?.email} disabled={Boolean(busy || alertsBusy)} onDeleted={onDeleted} />
       </div>
     </DashboardLayout>
   );
