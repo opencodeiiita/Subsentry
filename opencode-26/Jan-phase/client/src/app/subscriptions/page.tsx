@@ -7,6 +7,8 @@ import {
   AnalyticsOverview,
   Subscription,
   deleteSubscription,
+  exportSubscriptions,
+  SubscriptionExportFormat,
   getAnalyticsOverview,
   getSubscriptions,
   updateSubscription,
@@ -14,7 +16,7 @@ import {
 import { cn, CURRENCY_OPTIONS } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CreditCard, ListFilter, Plus, RefreshCw } from 'lucide-react';
+import { CreditCard, Download, ListFilter, Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import CurrencyNote from '../components/CurrencyNote';
@@ -41,6 +43,8 @@ export default function SubscriptionsPage() {
   const [error, setError] = useState<string | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [exporting, setExporting] = useState<SubscriptionExportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // View state
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -200,6 +204,32 @@ export default function SubscriptionsPage() {
     }
   };
 
+  const handleExport = async (format: SubscriptionExportFormat) => {
+    if (exporting) return;
+    setExporting(format);
+    setExportError(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required');
+      const blob = await exportSubscriptions(token, format);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `subscriptions.${format}`;
+      document.body.appendChild(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Failed to export subscriptions');
+    } finally {
+      setExporting(null);
+    }
+  };
+
   const handleEditSubscription = async (
     id: string,
     data: Partial<Subscription>
@@ -287,6 +317,21 @@ export default function SubscriptionsPage() {
             <RefreshCw className={cn('w-4 h-4', isLoading && 'motion-safe:animate-spin')} />
           </Button>
 
+          {(['csv', 'json'] as const).map((format) => (
+            <Button
+              key={format}
+              variant="secondary"
+              onClick={() => void handleExport(format)}
+              disabled={isLoading || exporting !== null}
+              aria-busy={exporting === format}
+              title={`Export all subscriptions as ${format.toUpperCase()}`}
+              className="gap-2"
+            >
+              <Download aria-hidden="true" className="size-4" />
+              {exporting === format ? 'Exporting...' : `Export ${format.toUpperCase()}`}
+            </Button>
+          ))}
+
           <Link
             href="/subscriptions/new"
             aria-label="Add new subscription"
@@ -297,6 +342,10 @@ export default function SubscriptionsPage() {
           </Link>
         </div>
       </div>
+
+      {exportError && (
+        <p role="alert" className="mb-4 text-sm text-red-400">{exportError}</p>
+      )}
 
       {/* Content */}
       {isLoading ? (

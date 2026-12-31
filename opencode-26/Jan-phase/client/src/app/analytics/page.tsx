@@ -4,12 +4,12 @@ import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  CURRENCY_OPTIONS,
   formatCurrency,
   formatFxRateDate,
   getCategoryColor,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
+import { DISPLAY_CURRENCY_OPTIONS, useDisplayCurrency } from '@/lib/use-display-currency';
 import { MotionConfig } from 'framer-motion';
 import { Activity, AlertTriangle, BarChart3, Coins, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
@@ -59,7 +59,10 @@ export default function AnalyticsPage() {
   const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
   const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
-  const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const {
+    displayCurrency, setDisplayCurrency, currencyReady, currencyDisabled,
+    currencySaving, currencyError,
+  } = useDisplayCurrency();
   const [activeCurrency, setActiveCurrency] = useState('USD');
   const [rateTimestamp, setRateTimestamp] = useState<string | null>(null);
   const [isEstimated, setIsEstimated] = useState(false);
@@ -69,6 +72,7 @@ export default function AnalyticsPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!currencyReady) return;
     let cancelled = false;
 
     const fetchAnalytics = async () => {
@@ -89,6 +93,7 @@ export default function AnalyticsPage() {
           throw new Error(data?.message || 'Failed to fetch analytics');
         }
 
+        setError(null);
         setOverview(data.overview ?? null);
         setCategories(Array.isArray(data.categories) ? data.categories : []);
         setTrendSeries(Array.isArray(data.trendSeries) ? data.trendSeries : []);
@@ -114,7 +119,7 @@ export default function AnalyticsPage() {
     return () => {
       cancelled = true;
     };
-  }, [getToken, displayCurrency]);
+  }, [getToken, displayCurrency, currencyReady]);
 
   const maxTrend = Math.max(0, ...trendSeries.map((point) => point.amount));
   const hasTrend = trendSeries.length > 0 && (categories.length > 0 || maxTrend > 0);
@@ -139,10 +144,12 @@ export default function AnalyticsPage() {
         <select
           aria-label="Display currency"
           value={displayCurrency}
-          onChange={(e) => setDisplayCurrency(e.target.value)}
-          className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
+          onChange={(e) => void setDisplayCurrency(e.target.value)}
+          disabled={currencyDisabled}
+          aria-busy={currencySaving}
+          className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {CURRENCY_OPTIONS.map((option) => (
+          {DISPLAY_CURRENCY_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
             </option>
@@ -150,6 +157,8 @@ export default function AnalyticsPage() {
         </select>
       </div>
 
+      {currencySaving && <p role="status" className="mb-3 text-sm text-gray-400">Saving display currency...</p>}
+      {currencyError && <p role="alert" className="mb-3 text-sm text-amber-300">{currencyError}</p>}
       {unsupportedCurrencies.length > 0 && (
         <div
           role="alert"

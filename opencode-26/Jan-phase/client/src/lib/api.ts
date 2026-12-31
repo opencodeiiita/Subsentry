@@ -70,12 +70,12 @@ export interface AnalyticsOverview {
     yearlyTotal: number;
     count: number;
   }[];
-  unconverted: {
+  flaggedItems: {
     id: string;
     name: string;
     amount: number;
     currency: string;
-    billingCycle: string;
+    reason: string;
   }[];
 }
 
@@ -181,4 +181,48 @@ export async function deleteSubscription(
   }
 
   return response.json();
+}
+
+export interface UserPreferences {
+  displayCurrency: string;
+}
+
+export async function getUserPreferences(token: string, signal?: AbortSignal): Promise<UserPreferences> {
+  const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+    headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || typeof data?.displayCurrency !== 'string') {
+    throw toApiError(response, data, 'Failed to load currency preference');
+  }
+  return data;
+}
+
+export async function updateUserPreferences(
+  token: string, displayCurrency: string, signal?: AbortSignal
+): Promise<UserPreferences> {
+  const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ displayCurrency }), cache: 'no-store', signal,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data?.displayCurrency !== displayCurrency) {
+    throw toApiError(response, data, 'Failed to save currency preference');
+  }
+  return data;
+}
+
+export type SubscriptionExportFormat = 'csv' | 'json';
+
+export async function exportSubscriptions(token: string, format: SubscriptionExportFormat): Promise<Blob> {
+  const params = new URLSearchParams({ format });
+  const response = await fetch(`${API_BASE_URL}/api/subscriptions/export?${params}`, {
+    headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw toApiError(response, data, 'Failed to export subscriptions');
+  }
+  return response.blob();
 }

@@ -1,4 +1,5 @@
 import { Subscription } from '../models/Subscription.js';
+import { EXPORT_FIELDS, toCsv } from '../services/subscriptionExport.js';
 import { validateSubscriptionInput } from '../validators/subscription.validator.js';
 import { calculateMonthlySpend, calculateYearlySpend } from '../services/subscriptionMetrics.js';
 
@@ -120,6 +121,33 @@ export const deleteSubscription = async (req, res, next) => {
     return res.status(200).json({
       message: 'Subscription deleted successfully',
     });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const exportSubscriptions = async (req, res, next) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+
+    const { format } = req.query;
+    if (format !== 'csv' && format !== 'json') {
+      return res.status(400).json({
+        error: { code: 'INVALID_EXPORT_FORMAT', message: 'Export format must be csv or json.' },
+      });
+    }
+
+    const subscriptions = await Subscription.find({ userId })
+      .select(EXPORT_FIELDS.join(' ') + ' -_id')
+      .sort({ renewalDate: 1, _id: 1 })
+      .lean();
+
+    res.set('Cache-Control', 'no-store');
+    res.attachment(`subscriptions.${format}`);
+    return format === 'csv'
+      ? res.type('text/csv').send(toCsv(subscriptions))
+      : res.json(subscriptions);
   } catch (error) {
     return next(error);
   }

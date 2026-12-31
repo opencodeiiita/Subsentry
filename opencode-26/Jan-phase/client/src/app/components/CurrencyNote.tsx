@@ -5,12 +5,13 @@ import { formatCurrency } from '@/lib/utils';
 type CurrencyNoteProps = {
   analytics: Pick<
     AnalyticsOverview,
-    'displayCurrency' | 'isEstimated' | 'rateTimestamp' | 'unconverted'
+    'displayCurrency' | 'isEstimated' | 'rateTimestamp' | 'flaggedItems'
   >;
 };
 
 export default function CurrencyNote({ analytics }: CurrencyNoteProps) {
-  const { displayCurrency, isEstimated, rateTimestamp, unconverted } = analytics;
+  const { displayCurrency, isEstimated, rateTimestamp, flaggedItems } = analytics;
+  const unconverted = Array.isArray(flaggedItems) ? flaggedItems : [];
   const rateDate = new Date(rateTimestamp).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',

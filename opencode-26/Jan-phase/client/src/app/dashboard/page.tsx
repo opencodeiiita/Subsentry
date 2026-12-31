@@ -7,7 +7,6 @@ import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
 import {
   cn,
   convertCurrencyWithMeta,
-  CURRENCY_OPTIONS,
   DEFAULT_FX_RATES,
   formatCurrency,
   formatDate,
@@ -18,6 +17,7 @@ import {
   isUrgentRenewal,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
+import { DISPLAY_CURRENCY_OPTIONS, useDisplayCurrency } from '@/lib/use-display-currency';
 import {
   AlertTriangle,
   ArrowRight,
@@ -49,7 +49,10 @@ export default function Dashboard() {
   const { getToken } = useAuth();
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const {
+    displayCurrency, setDisplayCurrency, currencyReady, currencyDisabled,
+    currencySaving, currencyError,
+  } = useDisplayCurrency();
   const [analytics, setAnalytics] = useState<{
     monthlySpend?: number;
     yearlySpend?: number;
@@ -65,6 +68,7 @@ export default function Dashboard() {
   const [fxRates, setFxRates] = useState<Record<string, number>>(DEFAULT_FX_RATES);
 
   useEffect(() => {
+    if (!currencyReady) return;
     let cancelled = false;
 
     const fetchData = async () => {
@@ -133,7 +137,7 @@ export default function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [getToken, displayCurrency]);
+  }, [getToken, displayCurrency, currencyReady]);
 
   const urgentRenewals = subscriptions.filter(
     (s) => s.status === 'active' && isUrgentRenewal(s.renewalDate)
@@ -150,7 +154,7 @@ export default function Dashboard() {
 
   const activeCurrency = analytics?.displayCurrency || displayCurrency;
 
-  if (isLoading) {
+  if (isLoading || !currencyReady) {
     return (
       <DashboardLayout
         title="Dashboard"
@@ -262,16 +266,20 @@ export default function Dashboard() {
         <select
           aria-label="Display currency"
           value={displayCurrency}
-          onChange={(e) => setDisplayCurrency(e.target.value)}
-          className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
+          onChange={(e) => void setDisplayCurrency(e.target.value)}
+          disabled={currencyDisabled}
+          aria-busy={currencySaving}
+          className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {CURRENCY_OPTIONS.map((option) => (
+          {DISPLAY_CURRENCY_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
             </option>
           ))}
         </select>
       </div>
+      {currencySaving && <p role="status" className="mb-3 text-sm text-gray-400">Saving display currency...</p>}
+      {currencyError && <p role="alert" className="mb-3 text-sm text-amber-300">{currencyError}</p>}
       {unsupportedCurrencies.length > 0 && (
         <div
           role="alert"
@@ -360,6 +368,7 @@ export default function Dashboard() {
                 const iconBg = serviceColors?.bg || categoryColors.bg;
                 const iconText = serviceColors?.text || categoryColors.text;
                 const nativeCurrency = (sub.currency || 'USD').trim().toUpperCase();
+
 
                 return (
                   <div
