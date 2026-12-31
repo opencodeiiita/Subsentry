@@ -124,3 +124,123 @@ export const deleteSubscription = async (req, res, next) => {
     return next(error);
   }
 };
+
+const EXPORT_COLUMNS = [
+  'id',
+  'name',
+  'amount',
+  'currency',
+  'billingCycle',
+  'category',
+  'renewalDate',
+  'isTrial',
+  'trialEndsAt',
+  'source',
+  'status',
+  'createdAt',
+  'updatedAt',
+];
+
+const CSV_FORMULA_PREFIX_RE = /^[\t\r\n ]*[=+\-@\t\r]/;
+
+export function escapeCsvCell(value) {
+  if (value === null || value === undefined) return '';
+  let str = value instanceof Date ? value.toISOString() : String(value);
+  if (CSV_FORMULA_PREFIX_RE.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function serializeSubscriptionForExport(sub) {
+  return {
+    id: String(sub._id),
+    name: sub.name ?? '',
+    amount: sub.amount ?? 0,
+    currency: sub.currency ?? 'USD',
+    billingCycle: sub.billingCycle ?? '',
+    category: sub.category ?? '',
+    renewalDate: sub.renewalDate ? new Date(sub.renewalDate).toISOString() : '',
+    isTrial: Boolean(sub.isTrial),
+    trialEndsAt: sub.trialEndsAt ? new Date(sub.trialEndsAt).toISOString() : '',
+    source: sub.source ?? '',
+    status: sub.status ?? '',
+    createdAt: sub.createdAt ? new Date(sub.createdAt).toISOString() : '',
+    updatedAt: sub.updatedAt ? new Date(sub.updatedAt).toISOString() : '',
+  };
+}
+
+export function buildSubscriptionsCsv(records) {
+  const header = EXPORT_COLUMNS.join(',');
+  const lines = records.map((row) =>
+    EXPORT_COLUMNS.map((col) => escapeCsvCell(row[col])).join(',')
+  );
+  return [header, ...lines].join('\r\n');
+}
+
+export const exportSubscriptions = async (req, res, next) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+
+    const rawFormat = req.query?.format;
+    let format = 'json';
+    if (rawFormat !== undefined) {
+      if (typeof rawFormat !== 'string') {
+        return res.status(400).json({
+          message: 'Unsupported export format. Allowed formats: csv, json',
+          error: {
+            code: 'INVALID_EXPORT_FORMAT',
+            message: 'Unsupported export format. Allowed formats: csv, json',
+          },
+        });
+      }
+      format = rawFormat.trim().toLowerCase();
+      if (format !== 'csv' && format !== 'json') {
+        return res.status(400).json({
+          message: 'Unsupported export format. Allowed formats: csv, json',
+          error: {
+            code: 'INVALID_EXPORT_FORMAT',
+            message: 'Unsupported export format. Allowed formats: csv, json',
+          },
+        });
+      }
+    }
+
+    const docs = await Subscription.find({ userId })
+      .sort({ renewalDate: 1, _id: 1 })
+      .select('-__v -userId')
+      .lean();
+
+    const records = docs.map(serializeSubscriptionForExport);
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (format === 'csv') {
+      const csv = buildSubscriptionsCsv(records);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="subsentry-subscriptions.csv"');
+      return res.status(200).send(csv);
+    }
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="subsentry-subscriptions.json"');
+    return res.status(200).send(
+      JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          count: records.length,
+          subscriptions: records,
+        },
+        null,
+        2
+      )
+    );
+  } catch (error) {
+    return next(error);
+  }
+};

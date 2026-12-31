@@ -7,14 +7,17 @@ import {
   AnalyticsOverview,
   Subscription,
   deleteSubscription,
+  exportSubscriptions,
   getAnalyticsOverview,
   getSubscriptions,
+  getUserPreferences,
   updateSubscription,
+  updateUserPreferences,
 } from '@/lib/api';
 import { cn, CURRENCY_OPTIONS } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CreditCard, ListFilter, Plus, RefreshCw } from 'lucide-react';
+import { CreditCard, Download, ListFilter, Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import CurrencyNote from '../components/CurrencyNote';
@@ -40,7 +43,10 @@ export default function SubscriptionsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // View state
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -87,9 +93,38 @@ export default function SubscriptionsPage() {
     fetchSubscriptions();
   }, [getToken]);
 
+  // Load persisted display currency preference
+  useEffect(() => {
+    let ignore = false;
+
+    const loadPreferences = async () => {
+      try {
+        const token = await getToken();
+        if (!token || ignore) return;
+        const prefs = await getUserPreferences(token);
+        if (!ignore && prefs?.displayCurrency) {
+          setDisplayCurrency(prefs.displayCurrency);
+        }
+      } catch (err) {
+        if (!ignore) {
+          console.error('Failed to load display currency preference', err);
+        }
+      } finally {
+        if (!ignore) {
+          setPreferencesLoaded(true);
+        }
+      }
+    };
+
+    void loadPreferences();
+    return () => {
+      ignore = true;
+    };
+  }, [getToken]);
+
   // Reload the totals whenever a subscription or the display currency changes
   useEffect(() => {
-    if (subscriptions.length === 0) return;
+    if (!preferencesLoaded || subscriptions.length === 0) return;
     let ignore = false;
 
     const fetchTotals = async () => {
@@ -109,7 +144,7 @@ export default function SubscriptionsPage() {
     return () => {
       ignore = true;
     };
-  }, [getToken, displayCurrency, subscriptions]);
+  }, [getToken, displayCurrency, subscriptions, preferencesLoaded]);
 
   // Calculate active filters count
   const activeFiltersCount = [
@@ -225,6 +260,45 @@ export default function SubscriptionsPage() {
     setSubscriptions((prev) => prev.filter((sub) => sub._id !== id));
   };
 
+  const handleCurrencyChange = async (nextCurrency: string) => {
+    setDisplayCurrency(nextCurrency);
+    try {
+      const token = await getToken();
+      if (token) {
+        await updateUserPreferences(token, nextCurrency);
+      }
+    } catch (err) {
+      console.error('Failed to save display currency preference', err);
+    }
+  };
+
+  const handleExport = async (format: 'csv' | 'json') => {
+    try {
+      setExportError(null);
+      setExportingFormat(format);
+      const token = await getToken();
+      if (!token) {
+        throw new Error('Authentication required');
+      }
+
+      const { blob, filename } = await exportSubscriptions(token, format);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()}`;
+      setExportError(message);
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
   return (
     <DashboardLayout
       title="Subscriptions"
@@ -238,7 +312,7 @@ export default function SubscriptionsPage() {
             <select
               aria-label="Display currency"
               value={displayCurrency}
-              onChange={(e) => setDisplayCurrency(e.target.value)}
+              onChange={(e) => void handleCurrencyChange(e.target.value)}
               className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
             >
               {CURRENCY_OPTIONS.map((option) => (
@@ -279,6 +353,30 @@ export default function SubscriptionsPage() {
 
           <Button
             variant="secondary"
+            size="sm"
+            onClick={() => void handleExport('csv')}
+            disabled={isLoading || exportingFormat !== null}
+            aria-label="Export CSV"
+            className="gap-1.5 h-10"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            <span>{exportingFormat === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void handleExport('json')}
+            disabled={isLoading || exportingFormat !== null}
+            aria-label="Export JSON"
+            className="gap-1.5 h-10"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            <span>{exportingFormat === 'json' ? 'Exporting...' : 'Export JSON'}</span>
+          </Button>
+
+          <Button
+            variant="secondary"
             size="icon"
             onClick={handleRefresh}
             disabled={isLoading}
@@ -297,6 +395,15 @@ export default function SubscriptionsPage() {
           </Link>
         </div>
       </div>
+
+      {exportError && (
+        <div
+          role="alert"
+          className="mb-4 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+        >
+          {exportError}
+        </div>
+      )}
 
       {/* Content */}
       {isLoading ? (
