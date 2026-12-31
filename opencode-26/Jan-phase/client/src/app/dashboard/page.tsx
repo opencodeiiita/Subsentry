@@ -2,7 +2,7 @@
 
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { AnalyticsOverview, getAnalyticsOverview, Subscription } from '@/lib/api';
+import { Subscription } from '@/lib/api';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
 import {
   cn,
@@ -14,22 +14,18 @@ import {
   formatFxRateDate,
   getCategoryColor,
   getDaysUntilRenewal,
-  isSupportedCurrency,
   isUrgentRenewal,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import {
   AlertTriangle,
   ArrowRight,
-  Coins,
   CreditCard,
-  Info,
   Plus,
   TrendingUp,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import CurrencyNote from '../components/CurrencyNote';
 import DashboardLayout from '../components/DashboardLayout';
 import SummaryWidgets from './SummaryWidgets';
 import UpcomingRenewals from './UpcomingRenewals';
@@ -397,7 +393,6 @@ export default function Dashboard() {
                     </div>
                     <div className="text-right hidden sm:block">
                       {(() => {
-                        const nativeCurrency = (sub.currency || 'USD').toUpperCase();
                         const converted = convertCurrencyWithMeta(
                           sub.amount,
                           nativeCurrency,
