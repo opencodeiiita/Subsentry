@@ -162,6 +162,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/iit2025187-crypto.png?size=80" width="48" alt="iit2025187-crypto avatar"> | **Bhaskar Sarate** | Second-year IT student at IIITA, learning machine learning. | [@iit2025187-crypto](https://github.com/iit2025187-crypto) |
 | <img src="https://github.com/sumitjp07.png?size=80" width="48" alt="sumitjp07 avatar"> | **Sumit Patil** | B.Tech student and full-stack dev contributing to OpenCode'26. | [@sumitjp07](https://github.com/sumitjp07) |
 | <img src="https://github.com/gkm563.png?size=80" width="48" alt="gkm563 avatar"> | **Gautam Kumar Maurya** | Third-year B.Tech CSE student at UIT Prayagraj, MediaWiki contributor and WikiClub Tech UIT Envoy exploring open-source full-stack systems. | [@gkm563](https://github.com/gkm563) |
+| <img src="https://github.com/SK-boolean.png?size=80" width="48" alt="SK-boolean avatar"> | **Subham Kundu** | OpenCode'26 contributor interested in open source. | [@SK-boolean](https://github.com/SK-boolean) |
 ---
 
 ## 🧩 Notes
