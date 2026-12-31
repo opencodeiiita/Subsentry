@@ -1,5 +1,6 @@
 'use client';
 
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
@@ -125,6 +126,38 @@ function SettingsContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
+  const [purgeDialogOpen, setPurgeDialogOpen] = useState(false);
+  const [purgeConfirmText, setPurgeConfirmText] = useState('');
+  const [purgeBusy, setPurgeBusy] = useState(false);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
+  const [purgeResult, setPurgeResult] = useState<{
+    message: string;
+    totalDeleted: number;
+  } | null>(null);
+
+  const clearAllLocalSyncState = useCallback(
+    (email?: string) => {
+      clearSyncProgress(email);
+      try {
+        if (typeof window === 'undefined') return;
+        if (userId && email) {
+          window.localStorage.removeItem(`subsentry:gmail-sync:${userId}:${email}`);
+        }
+        if (userId) {
+          const prefix = `subsentry:gmail-sync:${userId}:`;
+          for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+            const key = window.localStorage.key(i);
+            if (key?.startsWith(prefix)) {
+              window.localStorage.removeItem(key);
+            }
+          }
+        }
+      } catch {
+        // Storage can be blocked or unavailable.
+      }
+    },
+    [userId]
+  );
 
   const requireReconnect = useCallback(() => {
     setTokenWarning(true);
@@ -627,6 +660,89 @@ function SettingsContent() {
     }
   };
 
+  const handlePurgeDialogChange = (open: boolean) => {
+    if (purgeBusy) return;
+    setPurgeDialogOpen(open);
+    if (!open) {
+      setPurgeConfirmText('');
+      setPurgeError(null);
+    }
+  };
+
+  const handlePurgeAccountData = async () => {
+    if (purgeBusy || purgeConfirmText !== 'DELETE') return;
+    setPurgeError(null);
+    setPurgeResult(null);
+    setPurgeBusy(true);
+
+    try {
+      const token = await getToken?.();
+      if (!token) {
+        throw new Error('Sign in to delete your account data.');
+      }
+
+      const res = await fetch(`${API_BASE_URL}/api/account/data`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ confirm: purgeConfirmText }),
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg =
+          data?.error?.message ||
+          data?.message ||
+          (typeof data?.error === 'string' ? data.error : null) ||
+          'Failed to delete account data';
+        throw new Error(msg);
+      }
+
+      clearAllLocalSyncState(status?.email);
+      setStatus({ connected: false });
+      setTokenWarning(false);
+      setEmails([]);
+      setVerifiedEmails([]);
+      setParsedCount(null);
+      setSaveResult(null);
+      setUpcomingAlerts([]);
+      setAlertsMessage(null);
+      setAlertRules({
+        daysBefore: 3,
+        channels: ['email'],
+        enabled: true,
+        isDefault: true,
+      });
+      setSyncProgress({
+        daysBack,
+        pagesScanned: 0,
+        scannedCount: 0,
+        newCandidatesCount: 0,
+        skippedDuplicatesCount: 0,
+        totalEstimate: 0,
+        nextPageToken: null,
+        hasStarted: false,
+        completed: false,
+        pausedForRetry: false,
+      });
+      setCandidateRefresh((value) => value + 1);
+      setPurgeConfirmText('');
+      setPurgeDialogOpen(false);
+      setPurgeResult({
+        message: data?.message || 'All account data permanently deleted.',
+        totalDeleted: Number(data?.totalDeleted ?? 0),
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to delete account data';
+      setPurgeError(message);
+    } finally {
+      setPurgeBusy(false);
+    }
+  };
+
   const gmailNotice: GmailNotice | undefined = tokenWarning
     ? {
         message: 'Your Gmail access has expired or was revoked. Reconnect Gmail to keep scanning.',
@@ -1052,6 +1168,104 @@ function SettingsContent() {
             </div>
           </div>
         )}
+
+        <div className="rounded-2xl border border-red-500/25 bg-[#0b0f14] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="max-w-2xl">
+              <h2 className="text-lg font-semibold text-red-300">Danger Zone</h2>
+              <p className="text-sm text-gray-400 mt-1">
+                Permanently delete all of your SubSentry data, including subscriptions, Gmail
+                connection tokens, scanned email candidates, ignored emails, alert rules, and
+                notification logs. This action cannot be undone.
+              </p>
+            </div>
+
+            <AlertDialog.Root open={purgeDialogOpen} onOpenChange={handlePurgeDialogChange}>
+              <AlertDialog.Trigger asChild>
+                <button
+                  type="button"
+                  disabled={purgeBusy}
+                  onClick={() => setPurgeError(null)}
+                  className="px-4 py-2 rounded-lg border border-red-500/40 bg-red-500/15 text-red-200 text-sm font-semibold hover:bg-red-500/25 transition-colors disabled:opacity-50"
+                >
+                  Delete All Account Data
+                </button>
+              </AlertDialog.Trigger>
+
+              <AlertDialog.Portal>
+                <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm" />
+                <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-red-500/30 bg-[#0b0f14] p-6 shadow-2xl">
+                  <AlertDialog.Title className="text-lg font-semibold text-white">
+                    Delete all account data?
+                  </AlertDialog.Title>
+                  <AlertDialog.Description className="text-sm text-gray-400 mt-2">
+                    This will permanently purge all subscriptions, Gmail tokens, candidates,
+                    ignored emails, alert rules, and notification logs for your account.
+                  </AlertDialog.Description>
+
+                  <div className="mt-4">
+                    <label
+                      htmlFor="purge-confirm-input"
+                      className="block text-xs font-medium text-gray-300 mb-1.5"
+                    >
+                      Type <span className="font-mono text-red-300">DELETE</span> to confirm
+                    </label>
+                    <input
+                      id="purge-confirm-input"
+                      type="text"
+                      value={purgeConfirmText}
+                      onChange={(e) => setPurgeConfirmText(e.target.value)}
+                      placeholder="DELETE"
+                      autoComplete="off"
+                      disabled={purgeBusy}
+                      className="w-full px-3 py-2 rounded-lg border border-white/15 bg-[#0f1319] text-sm text-white placeholder:text-gray-600 focus:outline-none focus:border-red-400 disabled:opacity-50"
+                    />
+                  </div>
+
+                  {purgeError && (
+                    <div
+                      role="alert"
+                      className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+                    >
+                      {purgeError}
+                    </div>
+                  )}
+
+                  <div className="mt-5 flex items-center justify-end gap-3">
+                    <AlertDialog.Cancel asChild>
+                      <button
+                        type="button"
+                        disabled={purgeBusy}
+                        className="px-4 py-2 rounded-lg border border-white/20 text-sm text-gray-200 hover:bg-white/5 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    </AlertDialog.Cancel>
+                    <button
+                      type="button"
+                      disabled={purgeBusy || purgeConfirmText !== 'DELETE'}
+                      onClick={() => void handlePurgeAccountData()}
+                      className="px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {purgeBusy ? 'Deleting...' : 'Permanently Delete Data'}
+                    </button>
+                  </div>
+                </AlertDialog.Content>
+              </AlertDialog.Portal>
+            </AlertDialog.Root>
+          </div>
+
+          {purgeResult && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-4 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+            >
+              {purgeResult.message} ({purgeResult.totalDeleted}{' '}
+              {purgeResult.totalDeleted === 1 ? 'record' : 'records'} removed)
+            </div>
+          )}
+        </div>
       </div>
     </DashboardLayout>
   );
