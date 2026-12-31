@@ -15,6 +15,7 @@ This project exists because of your time, effort, and curiosity.
 | <img src="https://github.com/preetisharma383.png?size=80" width="48" alt="preetisharma383 avatar"> | **Preeti Sharma** | MCA student and full-stack web developer interested in AI and open-source development. | [@preetisharma383](https://github.com/preetisharma383) |
 | <img src="https://github.com/KeerthanadeviBaskaran.png?size=80" width="48" alt="KeerthanadeviBaskaran avatar"> | **Keerthanadevi Baskaran** | 3rd year B.Tech AI and Data Science student interested in Python, Data Science, AI/ML, and open-source development. | [@KeerthanadeviBaskaran](https://github.com/KeerthanadeviBaskaran) |
 | <img src="https://github.com/ankush850.png?size=80" width="48" alt="ankush850 avatar"> | **Ankush Singh Rawat** | Looking to gain new experience in open source. | [@ankush850](https://github.com/ankush850) |
+| <img src="https://github.com/SK-boolean.png?size=80" width="48" alt="SK-boolean avatar"> | **Subham Kundu** | Second-year B.Tech CSE student at TMSL exploring software development and contributing to OpenCode'26.| [@SK-boolean](https://github.com/SK-boolean) |
 ---
 
 ## ➕ How to add yourself (append at the end)
