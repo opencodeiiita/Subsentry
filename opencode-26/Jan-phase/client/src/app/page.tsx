@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import Link from 'next/link';
-
+import Image from 'next/image';
 const INTRO_STORAGE_KEY = 'subsentry_intro_seen';
 
 export default function Home() {
@@ -120,11 +120,13 @@ export default function Home() {
           <nav className="relative z-10 flex items-center justify-between px-6 lg:px-12 py-6">
             <Link href="/" className="flex items-center gap-3 group">
               <div className="relative">
-                <img
-                  src="/logo.svg"
-                  alt="SubSentry Logo"
-                  className="w-10 h-10 rounded-xl shadow-lg shadow-blue-500/25 group-hover:shadow-blue-500/40 transition-shadow duration-300"
-                />
+                <Image
+                   src="/logo.svg"
+                   alt="SubSentry Logo"
+                   width={40}
+                   height={40}
+                   className="w-10 h-10 rounded-xl shadow-lg shadow-blue-500/25 group-hover:shadow-blue-500/40 transition-shadow duration-300"
+                 />
               </div>
               <span className="text-xl font-bold text-white tracking-tight">SubSentry</span>
             </Link>

@@ -1,5 +1,5 @@
 'use client';
-
+import Image from 'next/image';
 import { Card } from '@/components/ui/card';
 import { useUser } from '@clerk/nextjs';
 import DashboardLayout from '../components/DashboardLayout';
@@ -21,11 +21,14 @@ export default function ProfilePage() {
         <Card className="p-6 rounded-2xl border border-[#1a1a1a] bg-[#0f0f0f]">
           <div className="flex items-center gap-4">
             {user?.imageUrl ? (
-              <img
-                src={user.imageUrl}
-                alt={user.fullName ?? 'User avatar'}
-                className="w-16 h-16 rounded-full object-cover"
-              />
+              <Image
+                 src={user.imageUrl}
+                 alt={user.fullName ?? 'User avatar'}
+                 width={64}
+                 height={64}
+                 unoptimized
+                 className="w-16 h-16 rounded-full object-cover"
+               />
             ) : (
               <div className="w-16 h-16 rounded-full bg-[#1f1f1f]" />
             )}
