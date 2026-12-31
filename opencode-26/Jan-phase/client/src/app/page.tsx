@@ -1,10 +1,12 @@
 'use client';
 
+import Image from 'next/image';
+
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
-import Link from 'next/link';
 import Image from 'next/image';
+import Link from 'next/link';
 
 const INTRO_STORAGE_KEY = 'subsentry_intro_seen';
 
@@ -122,10 +124,12 @@ export default function Home() {
             <Link href="/" className="flex items-center gap-3 group">
               <div className="relative">
                 <Image
+                  src="/logo.svg"
+                width={40}
+                height={40}
+                  alt="SubSentry Logo"
                   width={40}
                   height={40}
-                  src="/logo.svg"
-                  alt="SubSentry Logo"
                   className="w-10 h-10 rounded-xl shadow-lg shadow-blue-500/25 group-hover:shadow-blue-500/40 transition-shadow duration-300"
                 />
               </div>
