@@ -1,7 +1,6 @@
 'use client';
 
-import { cn } from '@/lib/utils';
-import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
+import { ArrowUp, ArrowDown } from 'lucide-react';
 
 export type SortField = 'renewalDate' | 'amount' | 'name' | 'createdAt' | 'category';
 export type SortOrder = 'asc' | 'desc';

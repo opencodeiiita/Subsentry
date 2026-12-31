@@ -14,7 +14,6 @@ import { MotionConfig } from 'framer-motion';
 import { Activity, AlertTriangle, BarChart3, Coins, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import CurrencyNote from '../components/CurrencyNote';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
