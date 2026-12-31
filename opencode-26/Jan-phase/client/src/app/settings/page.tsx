@@ -1,5 +1,6 @@
 'use client';
 
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
@@ -125,6 +126,14 @@ function SettingsContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccountData, setDeletingAccountData] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteSummary, setDeleteSummary] = useState<{
+    total: number;
+    message: string;
+  } | null>(null);
 
   const requireReconnect = useCallback(() => {
     setTokenWarning(true);
@@ -627,6 +636,105 @@ function SettingsContent() {
     }
   };
 
+  const clearLocalSyncStorage = useCallback((email?: string) => {
+    clearSyncProgress(email);
+    try {
+      const prefixes = ['gmail-sync:', 'subsentry:gmail-sync:'];
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < sessionStorage.length; i += 1) {
+        const key = sessionStorage.key(i);
+        if (key && prefixes.some((prefix) => key.startsWith(prefix))) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((key) => sessionStorage.removeItem(key));
+    } catch {
+      // Storage may be unavailable in restricted contexts.
+    }
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith('subsentry:gmail-sync:')) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((key) => localStorage.removeItem(key));
+    } catch {
+      // Storage may be unavailable in restricted contexts.
+    }
+  }, []);
+
+  const handleDeleteAccountData = async () => {
+    if (deletingAccountData || deleteConfirmText !== 'DELETE') return;
+
+    setDeletingAccountData(true);
+    setDeleteError(null);
+    setDeleteSummary(null);
+
+    try {
+      const token = await getToken?.();
+      if (!token) {
+        throw new Error('Sign in to delete your account data.');
+      }
+
+      const res = await fetch(`${API_BASE_URL}/api/account/data`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ confirm: 'DELETE' }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const errMessage =
+          (typeof data?.error === 'string' ? data.error : data?.error?.message) ||
+          data?.message ||
+          'Failed to delete account data. Please try again.';
+        throw new Error(errMessage);
+      }
+
+      const totalDeleted = Number(data?.deleted?.total ?? 0);
+      clearLocalSyncStorage(status?.email);
+      setStatus({ connected: false });
+      setTokenWarning(false);
+      setEmails([]);
+      setVerifiedEmails([]);
+      setParsedCount(null);
+      setSaveResult(null);
+      setAlertRules({ daysBefore: 3, channels: ['email'], enabled: true, isDefault: true });
+      setUpcomingAlerts([]);
+      setAlertsMessage(null);
+      setError(null);
+      setSyncProgress({
+        daysBack: 30,
+        pagesScanned: 0,
+        scannedCount: 0,
+        newCandidatesCount: 0,
+        skippedDuplicatesCount: 0,
+        totalEstimate: 0,
+        nextPageToken: null,
+        hasStarted: false,
+        completed: false,
+        pausedForRetry: false,
+      });
+      setCandidateRefresh((value) => value + 1);
+      setDeleteConfirmText('');
+      setDeleteDialogOpen(false);
+      setDeleteSummary({
+        total: totalDeleted,
+        message: `All account data deleted (${totalDeleted} record${totalDeleted === 1 ? '' : 's'} removed).`,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to delete account data. Please try again.';
+      setDeleteError(message);
+    } finally {
+      setDeletingAccountData(false);
+    }
+  };
+
   const gmailNotice: GmailNotice | undefined = tokenWarning
     ? {
         message: 'Your Gmail access has expired or was revoked. Reconnect Gmail to keep scanning.',
@@ -1052,6 +1160,108 @@ function SettingsContent() {
             </div>
           </div>
         )}
+
+        <div className="rounded-2xl border border-red-500/30 bg-red-950/15 p-5">
+          <h2 className="text-lg font-semibold text-red-300">Danger Zone</h2>
+          <p className="text-sm text-gray-300 mt-1">
+            Permanently delete all of your SubSentry data, including subscriptions, Gmail OAuth tokens, scan candidates, ignored emails, OAuth states, alert rules, notification logs, and preferences. This cannot be undone.
+          </p>
+
+          {deleteSummary && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+            >
+              {deleteSummary.message}
+            </div>
+          )}
+
+          <div className="mt-4">
+            <AlertDialog.Root
+              open={deleteDialogOpen}
+              onOpenChange={(open) => {
+                if (!deletingAccountData) {
+                  setDeleteDialogOpen(open);
+                  if (!open) {
+                    setDeleteConfirmText('');
+                    setDeleteError(null);
+                  }
+                }
+              }}
+            >
+              <AlertDialog.Trigger asChild>
+                <button
+                  type="button"
+                  disabled={deletingAccountData}
+                  className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-semibold transition-colors disabled:opacity-60"
+                >
+                  Delete All Account Data
+                </button>
+              </AlertDialog.Trigger>
+
+              <AlertDialog.Portal>
+                <AlertDialog.Overlay className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50" />
+                <AlertDialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] max-w-md z-50 rounded-2xl border border-red-500/30 bg-[#0f1318] p-6 shadow-2xl focus:outline-none">
+                  <AlertDialog.Title className="text-xl font-semibold text-white">
+                    Delete all account data?
+                  </AlertDialog.Title>
+                  <AlertDialog.Description className="text-sm text-gray-300 mt-2">
+                    This permanently removes every subscription, Gmail connection token, candidate, ignored email, OAuth state, alert rule, notification log, and preference tied to your account. Other users are unaffected.
+                  </AlertDialog.Description>
+
+                  <div className="mt-4">
+                    <label
+                      htmlFor="delete-account-confirm"
+                      className="block text-xs font-medium text-gray-300 mb-1.5"
+                    >
+                      Type <span className="font-mono font-bold text-red-300">DELETE</span> to confirm
+                    </label>
+                    <input
+                      id="delete-account-confirm"
+                      type="text"
+                      value={deleteConfirmText}
+                      onChange={(e) => setDeleteConfirmText(e.target.value)}
+                      disabled={deletingAccountData}
+                      autoComplete="off"
+                      placeholder="DELETE"
+                      className="w-full px-3 py-2 rounded-lg border border-white/15 bg-[#0b0f14] text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-red-500/60 disabled:opacity-60"
+                    />
+                  </div>
+
+                  {deleteError && (
+                    <div
+                      role="alert"
+                      className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+                    >
+                      {deleteError}
+                    </div>
+                  )}
+
+                  <div className="mt-5 flex items-center justify-end gap-3">
+                    <AlertDialog.Cancel asChild>
+                      <button
+                        type="button"
+                        disabled={deletingAccountData}
+                        className="px-4 py-2 rounded-lg border border-white/15 text-sm text-gray-200 hover:bg-white/5 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    </AlertDialog.Cancel>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteAccountData()}
+                      disabled={deletingAccountData || deleteConfirmText !== 'DELETE'}
+                      className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-sm font-semibold text-white transition-colors disabled:opacity-50"
+                    >
+                      {deletingAccountData ? 'Deleting...' : deleteError ? 'Retry Delete' : 'Confirm Delete'}
+                    </button>
+                  </div>
+                </AlertDialog.Content>
+              </AlertDialog.Portal>
+            </AlertDialog.Root>
+          </div>
+        </div>
       </div>
     </DashboardLayout>
   );
