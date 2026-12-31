@@ -182,3 +182,37 @@ export async function deleteSubscription(
 
   return response.json();
 }
+
+export async function getDisplayPreference(token: string): Promise<string> {
+  const res = await fetch(`${API_BASE_URL}/api/preferences`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error('Could not load display currency.');
+  return (await res.json()).displayCurrency;
+}
+
+export async function saveDisplayPreference(token: string, displayCurrency: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/preferences`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ displayCurrency }),
+  });
+  if (!res.ok) throw new Error('Could not save display currency.');
+}
+
+export async function downloadSubscriptions(token: string, format: 'csv' | 'json'): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/subscriptions/export?format=${format}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error('Could not export subscriptions.');
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `subscriptions.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

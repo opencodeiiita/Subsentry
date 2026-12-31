@@ -12,6 +12,7 @@ import {
   updateSubscription,
 } from '@/lib/api';
 import { cn, CURRENCY_OPTIONS } from '@/lib/utils';
+import { getDisplayPreference, saveDisplayPreference, downloadSubscriptions } from '@/lib/api';
 import { useAuth } from '@clerk/nextjs';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CreditCard, ListFilter, Plus, RefreshCw } from 'lucide-react';
@@ -40,7 +41,61 @@ export default function SubscriptionsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [preferenceBusy, setPreferenceBusy] = useState(true);
+  const [preferenceError, setPreferenceError] = useState('');
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      setPreferenceBusy(true);
+      setPreferenceError('');
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const currency = await getDisplayPreference(token);
+        if (active) setDisplayCurrency(CURRENCY_OPTIONS.some(option => option.value === currency) ? currency : 'USD');
+      } catch {
+        if (active) {
+          setDisplayCurrency('USD');
+          setPreferenceError('Could not load saved currency. Using USD.');
+        }
+      } finally {
+        if (active) setPreferenceBusy(false);
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, [getToken]);
+  const changeCurrency = async (value: string) => {
+    setPreferenceBusy(true);
+    setPreferenceError('');
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Sign in to save currency.');
+      await saveDisplayPreference(token, value);
+      setDisplayCurrency(value);
+    } catch {
+      setPreferenceError('Could not save currency. Please retry.');
+    } finally {
+      setPreferenceBusy(false);
+    }
+  };
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const handleExport = async (format: 'csv' | 'json') => {
+    setExportBusy(true);
+    setExportError('');
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Sign in first');
+      await downloadSubscriptions(token, format);
+    } catch {
+      setExportError('Could not export subscriptions. Please retry.');
+    } finally {
+      setExportBusy(false);
+    }
+  };
 
   // View state
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -235,10 +290,13 @@ export default function SubscriptionsPage() {
         <div className="mb-6">
           <div className="flex items-center justify-between gap-4 mb-3">
             <div aria-live="polite">{analytics && <CurrencyNote analytics={analytics} />}</div>
-            <select
+            <span id="currency-preference-status" role="status" className="text-xs text-amber-300">{preferenceError}</span>
+        <select
               aria-label="Display currency"
+              aria-describedby="currency-preference-status"
               value={displayCurrency}
-              onChange={(e) => setDisplayCurrency(e.target.value)}
+              onChange={(e) => void changeCurrency(e.target.value)}
+              disabled={preferenceBusy}
               className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
             >
               {CURRENCY_OPTIONS.map((option) => (
@@ -275,6 +333,9 @@ export default function SubscriptionsPage() {
             }
           />
 
+          <Button variant="secondary" disabled={exportBusy} onClick={() => void handleExport('csv')}>Export CSV</Button>
+          <Button variant="secondary" disabled={exportBusy} onClick={() => void handleExport('json')}>Export JSON</Button>
+          <span role="status" className="text-xs text-red-300">{exportError}</span>
           <ViewToggle view={view} onViewChange={setView} />
 
           <Button

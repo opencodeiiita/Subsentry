@@ -124,3 +124,37 @@ export const deleteSubscription = async (req, res, next) => {
     return next(error);
   }
 };
+
+const EXPORT_FIELDS = [
+  'name', 'amount', 'currency', 'billingCycle', 'category', 'renewalDate',
+  'isTrial', 'trialEndsAt', 'source', 'status', 'createdAt', 'updatedAt',
+];
+
+function csvCell(value) {
+  if (value === null || value === undefined) return '""';
+  let text = value instanceof Date ? value.toISOString() : String(value);
+  // Excel may ignore leading spaces or other whitespace before formula markers.
+  if (typeof value === 'string' && (/^[\t\r\n]/.test(text) || /^\s*[=+\-@]/.test(text))) {
+    text = "'" + text;
+  }
+  return '"' + text.replaceAll('"', '""') + '"';
+}
+
+export async function exportSubscriptions(req, res, next) {
+  try {
+    const format = req.query.format;
+    if (format !== 'csv' && format !== 'json') {
+      return res.status(400).json({ message: 'Export format must be csv or json.' });
+    }
+    const subscriptions = await Subscription.find({ userId: req.user.id })
+      .select(EXPORT_FIELDS.join(' ') + ' -_id').sort({ renewalDate: 1, _id: 1 }).lean();
+    res.set({
+      'Cache-Control': 'no-store',
+      'Content-Disposition': `attachment; filename="subscriptions.${format}"`,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (format === 'json') return res.json(subscriptions);
+    const rows = subscriptions.map(row => EXPORT_FIELDS.map(field => csvCell(row[field])).join(','));
+    return res.type('text/csv').send([EXPORT_FIELDS.join(','), ...rows].join('\r\n') + '\r\n');
+  } catch (error) { return next(error); }
+}

@@ -17,6 +17,7 @@ import {
   isSupportedCurrency,
   isUrgentRenewal,
 } from '@/lib/utils';
+import { getDisplayPreference, saveDisplayPreference } from '@/lib/api';
 import { useAuth } from '@clerk/nextjs';
 import {
   AlertTriangle,
@@ -50,6 +51,44 @@ export default function Dashboard() {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [preferenceBusy, setPreferenceBusy] = useState(true);
+  const [preferenceError, setPreferenceError] = useState('');
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      setPreferenceBusy(true);
+      setPreferenceError('');
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const currency = await getDisplayPreference(token);
+        if (active) setDisplayCurrency(CURRENCY_OPTIONS.some(option => option.value === currency) ? currency : 'USD');
+      } catch {
+        if (active) {
+          setDisplayCurrency('USD');
+          setPreferenceError('Could not load saved currency. Using USD.');
+        }
+      } finally {
+        if (active) setPreferenceBusy(false);
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, [getToken]);
+  const changeCurrency = async (value: string) => {
+    setPreferenceBusy(true);
+    setPreferenceError('');
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Sign in to save currency.');
+      await saveDisplayPreference(token, value);
+      setDisplayCurrency(value);
+    } catch {
+      setPreferenceError('Could not save currency. Please retry.');
+    } finally {
+      setPreferenceBusy(false);
+    }
+  };
   const [analytics, setAnalytics] = useState<{
     monthlySpend?: number;
     yearlySpend?: number;
@@ -259,10 +298,13 @@ export default function Dashboard() {
           )}
         </div>
 
+        <span id="currency-preference-status" role="status" className="text-xs text-amber-300">{preferenceError}</span>
         <select
           aria-label="Display currency"
+              aria-describedby="currency-preference-status"
           value={displayCurrency}
-          onChange={(e) => setDisplayCurrency(e.target.value)}
+          onChange={(e) => void changeCurrency(e.target.value)}
+              disabled={preferenceBusy}
           className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
         >
           {CURRENCY_OPTIONS.map((option) => (
