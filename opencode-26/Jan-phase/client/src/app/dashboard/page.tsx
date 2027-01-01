@@ -17,6 +17,7 @@ import {
   isUrgentRenewal,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
+import { useDisplayCurrency } from '@/lib/useDisplayCurrency';
 import {
   AlertTriangle,
   ArrowRight,
@@ -45,7 +46,7 @@ export default function Dashboard() {
   const { getToken } = useAuth();
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const { displayCurrency, setDisplayCurrency } = useDisplayCurrency();
   const [analytics, setAnalytics] = useState<{
     monthlySpend?: number;
     yearlySpend?: number;

@@ -5,11 +5,13 @@ import {
   getUserSubscriptions,
   updateSubscription,
   deleteSubscription,
+  exportSubscriptions,
 } from '../controllers/subscription.controller.js';
 
 const router = Router();
 
 router.post('/', requireAuth, createSubscription);
+router.get('/export', requireAuth, exportSubscriptions);
 router.get('/', requireAuth, getUserSubscriptions);
 router.put('/:id', requireAuth, updateSubscription);
 router.delete('/:id', requireAuth, deleteSubscription);

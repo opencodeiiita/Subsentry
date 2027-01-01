@@ -1,4 +1,5 @@
 import { Subscription } from '../models/Subscription.js';
+import { subscriptionsToCsv, subscriptionsToJson } from '../services/subscriptionExport.js';
 import { validateSubscriptionInput } from '../validators/subscription.validator.js';
 import { calculateMonthlySpend, calculateYearlySpend } from '../services/subscriptionMetrics.js';
 
@@ -120,6 +121,32 @@ export const deleteSubscription = async (req, res, next) => {
     return res.status(200).json({
       message: 'Subscription deleted successfully',
     });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const exportSubscriptions = async (req, res, next) => {
+  try {
+    const format = String(req.query.format || 'csv').toLowerCase();
+    if (!['csv', 'json'].includes(format)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_FORMAT', message: 'format must be csv or json' },
+      });
+    }
+    const subscriptions = await Subscription.find({ userId: req.user.id })
+      .sort({ createdAt: 1 })
+      .lean();
+    const date = new Date().toISOString().slice(0, 10);
+    const filename = `subscriptions-export-${date}.${format}`;
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    if (format === 'json') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.send(JSON.stringify(subscriptionsToJson(subscriptions), null, 2));
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    return res.send(subscriptionsToCsv(subscriptions));
   } catch (error) {
     return next(error);
   }

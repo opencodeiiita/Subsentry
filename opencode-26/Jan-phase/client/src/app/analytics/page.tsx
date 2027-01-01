@@ -10,6 +10,7 @@ import {
   getCategoryColor,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
+import { useDisplayCurrency } from '@/lib/useDisplayCurrency';
 import { MotionConfig } from 'framer-motion';
 import { Activity, AlertTriangle, BarChart3, Coins, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
@@ -58,7 +59,7 @@ export default function AnalyticsPage() {
   const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
   const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
-  const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const { displayCurrency, setDisplayCurrency } = useDisplayCurrency();
   const [activeCurrency, setActiveCurrency] = useState('USD');
   const [rateTimestamp, setRateTimestamp] = useState<string | null>(null);
   const [isEstimated, setIsEstimated] = useState(false);

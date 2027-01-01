@@ -13,6 +13,7 @@ import {
 } from '@/lib/api';
 import { cn, CURRENCY_OPTIONS } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
+import ExportButtons from '@/components/subscriptions/ExportButtons';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CreditCard, ListFilter, Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
@@ -254,7 +255,8 @@ export default function SubscriptionsPage() {
 
       {/* Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6">
-        <FilterBar
+        <ExportButtons />
+          <FilterBar
           statusFilter={statusFilter}
           billingCycleFilter={billingCycleFilter}
           categoryFilter={categoryFilter}
