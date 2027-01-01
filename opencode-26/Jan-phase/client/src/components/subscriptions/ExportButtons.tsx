@@ -26,7 +26,7 @@ export default function ExportButtons() {
       const disposition = response.headers.get('Content-Disposition') || '';
       const filename =
         disposition.match(/filename="?([^";]+)"?/)?.[1] ||
-        `subscriptions-export.${format}`;
+        `subscriptions.${format}`;
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;

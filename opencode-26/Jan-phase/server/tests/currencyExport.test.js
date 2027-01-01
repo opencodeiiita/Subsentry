@@ -60,7 +60,7 @@ describe('subscription export', () => {
     const csv = await request(app).get('/api/subscriptions/export?format=csv').set(auth);
     expect(csv.status).toBe(200);
     expect(csv.headers['content-type']).toContain('text/csv');
-    expect(csv.headers['content-disposition']).toMatch(/subscriptions-export-.*\.csv/);
+    expect(csv.headers['content-disposition']).toMatch(/subscriptions-.*\.csv/);
     expect(csv.text).toContain('"Music, Premium"');
     expect(csv.text).not.toContain('Private Plan');
     const json = await request(app).get('/api/subscriptions/export?format=json').set(auth);

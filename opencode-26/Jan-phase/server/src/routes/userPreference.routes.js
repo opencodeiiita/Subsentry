@@ -7,6 +7,8 @@ import {
 
 const router = Router();
 
+router.get('/', requireAuth, getDisplayCurrency);
+router.patch('/', requireAuth, updateDisplayCurrency);
 router.get('/display-currency', requireAuth, getDisplayCurrency);
 router.put('/display-currency', requireAuth, updateDisplayCurrency);
 

@@ -139,7 +139,7 @@ export const exportSubscriptions = async (req, res, next) => {
       .sort({ createdAt: 1 })
       .lean();
     const date = new Date().toISOString().slice(0, 10);
-    const filename = `subscriptions-export-${date}.${format}`;
+    const filename = `subscriptions-${date}.${format}`;
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     if (format === 'json') {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
