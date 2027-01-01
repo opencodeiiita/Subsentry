@@ -125,6 +125,10 @@ function SettingsContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
+  const [purgeConfirm, setPurgeConfirm] = useState('');
+  const [purgeBusy, setPurgeBusy] = useState(false);
+  const [purgeResult, setPurgeResult] = useState<string | null>(null);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
 
   const requireReconnect = useCallback(() => {
     setTokenWarning(true);
@@ -166,6 +170,49 @@ function SettingsContent() {
     },
     [handleInvalidToken, requireReconnect]
   );
+
+  const handlePurgeAccount = async () => {
+    setPurgeError(null);
+    setPurgeResult(null);
+    setPurgeBusy(true);
+    try {
+      const token = await getToken?.();
+      const response = await fetch(`${API_BASE_URL}/api/account/data`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ confirm: purgeConfirm }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        totalDeleted?: number;
+        message?: string;
+        error?: { code?: string; message?: string };
+      };
+      if (!response.ok) {
+        throw new Error(
+          data?.error?.message || data?.message || 'Could not delete your account data.'
+        );
+      }
+      clearSyncProgress();
+      setEmails([]);
+      setVerifiedEmails([]);
+      setParsedCount(null);
+      setSaveResult(null);
+      setCandidateRefresh((value) => value + 1);
+      setPurgeConfirm('');
+      setPurgeResult(
+        typeof data.totalDeleted === 'number'
+          ? `Permanently deleted ${data.totalDeleted} record${data.totalDeleted === 1 ? '' : 's'}.`
+          : 'All account data has been permanently deleted.'
+      );
+    } catch (err) {
+      setPurgeError(err instanceof Error ? err.message : 'Could not delete your account data.');
+    } finally {
+      setPurgeBusy(false);
+    }
+  };
 
   const [statusVersion, refreshStatus] = useState(0);
 
@@ -1052,6 +1099,45 @@ function SettingsContent() {
             </div>
           </div>
         )}
+
+        <div className="rounded-2xl border border-red-500/30 bg-[#120d0d] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-red-300">Danger Zone</h2>
+              <p className="text-sm text-gray-400 mt-1">
+                Permanently delete every record this account owns: subscriptions, Gmail tokens,
+                scanned candidates, ignored emails, OAuth states, alert rules and notification logs.
+                This cannot be undone and it never touches another account.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <input
+              type="text"
+              value={purgeConfirm}
+              onChange={(event) => setPurgeConfirm(event.target.value)}
+              placeholder="Type DELETE to confirm"
+              aria-label="Type DELETE to confirm account data deletion"
+              className="w-full sm:w-64 rounded-lg border border-red-500/30 bg-[#0f1319] px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:border-red-400 focus:outline-none"
+              disabled={purgeBusy}
+            />
+            <button
+              onClick={handlePurgeAccount}
+              disabled={purgeConfirm !== 'DELETE' || purgeBusy}
+              className="rounded-lg border border-red-500/50 bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-200 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {purgeBusy ? 'Deleting…' : 'Delete all my data'}
+            </button>
+          </div>
+
+          {purgeResult && (
+            <p className="mt-3 text-sm text-emerald-300" role="status">{purgeResult}</p>
+          )}
+          {purgeError && (
+            <p className="mt-3 text-sm text-red-300" role="alert">{purgeError}</p>
+          )}
+        </div>
       </div>
     </DashboardLayout>
   );
