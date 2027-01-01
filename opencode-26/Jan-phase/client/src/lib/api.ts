@@ -182,3 +182,71 @@ export async function deleteSubscription(
 
   return response.json();
 }
+
+export interface UserPreferences {
+  displayCurrency: string;
+  isDefault: boolean;
+  updatedAt?: string;
+}
+
+export async function getUserPreferences(token: string): Promise<UserPreferences> {
+  const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw toApiError(response, data, 'Failed to load currency preference.');
+  }
+
+  return data;
+}
+
+export async function updateUserPreferences(
+  token: string,
+  displayCurrency: string
+): Promise<UserPreferences> {
+  const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ displayCurrency }),
+  });
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw toApiError(response, data, 'Failed to save currency preference.');
+  }
+
+  return data;
+}
+
+export async function exportSubscriptions(
+  token: string,
+  format: 'csv' | 'json'
+): Promise<{ blob: Blob; filename: string }> {
+  const params = new URLSearchParams({ format });
+  const response = await fetch(`${API_BASE_URL}/api/subscriptions/export?${params}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw toApiError(response, data, `Failed to export subscriptions as ${format.toUpperCase()}.`);
+  }
+
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] || `subsentry-subscriptions.${format}`;
+  const blob = await response.blob();
+
+  return { blob, filename };
+}
