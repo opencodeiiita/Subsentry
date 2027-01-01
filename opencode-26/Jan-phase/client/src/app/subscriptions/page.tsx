@@ -34,6 +34,9 @@ import {
   ViewToggle,
 } from '../components/subscriptions';
 
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+
 export default function SubscriptionsPage() {
   const { getToken } = useAuth();
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
@@ -41,6 +44,7 @@ export default function SubscriptionsPage() {
   const [error, setError] = useState<string | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [exporting, setExporting] = useState<'csv' | 'json' | null>(null);
 
   // View state
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -181,6 +185,39 @@ export default function SubscriptionsPage() {
     setCategoryFilter('all');
   };
 
+
+  const handleExport = async (format: 'csv' | 'json') => {
+    setExporting(format);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) {
+        setError('Authentication required');
+        return;
+      }
+      const response = await fetch(`${API_BASE_URL}/api/subscriptions/export?format=${format}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        throw new Error('Export failed');
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `subscriptions.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error(err);
+      setError('Failed to export subscriptions');
+    } finally {
+      setExporting(null);
+    }
+  };
+
   const handleRefresh = async () => {
     try {
       setIsLoading(true);
@@ -285,6 +322,26 @@ export default function SubscriptionsPage() {
             title="Refresh"
           >
             <RefreshCw className={cn('w-4 h-4', isLoading && 'motion-safe:animate-spin')} />
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => handleExport('csv')}
+            disabled={exporting !== null || subscriptions.length === 0}
+            title="Export subscriptions as CSV"
+          >
+            {exporting === 'csv' ? 'Exporting…' : 'Export CSV'}
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => handleExport('json')}
+            disabled={exporting !== null || subscriptions.length === 0}
+            title="Export subscriptions as JSON"
+          >
+            {exporting === 'json' ? 'Exporting…' : 'Export JSON'}
           </Button>
 
           <Link
