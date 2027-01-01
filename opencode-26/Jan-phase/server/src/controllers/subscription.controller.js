@@ -124,3 +124,76 @@ export const deleteSubscription = async (req, res, next) => {
     return next(error);
   }
 };
+
+const CSV_INJECTION_START = /^[=+\-@\t\r]/;
+const EXPORT_COLUMNS = [
+  'name',
+  'amount',
+  'currency',
+  'billingCycle',
+  'category',
+  'renewalDate',
+  'status',
+];
+
+/** Quote a CSV cell and neutralise spreadsheet formula injection. */
+function toCsvCell(value) {
+  let text = value === null || value === undefined ? '' : String(value);
+  if (CSV_INJECTION_START.test(text)) {
+    text = `'${text}`;
+  }
+  if (/[",\n\r]/.test(text)) {
+    text = `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
+/**
+ * GET /api/subscriptions/export?format=csv|json
+ * Exports only the signed-in user's subscriptions. CSV cells that could be read
+ * as a spreadsheet formula are prefixed with a single quote so a downloaded
+ * file cannot execute anything when it is opened.
+ */
+export const exportSubscriptions = async (req, res, next) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+
+    const format = String(req.query?.format ?? '').toLowerCase();
+    if (!['csv', 'json'].includes(format)) {
+      return res.status(400).json({
+        message: 'Unsupported export format. Use format=csv or format=json.',
+      });
+    }
+
+    const rows = await Subscription.find({ userId }).sort({ renewalDate: 1, _id: 1 }).lean();
+    const stamp = new Date().toISOString().slice(0, 10);
+
+    if (format === 'json') {
+      const payload = rows.map((row) => ({
+        name: row.name,
+        amount: row.amount,
+        currency: row.currency,
+        billingCycle: row.billingCycle,
+        category: row.category,
+        renewalDate: row.renewalDate,
+        status: row.status,
+      }));
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="subscriptions-${stamp}.json"`);
+      return res.status(200).send(JSON.stringify(payload, null, 2));
+    }
+
+    const header = EXPORT_COLUMNS.join(',');
+    const body = rows
+      .map((row) => EXPORT_COLUMNS.map((column) => toCsvCell(row[column])).join(','))
+      .join('\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="subscriptions-${stamp}.csv"`);
+    return res.status(200).send(`${header}\n${body}${body ? '\n' : ''}`);
+  } catch (error) {
+    return next(error);
+  }
+};
