@@ -59,6 +59,47 @@ export default function AnalyticsPage() {
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
   const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  // Persisted display currency: load it once, then save every change.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await getToken?.();
+        const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        const currency = data?.preferences?.displayCurrency;
+        if (!cancelled && typeof currency === 'string' && currency) {
+          setDisplayCurrency(currency);
+        }
+      } catch {
+        // Keep the USD default when preferences cannot be loaded.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken]);
+
+  const handleCurrencyChange = async (currency: string) => {
+    setDisplayCurrency(currency);
+    try {
+      const token = await getToken?.();
+      await fetch(`${API_BASE_URL}/api/preferences`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ displayCurrency: currency }),
+      });
+    } catch {
+      // The choice still applies for this session even if saving failed.
+    }
+  };
+
   const [activeCurrency, setActiveCurrency] = useState('USD');
   const [rateTimestamp, setRateTimestamp] = useState<string | null>(null);
   const [isEstimated, setIsEstimated] = useState(false);
@@ -138,7 +179,7 @@ export default function AnalyticsPage() {
         <select
           aria-label="Display currency"
           value={displayCurrency}
-          onChange={(e) => setDisplayCurrency(e.target.value)}
+          onChange={(e) => handleCurrencyChange(e.target.value)}
           className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
         >
           {CURRENCY_OPTIONS.map((option) => (
