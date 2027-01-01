@@ -3,6 +3,7 @@
 import { useAuth } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
+import DangerZone from '../../components/account/DangerZone';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 import GmailSync from '../../components/gmail/GmailSync';
 import { clearSyncProgress } from '../../components/gmail/GmailSyncPanel';
@@ -627,6 +628,31 @@ function SettingsContent() {
     }
   };
 
+  const resetAfterDeletion = () => {
+    setStatus({ connected: false });
+    setTokenWarning(false);
+    setError(null);
+    setEmails([]);
+    setVerifiedEmails([]);
+    setParsedCount(null);
+    setSaveResult(null);
+    setUpcomingAlerts([]);
+    setSyncProgress({
+      daysBack,
+      pagesScanned: 0,
+      scannedCount: 0,
+      newCandidatesCount: 0,
+      skippedDuplicatesCount: 0,
+      totalEstimate: 0,
+      nextPageToken: null,
+      hasStarted: false,
+      completed: false,
+      pausedForRetry: false,
+    });
+    setCandidateRefresh((value) => value + 1);
+    refreshAlertRules((version) => version + 1);
+  };
+
   const gmailNotice: GmailNotice | undefined = tokenWarning
     ? {
         message: 'Your Gmail access has expired or was revoked. Reconnect Gmail to keep scanning.',
@@ -1051,6 +1077,10 @@ function SettingsContent() {
               })}
             </div>
           </div>
+        )}
+
+        {getToken && (
+          <DangerZone apiBase={API_BASE_URL} getToken={getToken} onDeleted={resetAfterDeletion} />
         )}
       </div>
     </DashboardLayout>
