@@ -46,7 +46,7 @@ export default function Dashboard() {
   const { getToken } = useAuth();
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const { displayCurrency, setDisplayCurrency } = useDisplayCurrency();
+  const { displayCurrency, setDisplayCurrency, currencyError } = useDisplayCurrency();
   const [analytics, setAnalytics] = useState<{
     monthlySpend?: number;
     yearlySpend?: number;
@@ -227,6 +227,7 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {currencyError && (<div role='alert' className='mb-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700'>{currencyError}</div>)}
       {/* Dashboard Summary Widgets */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div className="flex flex-wrap items-center gap-2">

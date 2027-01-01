@@ -59,7 +59,7 @@ export default function AnalyticsPage() {
   const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
   const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
-  const { displayCurrency, setDisplayCurrency } = useDisplayCurrency();
+  const { displayCurrency, setDisplayCurrency, currencyError } = useDisplayCurrency();
   const [activeCurrency, setActiveCurrency] = useState('USD');
   const [rateTimestamp, setRateTimestamp] = useState<string | null>(null);
   const [isEstimated, setIsEstimated] = useState(false);
@@ -163,6 +163,7 @@ export default function AnalyticsPage() {
         </div>
       )}
 
+      {currencyError && (<div role='alert' className='mb-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700'>{currencyError}</div>)}
       {error && (
         <div role="alert" className="mb-6 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
           {error}

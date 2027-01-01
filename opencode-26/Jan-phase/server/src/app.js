@@ -8,7 +8,7 @@ import subscriptionRoutes from './routes/subscription.routes.js';
 import gmailRoutes from './routes/gmail.routes.js';
 import analyticsRoutes from './routes/analytics.routes.js';
 import alertsRoutes from './routes/alerts.routes.js';
-import userPreferenceRoutes from './routes/userPreference.routes.js';
+import preferencesRoutes from './routes/preferences.routes.js';
 import attachUser from './middleware/attachUser.js';
 import { errorHandler, forwardAsyncErrors, notFoundHandler } from './middleware/errorHandler.js';
 import { apiLimiter, gmailAuthLimiter, gmailScanLimiter } from './middleware/rateLimiter.js';
@@ -272,7 +272,7 @@ export function createApp() {
   app.use('/api/gmail', forwardAsyncErrors(gmailRoutes));
   app.use('/api/analytics', forwardAsyncErrors(analyticsRoutes));
   app.use('/api/alerts', forwardAsyncErrors(alertsRoutes));
-app.use('/api/preferences', forwardAsyncErrors(userPreferenceRoutes));
+app.use('/api/preferences', forwardAsyncErrors(preferencesRoutes));
 
   app.use(notFoundHandler);
   app.use(captureRequestError);

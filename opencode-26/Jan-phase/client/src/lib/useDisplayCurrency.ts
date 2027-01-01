@@ -1,77 +1,107 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@clerk/nextjs';
-import { API_BASE_URL } from './api';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CURRENCY_OPTIONS } from './utils';
 
-const STORAGE_KEY = 'subsentry-display-currency';
-const SUPPORTED = new Set(CURRENCY_OPTIONS.map((option) => option.value));
+export const DISPLAY_CURRENCY_STORAGE_KEY = 'subsentry-display-currency';
+import { API_BASE_URL } from './api';
 
-const validCurrency = (value: unknown): string | null =>
-  typeof value === 'string' && SUPPORTED.has(value.toUpperCase())
-    ? value.toUpperCase()
-    : null;
+function isSupported(code: unknown): code is string {
+  return typeof code === 'string' && CURRENCY_OPTIONS.some((option) => option.value === code);
+}
+
+function readCachedCurrency(): string | null {
+  try {
+    const cached = window.localStorage.getItem(DISPLAY_CURRENCY_STORAGE_KEY);
+    return isSupported(cached) ? cached : null;
+  } catch {
+    return null;
+  }
+}
+
+function cacheCurrency(code: string) {
+  try {
+    window.localStorage.setItem(DISPLAY_CURRENCY_STORAGE_KEY, code);
+  } catch {
+    // The server preference still applies when storage is unavailable.
+  }
+}
+
+async function readCurrencyResponse(response: Response): Promise<string> {
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(data?.message || `Currency request failed (${response.status})`);
+  }
+  const code = data?.data?.displayCurrency ?? data?.displayCurrency;
+  if (!isSupported(code)) throw new Error('Server returned an unsupported display currency.');
+  return code;
+}
 
 export function useDisplayCurrency() {
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken, isLoaded, userId } = useAuth();
   const [displayCurrency, setDisplayCurrencyState] = useState('USD');
-  const [isSavingCurrency, setIsSavingCurrency] = useState(false);
   const [currencyError, setCurrencyError] = useState<string | null>(null);
-  const loadedForUser = useRef(false);
-
+  const currentRef = useRef(displayCurrency);
+  useEffect(() => { currentRef.current = displayCurrency; }, [displayCurrency]);
 
   useEffect(() => {
-    if (!isSignedIn || loadedForUser.current) return;
-    loadedForUser.current = true;
+    if (!isLoaded) return;
     let cancelled = false;
     (async () => {
+      if (!userId) {
+      setDisplayCurrencyState('USD');
+      setCurrencyError(null);
+      return;
+    }
+      // Show the cached choice immediately, then let this account's server
+    // preference win. Re-runs when userId changes (account switch).
+    const cached = readCachedCurrency();
+    if (cached) setDisplayCurrencyState(cached);
+    setCurrencyError(null);
       try {
         const token = await getToken();
-        const response = await fetch(`${API_BASE_URL}/api/preferences/display-currency`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        if (!token) throw new Error('You must be signed in to load your display currency.');
+        const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+          headers: { Authorization: `Bearer ${token}` },
         });
-        if (!response.ok) return;
-        const payload = await response.json();
-        const saved = validCurrency(payload?.data?.displayCurrency);
-        if (!cancelled && saved) {
-          setDisplayCurrencyState(saved);
-          window.localStorage.setItem(STORAGE_KEY, saved);
+        const code = await readCurrencyResponse(response);
+        if (cancelled) return;
+        setDisplayCurrencyState(code);
+        cacheCurrency(code);
+      } catch (error) {
+        if (!cancelled) {
+          setCurrencyError(error instanceof Error ? error.message : 'Could not load your display currency.');
         }
-      } catch {
-        // The cached/default currency remains usable if the preference API is unavailable.
       }
     })();
     return () => { cancelled = true; };
-  }, [getToken, isSignedIn]);
+  }, [getToken, isLoaded, userId]);
 
-  const setDisplayCurrency = useCallback(async (next: string) => {
-    const currency = validCurrency(next);
-    if (!currency) return;
-    const previous = displayCurrency;
-    setDisplayCurrencyState(currency);
-    window.localStorage.setItem(STORAGE_KEY, currency);
+  const setDisplayCurrency = useCallback(async (code: string) => {
+    if (!isSupported(code)) {
+      setCurrencyError(`Unsupported display currency: ${code}`);
+      return;
+    }
+    const previous = currentRef.current;
+    setDisplayCurrencyState(code);
     setCurrencyError(null);
-    setIsSavingCurrency(true);
     try {
       const token = await getToken();
-      const response = await fetch(`${API_BASE_URL}/api/preferences/display-currency`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ displayCurrency: currency }),
+      if (!token) throw new Error('You must be signed in to save your display currency.');
+      const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ displayCurrency: code }),
       });
-      if (!response.ok) throw new Error('Unable to save display currency');
-    } catch {
+      const saved = await readCurrencyResponse(response);
+      setDisplayCurrencyState(saved);
+      cacheCurrency(saved);
+    } catch (error) {
       setDisplayCurrencyState(previous);
-      window.localStorage.setItem(STORAGE_KEY, previous);
-      setCurrencyError('Could not save your display currency. Please try again.');
-    } finally {
-      setIsSavingCurrency(false);
+      setCurrencyError(error instanceof Error ? error.message : 'Could not save your display currency.');
     }
-  }, [displayCurrency, getToken]);
+  }, [getToken]);
 
-  return { displayCurrency, setDisplayCurrency, isSavingCurrency, currencyError };
+  return { displayCurrency, setDisplayCurrency, currencyError };
 }

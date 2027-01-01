@@ -45,14 +45,26 @@ export function formatCurrency(amount: number, currency: string = 'USD'): string
 }
 
 export const CURRENCY_OPTIONS = [
-  { value: 'USD', label: 'USD ($)' },
-  { value: 'INR', label: 'INR (Rs)' },
-  { value: 'EUR', label: 'EUR (Euro)' },
-  { value: 'GBP', label: 'GBP (Pound)' },
-  { value: 'CAD', label: 'CAD ($)' },
-  { value: 'AUD', label: 'AUD ($)' },
-  { value: 'JPY', label: 'JPY (¥)' },
-  { value: 'SGD', label: 'SGD ($)' },
+  { value: 'USD', label: '$' },
+  { value: 'INR', label: '₹' },
+  { value: 'EUR', label: '€' },
+  { value: 'GBP', label: '£' },
+  { value: 'JPY', label: '¥' },
+  { value: 'CAD', label: 'C$' },
+  { value: 'AUD', label: 'A$' },
+  { value: 'SGD', label: 'S$' },
+  { value: 'CHF', label: 'CHF' },
+  { value: 'CNY', label: '¥' },
+  { value: 'HKD', label: 'HK$' },
+  { value: 'NZD', label: 'NZ$' },
+  { value: 'SEK', label: 'kr' },
+  { value: 'NOK', label: 'kr' },
+  { value: 'DKK', label: 'kr' },
+  { value: 'AED', label: 'AED' },
+  { value: 'SAR', label: 'SAR' },
+  { value: 'KRW', label: '₩' },
+  { value: 'BRL', label: 'R$' },
+  { value: 'MXN', label: 'Mex$' },
 ];
 
 export function isSupportedCurrency(
