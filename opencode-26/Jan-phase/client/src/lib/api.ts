@@ -75,7 +75,8 @@ export interface AnalyticsOverview {
     name: string;
     amount: number;
     currency: string;
-    billingCycle: string;
+    billingCycle?: string;
+    reason?: string;
   }[];
 }
 
@@ -91,7 +92,14 @@ export async function getAnalyticsOverview(
   if (!response.ok || !data) {
     throw new Error(data?.message || 'Failed to fetch analytics');
   }
-  return data;
+  // The analytics API currently calls excluded rows flaggedItems. Normalize it
+  // at the API boundary for CurrencyNote so subscription exports are reachable.
+  return {
+    ...data,
+    unconverted: Array.isArray(data.unconverted)
+      ? data.unconverted
+      : Array.isArray(data.flaggedItems) ? data.flaggedItems : [],
+  };
 }
 
 export async function getSubscriptions(token: string): Promise<SubscriptionResponse> {
@@ -181,4 +189,54 @@ export async function deleteSubscription(
   }
 
   return response.json();
+}
+
+export interface UserPreferences {
+  displayCurrency: string;
+}
+
+export async function getPreferences(token: string): Promise<UserPreferences> {
+  const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw toApiError(response, data, 'Could not load display currency');
+  }
+  return data;
+}
+
+export async function updatePreferences(
+  token: string,
+  displayCurrency: string,
+): Promise<UserPreferences> {
+  const response = await fetch(`${API_BASE_URL}/api/preferences`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ displayCurrency }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw toApiError(response, data, 'Could not save display currency');
+  }
+  return data;
+}
+
+export type SubscriptionExportFormat = 'csv' | 'json';
+
+export async function getSubscriptionsExport(
+  token: string,
+  format: SubscriptionExportFormat,
+): Promise<Blob> {
+  const params = new URLSearchParams({ format });
+  const response = await fetch(`${API_BASE_URL}/api/subscriptions/export?${params}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw toApiError(response, data, 'Could not export subscriptions');
+  }
+  return response.blob();
 }
