@@ -182,5 +182,15 @@ describe('client utils', () => {
       expect((manualIcon as React.ReactElement).type).not.toBe((gmailIcon as React.ReactElement).type);
       expect((importedIcon as React.ReactElement).type).not.toBe((fallbackIcon as React.ReactElement).type);
     });
+    it('handles empty or whitespace-only source names cleanly', () => {
+      const emptyIcon = getSourceIcon('');
+      const spaceIcon = getSourceIcon('   ');
+      const fallbackIcon = getSourceIcon('other');
+
+      expect(React.isValidElement(emptyIcon)).toBe(true);
+      expect(React.isValidElement(spaceIcon)).toBe(true);
+      expect((emptyIcon as React.ReactElement).type).toBe((fallbackIcon as React.ReactElement).type);
+      expect((spaceIcon as React.ReactElement).type).toBe((fallbackIcon as React.ReactElement).type);
+    });
   });
 });
