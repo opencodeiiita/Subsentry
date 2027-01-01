@@ -165,6 +165,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/sumitjp07.png?size=80" width="48" alt="sumitjp07 avatar"> | **Sumit Patil** | B.Tech student and full-stack dev contributing to OpenCode'26. | [@sumitjp07](https://github.com/sumitjp07) |
 | <img src="https://github.com/gkm563.png?size=80" width="48" alt="gkm563 avatar"> | **Gautam Kumar Maurya** | Third-year B.Tech CSE student at UIT Prayagraj, MediaWiki contributor and WikiClub Tech UIT Envoy exploring open-source full-stack systems. | [@gkm563](https://github.com/gkm563) |
 | <img src="https://github.com/neerpatel2255.png?size=80" width="48" alt="neerpatel2255 avatar"> | **Neer Patel** | Second-year CSE (AI & ML) student at VIT Chennai interested in full-stack development and open source. | [@neerpatel2255](https://github.com/neerpatel2255) |
+| <img src="https://github.com/Tanish-kumar-Agarwal.png?size=80" width="48" alt="Tanish-kumar-Agarwal avatar"> | **Tanish Kumar Agarwal** | Third-year student at JECRC University, Jaipur, interested in strategy, geopolitics and learning open source through OpenCode'26. | [@Tanish-kumar-Agarwal](https://github.com/Tanish-kumar-Agarwal) |
 ---
 
 ## 🧩 Notes
