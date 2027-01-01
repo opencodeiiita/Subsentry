@@ -7,14 +7,31 @@ import {
   AnalyticsOverview,
   Subscription,
   deleteSubscription,
+  exportSubscriptions,
   getAnalyticsOverview,
   getSubscriptions,
+  getUserPreferences,
   updateSubscription,
+  updateUserPreferences,
 } from '@/lib/api';
 import { cn, CURRENCY_OPTIONS } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CreditCard, ListFilter, Plus, RefreshCw } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Coins,
+  CreditCard,
+  FileJson,
+  FileSpreadsheet,
+  ListFilter,
+  Loader2,
+  Plus,
+  RefreshCw,
+  X,
+  AlertCircle,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import CurrencyNote from '../components/CurrencyNote';
@@ -35,12 +52,19 @@ import {
 } from '../components/subscriptions';
 
 export default function SubscriptionsPage() {
-  const { getToken } = useAuth();
+  const { getToken, isLoaded, isSignedIn } = useAuth();
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [savingCurrency, setSavingCurrency] = useState(false);
+  const [currencySaved, setCurrencySaved] = useState(false);
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
+  const [exportNotice, setExportNotice] = useState<{
+    tone: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // View state
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -60,6 +84,87 @@ export default function SubscriptionsPage() {
     useState<Subscription | null>(null);
   const [deletingSubscription, setDeletingSubscription] =
     useState<Subscription | null>(null);
+
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn) return;
+    let cancelled = false;
+
+    const loadPreference = async () => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const pref = await getUserPreferences(token);
+        if (cancelled) return;
+        const nextCurrency = pref?.displayCurrency?.trim().toUpperCase();
+        if (nextCurrency) setDisplayCurrency(nextCurrency);
+      } catch {
+        // Fall back safely to USD if preference lookup fails.
+      }
+    };
+
+    loadPreference();
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken, isLoaded, isSignedIn]);
+
+  const handleCurrencyChange = async (nextCurrency: string) => {
+    setDisplayCurrency(nextCurrency);
+    setCurrencySaved(false);
+    setSavingCurrency(true);
+
+    try {
+      const token = await getToken();
+      if (!token) return;
+      await updateUserPreferences(token, nextCurrency);
+      setCurrencySaved(true);
+      window.setTimeout(() => setCurrencySaved(false), 2000);
+    } catch {
+      setExportNotice({
+        tone: 'error',
+        message: 'Currency updated for this session, but failed to save preference.',
+      });
+    } finally {
+      setSavingCurrency(false);
+    }
+  };
+
+  const handleExport = async (format: 'csv' | 'json') => {
+    setExportNotice(null);
+    setExportingFormat(format);
+
+    try {
+      const token = await getToken();
+      if (!token) {
+        throw new Error('Please sign in to export your subscriptions.');
+      }
+
+      const { blob, filename } = await exportSubscriptions(token, format);
+      const url = window.URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(url);
+
+      setExportNotice({
+        tone: 'success',
+        message: `Exported ${subscriptions.length} subscription${subscriptions.length === 1 ? '' : 's'} as ${format.toUpperCase()} (${filename}).`,
+      });
+    } catch (err) {
+      setExportNotice({
+        tone: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : `Failed to export subscriptions as ${format.toUpperCase()}.`,
+      });
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   // Fetch subscriptions from real API
   useEffect(() => {
@@ -235,22 +340,75 @@ export default function SubscriptionsPage() {
         <div className="mb-6">
           <div className="flex items-center justify-between gap-4 mb-3">
             <div aria-live="polite">{analytics && <CurrencyNote analytics={analytics} />}</div>
-            <select
-              aria-label="Display currency"
-              value={displayCurrency}
-              onChange={(e) => setDisplayCurrency(e.target.value)}
-              className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
-            >
-              {CURRENCY_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-2">
+              {savingCurrency && (
+                <span className="inline-flex items-center gap-1 text-xs text-gray-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Saving…
+                </span>
+              )}
+              {!savingCurrency && currencySaved && (
+                <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
+                  <Check className="h-3.5 w-3.5" />
+                  Saved
+                </span>
+              )}
+              <div className="relative flex items-center">
+                <Coins className="pointer-events-none absolute left-3 h-4 w-4 text-gray-400" />
+                <select
+                  aria-label="Display currency"
+                  value={displayCurrency}
+                  onChange={(e) => handleCurrencyChange(e.target.value)}
+                  className="appearance-none rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] py-2 pl-9 pr-8 text-sm font-medium text-gray-200 outline-none cursor-pointer transition-colors hover:border-[#3a3a3a] focus:border-blue-500/60 focus:ring-2 focus:ring-blue-500/20"
+                >
+                  {CURRENCY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 h-4 w-4 text-gray-400" />
+              </div>
+            </div>
           </div>
           <QuickStats subscriptions={subscriptions} analytics={analytics} />
         </div>
       )}
+
+      {/* Export Status Banner */}
+      <AnimatePresence>
+        {exportNotice && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            role={exportNotice.tone === 'error' ? 'alert' : 'status'}
+            className={cn(
+              'mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm',
+              exportNotice.tone === 'success'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                : 'border-red-500/30 bg-red-500/10 text-red-200'
+            )}
+          >
+            <div className="flex items-center gap-2.5">
+              {exportNotice.tone === 'success' ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              ) : (
+                <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+              )}
+              <span>{exportNotice.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setExportNotice(null)}
+              aria-label="Dismiss notification"
+              className="rounded-md p-1 text-current/70 transition-colors hover:bg-white/10 hover:text-current"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6">
@@ -276,6 +434,38 @@ export default function SubscriptionsPage() {
           />
 
           <ViewToggle view={view} onViewChange={setView} />
+
+          <div className="flex items-center rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] p-0.5">
+            <button
+              type="button"
+              onClick={() => handleExport('csv')}
+              disabled={isLoading || subscriptions.length === 0 || exportingFormat !== null}
+              title="Export subscriptions as CSV"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-gray-200 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {exportingFormat === 'csv' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+              ) : (
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" />
+              )}
+              <span>CSV</span>
+            </button>
+            <div className="h-4 w-px bg-[#2a2a2a]" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => handleExport('json')}
+              disabled={isLoading || subscriptions.length === 0 || exportingFormat !== null}
+              title="Export subscriptions as JSON"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-gray-200 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {exportingFormat === 'json' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />
+              ) : (
+                <FileJson className="h-3.5 w-3.5 text-blue-400" />
+              )}
+              <span>JSON</span>
+            </button>
+          </div>
 
           <Button
             variant="secondary"

@@ -124,3 +124,105 @@ export const deleteSubscription = async (req, res, next) => {
     return next(error);
   }
 };
+
+const CSV_FORMULA_PREFIX_REGEX = /^[=+\-@\t\r]/;
+const EXPORT_CSV_COLUMNS = [
+  'name',
+  'amount',
+  'currency',
+  'billingCycle',
+  'category',
+  'status',
+  'renewalDate',
+  'isTrial',
+  'trialEndsAt',
+  'source',
+  'notes',
+  'createdAt',
+  'updatedAt',
+];
+
+/**
+ * Escapes a single CSV cell per RFC 4180 and neutralizes spreadsheet formula
+ * injection by prefixing values starting with =, +, -, @, \t, or \r with `'`.
+ */
+export function escapeCsvCell(value) {
+  if (value === null || value === undefined) {
+    return '';
+  }
+
+  let text = value instanceof Date ? value.toISOString() : String(value);
+
+  if (CSV_FORMULA_PREFIX_REGEX.test(text)) {
+    text = `'${text}`;
+  }
+
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  return text;
+}
+
+export const exportSubscriptions = async (req, res, next) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({
+        error: { code: 'UNAUTHORIZED', message: 'Authentication required.' },
+      });
+    }
+
+    const format = String(req.query?.format ?? '').trim().toLowerCase();
+    if (format !== 'csv' && format !== 'json') {
+      return res.status(400).json({
+        error: {
+          code: 'INVALID_FORMAT',
+          message: "Unsupported export format. Use 'csv' or 'json'.",
+        },
+      });
+    }
+
+    const subscriptions = await Subscription.find({ userId })
+      .sort({ renewalDate: 1 })
+      .select('-__v')
+      .lean();
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (format === 'json') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="subsentry-subscriptions.json"'
+      );
+      return res.status(200).send(
+        JSON.stringify(
+          {
+            exportedAt: new Date().toISOString(),
+            count: subscriptions.length,
+            subscriptions,
+          },
+          null,
+          2
+        )
+      );
+    }
+
+    const headerRow = EXPORT_CSV_COLUMNS.join(',');
+    const dataRows = subscriptions.map((sub) =>
+      EXPORT_CSV_COLUMNS.map((col) => escapeCsvCell(sub[col])).join(',')
+    );
+    const csvPayload = [headerRow, ...dataRows].join('\r\n');
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="subsentry-subscriptions.csv"'
+    );
+    return res.status(200).send(csvPayload);
+  } catch (error) {
+    return next(error);
+  }
+};

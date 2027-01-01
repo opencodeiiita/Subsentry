@@ -2,7 +2,11 @@
 
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Subscription } from '@/lib/api';
+import {
+  Subscription,
+  getUserPreferences,
+  updateUserPreferences,
+} from '@/lib/api';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
 import {
   cn,
@@ -20,7 +24,11 @@ import { useAuth } from '@clerk/nextjs';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
+  ChevronDown,
+  Coins,
   CreditCard,
+  Loader2,
   Plus,
   TrendingUp,
 } from 'lucide-react';
@@ -42,10 +50,14 @@ type CurrencyBreakdown = {
 };
 
 export default function Dashboard() {
-  const { getToken } = useAuth();
+  const { getToken, isLoaded, isSignedIn } = useAuth();
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [preferenceLoaded, setPreferenceLoaded] = useState(false);
+  const [savingCurrency, setSavingCurrency] = useState(false);
+  const [currencySaved, setCurrencySaved] = useState(false);
   const [analytics, setAnalytics] = useState<{
     monthlySpend?: number;
     yearlySpend?: number;
@@ -61,15 +73,83 @@ export default function Dashboard() {
   const [fxRates, setFxRates] = useState<Record<string, number>>(DEFAULT_FX_RATES);
 
   useEffect(() => {
+    if (!isLoaded) return;
+
+    let cancelled = false;
+
+    const loadPreference = async () => {
+      if (!isSignedIn) {
+        if (!cancelled) setPreferenceLoaded(true);
+        return;
+      }
+
+      try {
+        const token = await getToken?.();
+        if (!token) {
+          if (!cancelled) setPreferenceLoaded(true);
+          return;
+        }
+        const pref = await getUserPreferences(token);
+        if (cancelled) return;
+        const nextCurrency = pref?.displayCurrency?.trim().toUpperCase();
+        if (nextCurrency) {
+          setDisplayCurrency(nextCurrency);
+        }
+      } catch {
+        // Fall back safely to USD if preference lookup fails.
+      } finally {
+        if (!cancelled) setPreferenceLoaded(true);
+      }
+    };
+
+    loadPreference();
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken, isLoaded, isSignedIn]);
+
+  const handleCurrencyChange = async (nextCurrency: string) => {
+    setDisplayCurrency(nextCurrency);
+    setCurrencySaved(false);
+    setSavingCurrency(true);
+
+    try {
+      const token = await getToken?.();
+      if (!token) return;
+      await updateUserPreferences(token, nextCurrency);
+      setCurrencySaved(true);
+      window.setTimeout(() => setCurrencySaved(false), 2000);
+    } catch {
+      setFetchError('Display currency updated for this view, but failed to save preference.');
+    } finally {
+      setSavingCurrency(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isLoaded || !preferenceLoaded) return;
+
     let cancelled = false;
 
     const fetchData = async () => {
+      if (!isSignedIn) {
+        if (!cancelled) setIsLoading(false);
+        return;
+      }
+
       try {
+        setFetchError(null);
         const token = await getToken?.();
-        const headers: Record<string, string> = {};
-        if (token) {
-          headers.Authorization = `Bearer ${token}`;
+        if (!token) {
+          if (!cancelled) {
+            setFetchError('Your session has expired. Please sign in again.');
+          }
+          return;
         }
+
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${token}`,
+        };
 
         const [subscriptionsRes, analyticsRes] = await Promise.all([
           fetch(`${API_BASE_URL}/api/subscriptions`, { headers }),
@@ -118,7 +198,13 @@ export default function Dashboard() {
         }
       } catch (err) {
         if (!cancelled) {
-          console.error('Failed to fetch subscriptions', err);
+          const message =
+            err instanceof TypeError
+              ? `Could not connect to the backend API at ${API_BASE_URL}. Make sure the server is running.`
+              : err instanceof Error
+                ? err.message
+                : 'Failed to load dashboard data.';
+          setFetchError(message);
         }
       } finally {
         if (!cancelled) setIsLoading(false);
@@ -129,7 +215,7 @@ export default function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [getToken, displayCurrency]);
+  }, [getToken, isLoaded, isSignedIn, preferenceLoaded, displayCurrency]);
 
   const urgentRenewals = subscriptions.filter(
     (s) => s.status === 'active' && isUrgentRenewal(s.renewalDate)
@@ -226,6 +312,17 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {/* Fetch Error Banner */}
+      {fetchError && (
+        <div
+          role="alert"
+          className="mb-6 flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0 text-red-400" />
+          <p>{fetchError}</p>
+        </div>
+      )}
+
       {/* Dashboard Summary Widgets */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -255,18 +352,36 @@ export default function Dashboard() {
           )}
         </div>
 
-        <select
-          aria-label="Display currency"
-          value={displayCurrency}
-          onChange={(e) => setDisplayCurrency(e.target.value)}
-          className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
-        >
-          {CURRENCY_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        <div className="flex items-center gap-2">
+          {savingCurrency && (
+            <span className="inline-flex items-center gap-1 text-xs text-gray-400">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Saving…
+            </span>
+          )}
+          {!savingCurrency && currencySaved && (
+            <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
+              <Check className="h-3.5 w-3.5" />
+              Saved
+            </span>
+          )}
+          <div className="relative flex items-center">
+            <Coins className="pointer-events-none absolute left-3 h-4 w-4 text-gray-400" />
+            <select
+              aria-label="Display currency"
+              value={displayCurrency}
+              onChange={(e) => handleCurrencyChange(e.target.value)}
+              className="appearance-none rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] py-2 pl-9 pr-8 text-sm font-medium text-gray-200 outline-none cursor-pointer transition-colors hover:border-[#3a3a3a] focus:border-blue-500/60 focus:ring-2 focus:ring-blue-500/20"
+            >
+              {CURRENCY_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 h-4 w-4 text-gray-400" />
+          </div>
+        </div>
       </div>
       {unsupportedCurrencies.length > 0 && (
         <div

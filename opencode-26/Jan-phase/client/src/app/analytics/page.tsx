@@ -3,6 +3,7 @@
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
+import { getUserPreferences, updateUserPreferences } from '@/lib/api';
 import {
   CURRENCY_OPTIONS,
   formatCurrency,
@@ -11,7 +12,16 @@ import {
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
 import { MotionConfig } from 'framer-motion';
-import { Activity, AlertTriangle, BarChart3, Coins, TrendingUp } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  BarChart3,
+  Check,
+  ChevronDown,
+  Coins,
+  Loader2,
+  TrendingUp,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
@@ -53,12 +63,15 @@ type TrendPoint = {
 };
 
 export default function AnalyticsPage() {
-  const { getToken } = useAuth();
+  const { getToken, isLoaded, isSignedIn } = useAuth();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
   const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
   const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [preferenceLoaded, setPreferenceLoaded] = useState(false);
+  const [savingCurrency, setSavingCurrency] = useState(false);
+  const [currencySaved, setCurrencySaved] = useState(false);
   const [activeCurrency, setActiveCurrency] = useState('USD');
   const [rateTimestamp, setRateTimestamp] = useState<string | null>(null);
   const [isEstimated, setIsEstimated] = useState(false);
@@ -68,10 +81,72 @@ export default function AnalyticsPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!isLoaded) return;
+
+    let cancelled = false;
+
+    const loadPreference = async () => {
+      if (!isSignedIn) {
+        if (!cancelled) setPreferenceLoaded(true);
+        return;
+      }
+
+      try {
+        const token = await getToken?.();
+        if (!token) {
+          if (!cancelled) setPreferenceLoaded(true);
+          return;
+        }
+        const pref = await getUserPreferences(token);
+        if (cancelled) return;
+        const nextCurrency = pref?.displayCurrency?.trim().toUpperCase();
+        if (nextCurrency) {
+          setDisplayCurrency(nextCurrency);
+        }
+      } catch {
+        // Fall back safely to USD if preference lookup fails.
+      } finally {
+        if (!cancelled) setPreferenceLoaded(true);
+      }
+    };
+
+    loadPreference();
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken, isLoaded, isSignedIn]);
+
+  const handleCurrencyChange = async (nextCurrency: string) => {
+    setDisplayCurrency(nextCurrency);
+    setCurrencySaved(false);
+    setSavingCurrency(true);
+
+    try {
+      const token = await getToken?.();
+      if (!token) return;
+      await updateUserPreferences(token, nextCurrency);
+      setCurrencySaved(true);
+      window.setTimeout(() => setCurrencySaved(false), 2000);
+    } catch {
+      // Keep the selected currency active even if saving failed.
+    } finally {
+      setSavingCurrency(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isLoaded || !preferenceLoaded) return;
+
     let cancelled = false;
 
     const fetchAnalytics = async () => {
+      if (!isSignedIn) {
+        if (!cancelled) setIsLoading(false);
+        return;
+      }
+
       try {
+        setError(null);
         const token = await getToken?.();
         if (!token) {
           if (!cancelled) setError('Authentication required');
@@ -113,7 +188,7 @@ export default function AnalyticsPage() {
     return () => {
       cancelled = true;
     };
-  }, [getToken, displayCurrency]);
+  }, [getToken, isLoaded, isSignedIn, preferenceLoaded, displayCurrency]);
 
   const maxTrend = Math.max(0, ...trendSeries.map((point) => point.amount));
   const hasTrend = trendSeries.length > 0 && (categories.length > 0 || maxTrend > 0);
@@ -135,18 +210,36 @@ export default function AnalyticsPage() {
           )}
         </div>
 
-        <select
-          aria-label="Display currency"
-          value={displayCurrency}
-          onChange={(e) => setDisplayCurrency(e.target.value)}
-          className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
-        >
-          {CURRENCY_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        <div className="flex items-center gap-2">
+          {savingCurrency && (
+            <span className="inline-flex items-center gap-1 text-xs text-gray-400">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Saving…
+            </span>
+          )}
+          {!savingCurrency && currencySaved && (
+            <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
+              <Check className="h-3.5 w-3.5" />
+              Saved
+            </span>
+          )}
+          <div className="relative flex items-center">
+            <Coins className="pointer-events-none absolute left-3 h-4 w-4 text-gray-400" />
+            <select
+              aria-label="Display currency"
+              value={displayCurrency}
+              onChange={(e) => handleCurrencyChange(e.target.value)}
+              className="appearance-none rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] py-2 pl-9 pr-8 text-sm font-medium text-gray-200 outline-none cursor-pointer transition-colors hover:border-[#3a3a3a] focus:border-blue-500/60 focus:ring-2 focus:ring-blue-500/20"
+            >
+              {CURRENCY_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 h-4 w-4 text-gray-400" />
+          </div>
+        </div>
       </div>
 
       {unsupportedCurrencies.length > 0 && (
