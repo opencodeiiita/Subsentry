@@ -762,8 +762,14 @@ function SettingsContent() {
         totalDeleted,
         deleted,
       });
-    } catch {
-      setDeleteError('Unable to delete your data. Please try again.');
+    } catch (err) {
+      const message =
+        err instanceof TypeError
+          ? `Could not connect to the backend API at ${API_BASE_URL}. Make sure the server is running.`
+          : err instanceof Error
+            ? err.message
+            : 'Unable to delete your data. Please try again.';
+      setDeleteError(message);
     } finally {
       setDeletingAccount(false);
     }
