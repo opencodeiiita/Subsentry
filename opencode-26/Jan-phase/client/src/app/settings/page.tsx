@@ -1,6 +1,15 @@
 'use client';
 
 import { useAuth } from '@clerk/nextjs';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  ShieldAlert,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
@@ -54,6 +63,16 @@ type UpcomingRenewal = {
   renewalDate: string;
   amount: number;
   currency?: string;
+};
+
+type DeletionCounts = {
+  subscriptions: number;
+  gmailTokens: number;
+  subscriptionCandidates: number;
+  ignoredEmails: number;
+  oauthStates: number;
+  alertRules: number;
+  notificationLogs: number;
 };
 
 type ApiError = Error & {
@@ -125,6 +144,15 @@ function SettingsContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteResult, setDeleteResult] = useState<{
+    message: string;
+    totalDeleted: number;
+    deleted: DeletionCounts;
+  } | null>(null);
 
   const requireReconnect = useCallback(() => {
     setTokenWarning(true);
@@ -627,6 +655,120 @@ function SettingsContent() {
     }
   };
 
+  const deleteAllAccountData = async () => {
+    if (deleteConfirmInput.trim() !== 'DELETE') {
+      setDeleteError('Please type DELETE in all caps to confirm.');
+      return;
+    }
+
+    setDeleteError(null);
+    setDeleteResult(null);
+    setDeletingAccount(true);
+
+    try {
+      const token = await getToken?.();
+      if (!token) {
+        throw new Error('Sign in to delete your account data.');
+      }
+
+      const previousEmail = status?.email;
+      const res = await fetch(`${API_BASE_URL}/api/account/data`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ confirm: deleteConfirmInput.trim() }),
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const message =
+          (typeof data?.error === 'string' ? data.error : data?.error?.message) ||
+          data?.message ||
+          'Unable to delete your data. Please try again.';
+        throw new Error(message);
+      }
+
+      clearSyncProgress(previousEmail);
+      // Clear any locally persisted sync state for this user so deleted data does not reappear.
+      try {
+        for (const storage of [window.localStorage, window.sessionStorage]) {
+          const keysToRemove: string[] = [];
+          for (let i = 0; i < storage.length; i += 1) {
+            const k = storage.key(i);
+            if (!k) continue;
+            if (
+              k.startsWith('subsentry:gmail-sync:') ||
+              k.startsWith('gmail-sync:')
+            ) {
+              if (!userId || k.includes(userId) || (previousEmail && k.includes(previousEmail))) {
+                keysToRemove.push(k);
+              }
+            }
+          }
+          keysToRemove.forEach((k) => storage.removeItem(k));
+        }
+      } catch {
+        // Storage may be unavailable.
+      }
+
+      setStatus({ connected: false });
+      setTokenWarning(false);
+      setEmails([]);
+      setVerifiedEmails([]);
+      setParsedCount(null);
+      setSaveResult(null);
+      setSyncProgress({
+        daysBack,
+        pagesScanned: 0,
+        scannedCount: 0,
+        newCandidatesCount: 0,
+        skippedDuplicatesCount: 0,
+        totalEstimate: 0,
+        nextPageToken: null,
+        hasStarted: false,
+        completed: false,
+        pausedForRetry: false,
+      });
+      setAlertRules({
+        daysBefore: 3,
+        channels: ['email'],
+        enabled: true,
+        isDefault: true,
+      });
+      setUpcomingAlerts([]);
+      setAlertsMessage(null);
+      setError(null);
+      setCandidateRefresh((value) => value + 1);
+      setShowDeleteConfirm(false);
+      setDeleteConfirmInput('');
+
+      const deleted: DeletionCounts = {
+        subscriptions: Number(data?.deleted?.subscriptions ?? 0),
+        gmailTokens: Number(data?.deleted?.gmailTokens ?? 0),
+        subscriptionCandidates: Number(data?.deleted?.subscriptionCandidates ?? 0),
+        ignoredEmails: Number(data?.deleted?.ignoredEmails ?? 0),
+        oauthStates: Number(data?.deleted?.oauthStates ?? 0),
+        alertRules: Number(data?.deleted?.alertRules ?? 0),
+        notificationLogs: Number(data?.deleted?.notificationLogs ?? 0),
+      };
+      const totalDeleted = Number(
+        data?.totalDeleted ?? Object.values(deleted).reduce((sum, count) => sum + count, 0)
+      );
+
+      setDeleteResult({
+        message: 'Your data has been permanently deleted.',
+        totalDeleted,
+        deleted,
+      });
+    } catch {
+      setDeleteError('Unable to delete your data. Please try again.');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
   const gmailNotice: GmailNotice | undefined = tokenWarning
     ? {
         message: 'Your Gmail access has expired or was revoked. Reconnect Gmail to keep scanning.',
@@ -1052,6 +1194,263 @@ function SettingsContent() {
             </div>
           </div>
         )}
+
+        <section
+          aria-labelledby="danger-zone-heading"
+          className="relative overflow-hidden rounded-2xl border border-red-500/35 bg-gradient-to-br from-[#160b0d] via-[#0e090a] to-[#0b0f14] p-6 shadow-lg shadow-red-950/20"
+        >
+          <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-red-600/10 blur-3xl" />
+
+          <div className="relative flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-4 max-w-2xl">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-red-500/30 bg-red-500/10 text-red-400">
+                <ShieldAlert className="h-5 w-5" />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2
+                    id="danger-zone-heading"
+                    className="text-lg font-semibold tracking-tight text-red-200"
+                  >
+                    Danger Zone
+                  </h2>
+                  <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wider text-red-300">
+                    Irreversible
+                  </span>
+                </div>
+                <p className="text-sm font-medium text-gray-200">
+                  Permanently delete all your SubSentry data.
+                </p>
+                <p className="text-sm text-gray-400">
+                  Remove your subscriptions, Gmail tokens, alerts, scan data and preferences.{' '}
+                  <span className="text-red-300/90">This action cannot be undone.</span>
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setDeleteConfirmInput('');
+                setShowDeleteConfirm(true);
+              }}
+              disabled={deletingAccount}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-red-500/50 bg-red-500/15 px-4 py-2.5 text-sm font-semibold text-red-100 transition-all hover:border-red-400 hover:bg-red-600 hover:text-white focus:outline-none focus:ring-2 focus:ring-red-500/50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Trash2 className="h-4 w-4" />
+              Delete All My Data
+            </button>
+          </div>
+
+          <div className="relative mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+            {[
+              'Subscriptions',
+              'Gmail Tokens',
+              'Scan Candidates',
+              'Ignored Emails',
+              'OAuth States',
+              'Alert Rules',
+              'Notifications',
+            ].map((label) => (
+              <div
+                key={label}
+                className="rounded-lg border border-white/5 bg-white/[0.03] px-3 py-2 text-center text-xs text-gray-300"
+              >
+                {label}
+              </div>
+            ))}
+          </div>
+
+          {deleteResult && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="relative mt-5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4 text-sm text-emerald-100"
+            >
+              <div className="flex items-center gap-2.5 font-semibold text-emerald-200">
+                <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
+                <span>{deleteResult.message}</span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 font-semibold text-emerald-200">
+                  Total removed: {deleteResult.totalDeleted}
+                </span>
+                <span className="rounded-md border border-white/10 bg-black/25 px-2.5 py-1 text-gray-200">
+                  Subscriptions: {deleteResult.deleted.subscriptions}
+                </span>
+                <span className="rounded-md border border-white/10 bg-black/25 px-2.5 py-1 text-gray-200">
+                  Gmail tokens: {deleteResult.deleted.gmailTokens}
+                </span>
+                <span className="rounded-md border border-white/10 bg-black/25 px-2.5 py-1 text-gray-200">
+                  Candidates: {deleteResult.deleted.subscriptionCandidates}
+                </span>
+                <span className="rounded-md border border-white/10 bg-black/25 px-2.5 py-1 text-gray-200">
+                  Ignored emails: {deleteResult.deleted.ignoredEmails}
+                </span>
+                <span className="rounded-md border border-white/10 bg-black/25 px-2.5 py-1 text-gray-200">
+                  OAuth states: {deleteResult.deleted.oauthStates}
+                </span>
+                <span className="rounded-md border border-white/10 bg-black/25 px-2.5 py-1 text-gray-200">
+                  Alert rules: {deleteResult.deleted.alertRules}
+                </span>
+                <span className="rounded-md border border-white/10 bg-black/25 px-2.5 py-1 text-gray-200">
+                  Notifications: {deleteResult.deleted.notificationLogs}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {deleteError && !showDeleteConfirm && (
+            <div
+              role="alert"
+              className="relative mt-5 flex items-center gap-2.5 rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+            >
+              <XCircle className="h-5 w-5 shrink-0 text-red-400" />
+              <span>{deleteError}</span>
+            </div>
+          )}
+
+          {showDeleteConfirm && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+              onClick={() => {
+                if (!deletingAccount) {
+                  setShowDeleteConfirm(false);
+                  setDeleteConfirmInput('');
+                  setDeleteError(null);
+                }
+              }}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="danger-zone-confirm-title"
+                aria-busy={deletingAccount}
+                className="relative w-full max-w-md rounded-2xl border border-red-500/40 bg-[#110c0d] p-6 shadow-2xl shadow-black/60"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDeleteConfirm(false);
+                    setDeleteConfirmInput('');
+                    setDeleteError(null);
+                  }}
+                  disabled={deletingAccount}
+                  aria-label="Close dialog"
+                  className="absolute right-4 top-4 rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+
+                <div className="flex items-start gap-3.5 pr-6">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-red-500/30 bg-red-500/15 text-red-400">
+                    <AlertTriangle className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3
+                      id="danger-zone-confirm-title"
+                      className="text-base font-semibold text-white"
+                    >
+                      Permanently delete all your SubSentry data.
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-gray-400">
+                      This will permanently remove your subscriptions, Gmail tokens, alerts,
+                      scan data and preferences. This action cannot be undone.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-5 space-y-2">
+                  <label
+                    htmlFor="confirm-delete-input"
+                    className="block text-xs font-medium text-gray-300"
+                  >
+                    Type{' '}
+                    <span className="rounded border border-red-500/30 bg-red-500/15 px-1.5 py-0.5 font-mono font-semibold text-red-200">
+                      DELETE
+                    </span>{' '}
+                    to confirm
+                  </label>
+                  <input
+                    id="confirm-delete-input"
+                    type="text"
+                    value={deleteConfirmInput}
+                    onChange={(e) => {
+                      setDeleteConfirmInput(e.target.value);
+                      if (deleteError) setDeleteError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && !deletingAccount) {
+                        setShowDeleteConfirm(false);
+                        setDeleteConfirmInput('');
+                        setDeleteError(null);
+                      } else if (
+                        e.key === 'Enter' &&
+                        !deletingAccount &&
+                        deleteConfirmInput.trim() === 'DELETE'
+                      ) {
+                        void deleteAllAccountData();
+                      }
+                    }}
+                    placeholder="Type DELETE to confirm"
+                    aria-label="Type DELETE to confirm"
+                    disabled={deletingAccount}
+                    autoComplete="off"
+                    autoFocus
+                    className="w-full rounded-xl border border-red-500/35 bg-[#0b0f14] px-3.5 py-2.5 font-mono text-sm text-white placeholder:font-sans placeholder:text-gray-500 transition-colors focus:border-red-400 focus:outline-none focus:ring-2 focus:ring-red-500/30 disabled:opacity-50"
+                  />
+                </div>
+
+                {deleteError && (
+                  <div
+                    role="alert"
+                    className="mt-3 flex items-center gap-2 rounded-lg border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+                  >
+                    <XCircle className="h-4 w-4 shrink-0 text-red-400" />
+                    <span>{deleteError}</span>
+                  </div>
+                )}
+
+                <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDeleteConfirm(false);
+                      setDeleteConfirmInput('');
+                      setDeleteError(null);
+                    }}
+                    disabled={deletingAccount}
+                    className="rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-medium text-gray-200 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void deleteAllAccountData()}
+                    disabled={deletingAccount || deleteConfirmInput.trim() !== 'DELETE'}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-red-900/30 transition-all hover:bg-red-500 focus:outline-none focus:ring-2 focus:ring-red-500/50 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {deletingAccount ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Deleting...
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="h-4 w-4" />
+                        Permanently Delete My Data
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
       </div>
     </DashboardLayout>
   );
