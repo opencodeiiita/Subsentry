@@ -70,12 +70,12 @@ export interface AnalyticsOverview {
     yearlyTotal: number;
     count: number;
   }[];
-  unconverted: {
+  flaggedItems?: {
     id: string;
     name: string;
     amount: number;
     currency: string;
-    billingCycle: string;
+    reason: string;
   }[];
 }
 
