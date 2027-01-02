@@ -1,7 +1,9 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  CURRENCY_OPTIONS,
   DEFAULT_FX_RATES,
+  DEFAULT_FX_RATE_TIMESTAMP,
   cn,
   convertCurrency,
   convertCurrencyWithMeta,
@@ -50,6 +52,11 @@ describe('client utils', () => {
     it('falls back cleanly for invalid currency codes', () => {
       expect(formatCurrency(12.5, 'not_a_currency')).toBe('12.50 NOT_A_CURRENCY');
     });
+
+    it('handles negative amounts and zero-decimal currencies', () => {
+      expect(formatCurrency(-42.5, 'USD')).toBe('-$42.50');
+      expect(formatCurrency(1500, 'JPY')).toBe('¥1,500');
+    });
   });
 
   describe('isSupportedCurrency', () => {
@@ -65,6 +72,12 @@ describe('client utils', () => {
       expect(isSupportedCurrency('ABC', { ABC: -1.5 })).toBe(false);
       expect(isSupportedCurrency('ABC', { ABC: Number.NaN })).toBe(false);
       expect(isSupportedCurrency('ABC', { ABC: Number.POSITIVE_INFINITY })).toBe(false);
+    });
+
+    it('supports every currency exposed in CURRENCY_OPTIONS', () => {
+      for (const option of CURRENCY_OPTIONS) {
+        expect(isSupportedCurrency(option.value)).toBe(true);
+      }
     });
   });
 
@@ -103,11 +116,22 @@ describe('client utils', () => {
     it('coerces non-finite amounts to zero', () => {
       expect(convertCurrency(Number.NaN, 'USD', 'EUR')).toBe(0);
     });
+
+    it('supports custom FX rate tables and default USD arguments', () => {
+      const customRates = { AAA: 2, BBB: 5 };
+      expect(convertCurrencyWithMeta(10, 'aaa', 'bbb', customRates)).toEqual({
+        amount: 25,
+        isSupported: true,
+        converted: true,
+      });
+      expect(convertCurrency(50)).toBe(50);
+    });
   });
 
   describe('date helpers', () => {
     it('formats FX rate timestamps and returns empty string for missing or invalid values', () => {
       expect(formatFxRateDate('2026-12-01T12:00:00.000Z')).toBe('Dec 1, 2026');
+      expect(formatFxRateDate(DEFAULT_FX_RATE_TIMESTAMP)).not.toBe('');
       expect(formatFxRateDate(null)).toBe('');
       expect(formatFxRateDate(undefined)).toBe('');
       expect(formatFxRateDate('')).toBe('');
@@ -138,6 +162,16 @@ describe('client utils', () => {
       expect(isUrgentRenewal(inThreeDays)).toBe(true);
       expect(isUrgentRenewal(inFourDays)).toBe(false);
     });
+
+    it('handles year-boundary renewal dates and ISO string inputs', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 11, 30, 9, 0, 0));
+
+      expect(getDaysUntilRenewal(new Date(2027, 0, 2, 18, 0, 0))).toBe(3);
+      expect(isUrgentRenewal(new Date(2027, 0, 2, 18, 0, 0))).toBe(true);
+      expect(getDaysUntilRenewal(new Date(2027, 0, 3, 0, 0, 0))).toBe(4);
+      expect(isUrgentRenewal(new Date(2027, 0, 3, 0, 0, 0))).toBe(false);
+    });
   });
 
   describe('UI mapping helpers', () => {
@@ -146,10 +180,34 @@ describe('client utils', () => {
         bg: 'bg-purple-500/20',
         text: 'text-purple-400',
       });
+      expect(getCategoryColor('music')).toEqual({
+        bg: 'bg-pink-500/20',
+        text: 'text-pink-400',
+      });
+      expect(getCategoryColor('education')).toEqual({
+        bg: 'bg-blue-500/20',
+        text: 'text-blue-400',
+      });
+      expect(getCategoryColor('productivity')).toEqual({
+        bg: 'bg-green-500/20',
+        text: 'text-green-400',
+      });
+      expect(getCategoryColor('finance')).toEqual({
+        bg: 'bg-yellow-500/20',
+        text: 'text-yellow-400',
+      });
+      expect(getCategoryColor('health')).toEqual({
+        bg: 'bg-red-500/20',
+        text: 'text-red-400',
+      });
       expect(getCategoryColor('unknown-cat')).toEqual(getCategoryColor('other'));
     });
 
     it('maps known statuses and falls back to active', () => {
+      expect(getStatusColor('active')).toEqual({
+        bg: 'bg-emerald-500/20',
+        text: 'text-emerald-400',
+      });
       expect(getStatusColor('paused')).toEqual({
         bg: 'bg-amber-500/20',
         text: 'text-amber-400',
