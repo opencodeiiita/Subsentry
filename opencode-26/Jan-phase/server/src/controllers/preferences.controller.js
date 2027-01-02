@@ -1,103 +1,46 @@
-import { UserPreference } from '../models/UserPreference.js';
-import {
-  DEFAULT_DISPLAY_CURRENCY,
-  getFxRateSnapshot,
-  isSupportedCurrency,
-  normalizeCurrencyCode,
-} from '../services/currencyConverter.js';
+import { UserPreference, DISPLAY_CURRENCIES } from '../models/UserPreference.js';
+import { DEFAULT_CURRENCY } from '../constants/subscription.constants.js';
 
-const CURRENCY_CODE_RE = /^[A-Z]{3}$/;
-
-function isPlainObject(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value) || value instanceof Date) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === null || proto === Object.prototype;
-}
-
-/**
- * Get the signed-in user's display preferences (falls back to USD when unset).
- * GET /api/preferences
- */
-export async function getPreferences(req, res) {
-  const userId = req.user?.id;
-  if (!userId) {
-    return res.status(401).json({
-      error: { code: 'UNAUTHORIZED', message: 'Authentication required.' },
-    });
-  }
-
-  const [pref, fxSnapshot] = await Promise.all([
-    UserPreference.findOne({ userId }).lean(),
-    getFxRateSnapshot(),
-  ]);
-
-  const storedCurrency = pref?.displayCurrency
-    ? normalizeCurrencyCode(pref.displayCurrency, DEFAULT_DISPLAY_CURRENCY)
-    : DEFAULT_DISPLAY_CURRENCY;
-
-  const displayCurrency = isSupportedCurrency(storedCurrency, fxSnapshot.rates)
-    ? storedCurrency
-    : DEFAULT_DISPLAY_CURRENCY;
-
-  return res.status(200).json({
-    displayCurrency,
-    isDefault: !pref,
+function preferenceResponse(res, preference) {
+  res.set('Cache-Control', 'no-store');
+  return res.json({
+    displayCurrency: preference?.displayCurrency ?? DEFAULT_CURRENCY,
   });
 }
 
-/**
- * Persist the signed-in user's preferred display currency.
- * PATCH /api/preferences
- */
-export async function updatePreferences(req, res) {
-  const userId = req.user?.id;
-  if (!userId) {
-    return res.status(401).json({
-      error: { code: 'UNAUTHORIZED', message: 'Authentication required.' },
-    });
+export async function getPreferences(req, res, next) {
+  try {
+    const preference = await UserPreference.findOne({ userId: req.user.id }).lean();
+    return preferenceResponse(res, preference);
+  } catch (error) {
+    return next(error);
   }
+}
 
-  if (!isPlainObject(req.body)) {
-    return res.status(400).json({
-      message: 'Request body must be a JSON object',
-      error: { code: 'INVALID_PAYLOAD', message: 'Request body must be a JSON object' },
-    });
+export async function updatePreferences(req, res, next) {
+  const { body } = req;
+  if (!body || Array.isArray(body) || Object.keys(body).length !== 1 ||
+      !DISPLAY_CURRENCIES.includes(body.displayCurrency)) {
+    return res.status(400).json({ message: 'Provide one supported displayCurrency code.' });
   }
-
-  const rawCurrency = req.body.displayCurrency;
-  if (typeof rawCurrency !== 'string' || !rawCurrency.trim()) {
-    return res.status(400).json({
-      message: 'displayCurrency must be a valid 3-letter supported currency code',
-      error: {
-        code: 'INVALID_CURRENCY',
-        message: 'displayCurrency must be a valid 3-letter supported currency code',
-      },
-    });
+  try {
+    const update = { $set: { displayCurrency: body.displayCurrency } };
+    const owner = { userId: req.user.id };
+    let preference;
+    try {
+      preference = await UserPreference.findOneAndUpdate(owner, update, {
+        upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true,
+      }).lean();
+    } catch (error) {
+      // Two first-time saves can race on the unique owner index. Retry as an update.
+      if (error?.code !== 11000) throw error;
+      preference = await UserPreference.findOneAndUpdate(owner, update, {
+        new: true, runValidators: true,
+      }).lean();
+      if (!preference) throw error;
+    }
+    return preferenceResponse(res, preference);
+  } catch (error) {
+    return next(error);
   }
-
-  const displayCurrency = normalizeCurrencyCode(rawCurrency, '');
-  const { rates } = await getFxRateSnapshot();
-
-  if (!CURRENCY_CODE_RE.test(displayCurrency) || !isSupportedCurrency(displayCurrency, rates)) {
-    return res.status(400).json({
-      message: `Unsupported displayCurrency: ${rawCurrency}`,
-      error: {
-        code: 'UNSUPPORTED_CURRENCY',
-        message: `Unsupported displayCurrency: ${rawCurrency}`,
-      },
-    });
-  }
-
-  const updated = await UserPreference.findOneAndUpdate(
-    { userId },
-    { $set: { displayCurrency } },
-    { upsert: true, new: true, runValidators: true }
-  ).lean();
-
-  return res.status(200).json({
-    displayCurrency: updated.displayCurrency,
-    isDefault: false,
-  });
 }

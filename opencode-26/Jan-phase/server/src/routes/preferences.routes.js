@@ -1,12 +1,8 @@
 import { Router } from 'express';
-import { getPreferences, updatePreferences } from '../controllers/preferences.controller.js';
 import requireAuth from '../middleware/requireAuth.js';
+import { getPreferences, updatePreferences } from '../controllers/preferences.controller.js';
 
 const router = Router();
-
-router.use(requireAuth);
-
-router.get('/', getPreferences);
-router.patch('/', updatePreferences);
-
+router.get('/', requireAuth, getPreferences);
+router.patch('/', requireAuth, updatePreferences);
 export default router;

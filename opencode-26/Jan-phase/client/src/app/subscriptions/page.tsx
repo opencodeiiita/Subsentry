@@ -7,15 +7,15 @@ import {
   AnalyticsOverview,
   Subscription,
   deleteSubscription,
-  exportSubscriptions,
   getAnalyticsOverview,
   getSubscriptions,
-  getUserPreferences,
+  getSubscriptionsExport,
+  SubscriptionExportFormat,
   updateSubscription,
-  updateUserPreferences,
 } from '@/lib/api';
 import { cn, CURRENCY_OPTIONS } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
+import { useDisplayCurrency } from '@/lib/useDisplayCurrency';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CreditCard, Download, ListFilter, Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
@@ -42,10 +42,10 @@ export default function SubscriptionsPage() {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [displayCurrency, setDisplayCurrency] = useState('USD');
-  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const { displayCurrency, setDisplayCurrency, currencyReady, currencySaving, currencyError } = useDisplayCurrency();
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
-  const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
+  const [exporting, setExporting] = useState<SubscriptionExportFormat | null>(null);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
   // View state
@@ -93,38 +93,9 @@ export default function SubscriptionsPage() {
     fetchSubscriptions();
   }, [getToken]);
 
-  // Load persisted display currency preference
-  useEffect(() => {
-    let ignore = false;
-
-    const loadPreferences = async () => {
-      try {
-        const token = await getToken();
-        if (!token || ignore) return;
-        const prefs = await getUserPreferences(token);
-        if (!ignore && prefs?.displayCurrency) {
-          setDisplayCurrency(prefs.displayCurrency);
-        }
-      } catch (err) {
-        if (!ignore) {
-          console.error('Failed to load display currency preference', err);
-        }
-      } finally {
-        if (!ignore) {
-          setPreferencesLoaded(true);
-        }
-      }
-    };
-
-    void loadPreferences();
-    return () => {
-      ignore = true;
-    };
-  }, [getToken]);
-
   // Reload the totals whenever a subscription or the display currency changes
   useEffect(() => {
-    if (!preferencesLoaded || subscriptions.length === 0) return;
+    if (!currencyReady || subscriptions.length === 0) return;
     let ignore = false;
 
     const fetchTotals = async () => {
@@ -144,7 +115,7 @@ export default function SubscriptionsPage() {
     return () => {
       ignore = true;
     };
-  }, [getToken, displayCurrency, subscriptions, preferencesLoaded]);
+  }, [getToken, displayCurrency, subscriptions, currencyReady]);
 
   // Calculate active filters count
   const activeFiltersCount = [
@@ -235,6 +206,33 @@ export default function SubscriptionsPage() {
     }
   };
 
+  async function handleExport(format: SubscriptionExportFormat) {
+    setExporting(format);
+    setExportError(null);
+    setExportMessage(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required');
+      const blob = await getSubscriptionsExport(token, format);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `subscriptions.${format}`;
+      document.body.appendChild(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      setExportMessage(`${format.toUpperCase()} export downloaded.`);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Could not export subscriptions. Please try again.');
+    } finally {
+      setExporting(null);
+    }
+  }
+
   const handleEditSubscription = async (
     id: string,
     data: Partial<Subscription>
@@ -260,45 +258,6 @@ export default function SubscriptionsPage() {
     setSubscriptions((prev) => prev.filter((sub) => sub._id !== id));
   };
 
-  const handleCurrencyChange = async (nextCurrency: string) => {
-    setDisplayCurrency(nextCurrency);
-    try {
-      const token = await getToken();
-      if (token) {
-        await updateUserPreferences(token, nextCurrency);
-      }
-    } catch (err) {
-      console.error('Failed to save display currency preference', err);
-    }
-  };
-
-  const handleExport = async (format: 'csv' | 'json') => {
-    try {
-      setExportError(null);
-      setExportingFormat(format);
-      const token = await getToken();
-      if (!token) {
-        throw new Error('Authentication required');
-      }
-
-      const { blob, filename } = await exportSubscriptions(token, format);
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()}`;
-      setExportError(message);
-    } finally {
-      setExportingFormat(null);
-    }
-  };
-
   return (
     <DashboardLayout
       title="Subscriptions"
@@ -309,18 +268,23 @@ export default function SubscriptionsPage() {
         <div className="mb-6">
           <div className="flex items-center justify-between gap-4 mb-3">
             <div aria-live="polite">{analytics && <CurrencyNote analytics={analytics} />}</div>
-            <select
-              aria-label="Display currency"
-              value={displayCurrency}
-              onChange={(e) => void handleCurrencyChange(e.target.value)}
-              className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
-            >
-              {CURRENCY_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-col items-end gap-1">
+              <select
+                aria-label="Display currency"
+                value={displayCurrency}
+                onChange={(e) => void setDisplayCurrency(e.target.value)}
+                disabled={!currencyReady || currencySaving}
+                className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {CURRENCY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              {currencySaving && <span role="status" className="text-xs text-gray-400">Saving currency…</span>}
+              {currencyError && <span role="alert" className="text-xs text-amber-300">{currencyError}</span>}
+            </div>
           </div>
           <QuickStats subscriptions={subscriptions} analytics={analytics} />
         </div>
@@ -351,29 +315,19 @@ export default function SubscriptionsPage() {
 
           <ViewToggle view={view} onViewChange={setView} />
 
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void handleExport('csv')}
-            disabled={isLoading || exportingFormat !== null}
-            aria-label="Export CSV"
-            className="gap-1.5 h-10"
-          >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            <span>{exportingFormat === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
-          </Button>
-
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void handleExport('json')}
-            disabled={isLoading || exportingFormat !== null}
-            aria-label="Export JSON"
-            className="gap-1.5 h-10"
-          >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            <span>{exportingFormat === 'json' ? 'Exporting...' : 'Export JSON'}</span>
-          </Button>
+          {(['csv', 'json'] as const).map(format => (
+            <Button
+              key={format}
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleExport(format)}
+              disabled={isLoading || Boolean(error) || exporting !== null}
+              title={`Export all subscriptions as ${format.toUpperCase()}`}
+            >
+              <Download className="size-4" aria-hidden="true" />
+              {exporting === format ? 'Exporting…' : `Export ${format.toUpperCase()}`}
+            </Button>
+          ))}
 
           <Button
             variant="secondary"
@@ -396,14 +350,8 @@ export default function SubscriptionsPage() {
         </div>
       </div>
 
-      {exportError && (
-        <div
-          role="alert"
-          className="mb-4 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200"
-        >
-          {exportError}
-        </div>
-      )}
+      {exportMessage && <p role="status" className="mb-3 text-sm text-emerald-300">{exportMessage}</p>}
+      {exportError && <p role="alert" className="mb-3 text-sm text-red-300">{exportError}</p>}
 
       {/* Content */}
       {isLoading ? (
