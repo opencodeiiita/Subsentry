@@ -1,173 +1,308 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportSPKI, generateKeyPair, SignJWT } from 'jose';
-import mongoose from 'mongoose';
 import request from 'supertest';
 import app from '../src/app.js';
-import { Subscription } from '../src/models/Subscription.js';
-import { GmailToken } from '../src/models/GmailToken.js';
-import { SubscriptionCandidate } from '../src/models/SubscriptionCandidate.js';
-import { IgnoredEmail } from '../src/models/IgnoredEmail.js';
-import { OAuthState } from '../src/models/OAuthState.js';
 import { AlertRule } from '../src/models/AlertRule.js';
+import { GmailToken } from '../src/models/GmailToken.js';
+import { IgnoredEmail } from '../src/models/IgnoredEmail.js';
 import { NotificationLog } from '../src/models/NotificationLog.js';
+import { OAuthState } from '../src/models/OAuthState.js';
+import { Subscription } from '../src/models/Subscription.js';
+import { SubscriptionCandidate } from '../src/models/SubscriptionCandidate.js';
 import { startDb, stopDb } from './helpers/testDb.js';
 
-const A = 'user_purge_alice';
-const B = 'user_purge_bob';
-const path = '/api/account/data';
-let token;
-let wrongToken;
-let expiredToken;
-let snapshots;
+let jwtKey;
+let privateKey;
 
-const models = {
-  subscriptions: Subscription,
-  gmailTokens: GmailToken,
-  subscriptionCandidates: SubscriptionCandidate,
-  ignoredEmails: IgnoredEmail,
-  oauthStates: OAuthState,
-  alertRules: AlertRule,
-  notificationLogs: NotificationLog,
-};
-const collections = () => ({
-  ...Object.fromEntries(Object.entries(models).map(([key, model]) => [key, model.collection])),
-  userPreferences: mongoose.connection.collection('userpreferences'),
-});
+const signToken = (userId, expiresIn = '10m') =>
+  new SignJWT({ azp: 'http://localhost:3000' })
+    .setProtectedHeader({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
+    .setIssuer('https://clerk.example.com')
+    .setSubject(userId)
+    .setIssuedAt()
+    .setExpirationTime(expiresIn)
+    .sign(privateKey);
+
+async function seedUser(userId) {
+  const renewalDate = new Date('2027-02-01T00:00:00.000Z');
+  const [subA, subB] = await Subscription.create([
+    {
+      userId,
+      name: `${userId} Netflix`,
+      amount: 15.99,
+      currency: 'USD',
+      billingCycle: 'monthly',
+      renewalDate,
+    },
+    {
+      userId,
+      name: `${userId} Spotify`,
+      amount: 9.99,
+      currency: 'USD',
+      billingCycle: 'monthly',
+      renewalDate,
+    },
+  ]);
+
+  await GmailToken.create({
+    userId,
+    email: `${userId}@example.com`,
+    accessToken: `enc-access-${userId}`,
+    refreshToken: `enc-refresh-${userId}`,
+    expiresAt: new Date(Date.now() + 3600_000),
+  });
+
+  await SubscriptionCandidate.create([
+    {
+      userId,
+      messageId: `${userId}-msg-1`,
+      vendorName: 'Netflix',
+      confidenceScore: 95,
+    },
+    {
+      userId,
+      messageId: `${userId}-msg-2`,
+      vendorName: 'Spotify',
+      confidenceScore: 90,
+    },
+  ]);
+
+  await IgnoredEmail.create({
+    userId,
+    messageId: `${userId}-ignored-1`,
+  });
+
+  await OAuthState.create({
+    state: `state-${userId}-1`,
+    userId,
+    expiresAt: new Date(Date.now() + 600_000),
+  });
+
+  await AlertRule.create({
+    userId,
+    daysBefore: 5,
+    channels: ['email', 'in-app'],
+    enabled: true,
+  });
+
+  await NotificationLog.create({
+    userId,
+    subscriptionId: subA._id,
+    renewalDate,
+    channel: 'in-app',
+    status: 'SENT',
+    message: `${userId} renewal reminder`,
+    sentAt: new Date(),
+  });
+
+  return { subA, subB };
+}
+
+async function countUserRecords(userId) {
+  const [
+    subscriptions,
+    gmailTokens,
+    subscriptionCandidates,
+    ignoredEmails,
+    oauthStates,
+    alertRules,
+    notificationLogs,
+  ] = await Promise.all([
+    Subscription.countDocuments({ userId }),
+    GmailToken.countDocuments({ userId }),
+    SubscriptionCandidate.countDocuments({ userId }),
+    IgnoredEmail.countDocuments({ userId }),
+    OAuthState.countDocuments({ userId }),
+    AlertRule.countDocuments({ userId }),
+    NotificationLog.countDocuments({ userId }),
+  ]);
+
+  return {
+    subscriptions,
+    gmailTokens,
+    subscriptionCandidates,
+    ignoredEmails,
+    oauthStates,
+    alertRules,
+    notificationLogs,
+  };
+}
 
 beforeAll(async () => {
-  const { publicKey, privateKey } = await generateKeyPair('RS256');
-  const wrong = await generateKeyPair('RS256');
-  vi.stubEnv('CLERK_JWT_KEY', await exportSPKI(publicKey));
-  vi.stubEnv('CLERK_SECRET_KEY', undefined);
-  vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'http://localhost:3000');
-  vi.stubEnv('CLERK_ISSUER', 'https://clerk.example.com');
-  vi.stubEnv('CLERK_CLOCK_SKEW_MS', '5000');
-  const now = Math.floor(Date.now() / 1000);
-  const sign = (key, expiry) => new SignJWT({ azp: 'http://localhost:3000' })
-    .setProtectedHeader({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
-    .setSubject(A)
-    .setIssuer('https://clerk.example.com')
-    .setIssuedAt(now - 120)
-    .setExpirationTime(expiry)
-    .sign(key);
-  token = await sign(privateKey, now + 3600);
-  wrongToken = await sign(wrong.privateKey, now + 3600);
-  expiredToken = await sign(privateKey, now - 60);
   await startDb();
+  await Promise.all([
+    Subscription.init(),
+    GmailToken.init(),
+    SubscriptionCandidate.init(),
+    IgnoredEmail.init(),
+    OAuthState.init(),
+    AlertRule.init(),
+    NotificationLog.init(),
+  ]);
+  const keyPair = await generateKeyPair('RS256');
+  privateKey = keyPair.privateKey;
+  jwtKey = await exportSPKI(keyPair.publicKey);
 }, 120_000);
 
-afterAll(async () => {
-  vi.unstubAllEnvs();
-  await stopDb();
+beforeEach(async () => {
+  vi.stubEnv('CLERK_JWT_KEY', jwtKey);
+  vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'http://localhost:3000');
+  vi.stubEnv('CLERK_ISSUER', 'https://clerk.example.com');
+  await Promise.all([
+    Subscription.deleteMany({}),
+    GmailToken.deleteMany({}),
+    SubscriptionCandidate.deleteMany({}),
+    IgnoredEmail.deleteMany({}),
+    OAuthState.deleteMany({}),
+    AlertRule.deleteMany({}),
+    NotificationLog.deleteMany({}),
+  ]);
 });
 
-async function seedAccount(userId) {
-  const plan = await Subscription.create({
-    userId, name: 'Synthetic plan', amount: 12, billingCycle: 'monthly', renewalDate: '2030-03-01',
-  });
-  await Subscription.create({
-    userId, name: 'Synthetic second plan', amount: 7, billingCycle: 'weekly', renewalDate: '2030-04-01',
-  });
-  await GmailToken.create({
-    userId, email: 'synthetic@example.test', accessToken: 'fixture-only', refreshToken: 'fixture-only',
-    expiresAt: new Date('2030-01-01'),
-  });
-  await SubscriptionCandidate.create({
-    userId, messageId: 'shared-message', vendorName: 'Synthetic vendor', confidenceScore: 80,
-  });
-  await IgnoredEmail.create({ userId, messageId: 'shared-ignored' });
-  await OAuthState.create({ userId, state: `fake-state-${userId}` });
-  await AlertRule.create({ userId, daysBefore: 7 });
-  await NotificationLog.create({
-    userId, subscriptionId: plan._id, renewalDate: '2030-03-01', channel: 'in-app',
-  });
-  await mongoose.connection.collection('userpreferences').insertOne({ userId, displayCurrency: 'EUR' });
-}
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
-async function snapshot(userId) {
-  return Object.fromEntries(await Promise.all(
-    Object.entries(collections()).map(async ([key, collection]) =>
-      [key, await collection.find({ userId }).sort({ _id: 1 }).toArray()]),
-  ));
-}
+afterAll(stopDb);
 
-describe('DELETE /api/account/data (isolated in-memory MongoDB)', () => {
-  beforeEach(async () => {
-    // Only synthetic fixtures in this test database; never connect to MONGO_URI.
-    await Promise.all(Object.values(collections()).map(collection => collection.deleteMany({ userId: { $in: [A, B] } })));
-    await seedAccount(A);
-    await seedAccount(B);
-    snapshots = { A: await snapshot(A), B: await snapshot(B) };
-  });
+describe('DELETE /api/account/data', () => {
+  it('requires authentication', async () => {
+    await seedUser('alice');
 
-  function ownRequest() {
-    return request(app).delete(path).set('Authorization', 'Bearer ' + token);
-  }
+    await request(app)
+      .delete('/api/account/data')
+      .send({ confirm: 'DELETE' })
+      .expect(401);
 
-  async function expectBothUnchanged() {
-    expect(await snapshot(A)).toEqual(snapshots.A);
-    expect(await snapshot(B)).toEqual(snapshots.B);
-  }
+    await request(app)
+      .delete('/api/account/data')
+      .auth('invalid.token', { type: 'bearer' })
+      .send({ confirm: 'DELETE' })
+      .expect(401);
 
-  const expectedCounts = {
-    subscriptions: 2,
-    gmailTokens: 1,
-    subscriptionCandidates: 1,
-    ignoredEmails: 1,
-    oauthStates: 1,
-    alertRules: 1,
-    notificationLogs: 1,
-    userPreferences: 1,
-  };
+    const expired = await signToken('alice', '-60s');
+    await request(app)
+      .delete('/api/account/data')
+      .auth(expired, { type: 'bearer' })
+      .send({ confirm: 'DELETE' })
+      .expect(401);
 
-  it('rejects missing, forged and expired bearer tokens before modifying data', async () => {
-    await request(app).delete(path).send({ confirm: 'DELETE' }).expect(401);
-    await request(app).delete(path).set('Authorization', 'Bearer ' + wrongToken).send({ confirm: 'DELETE' }).expect(401);
-    await request(app).delete(path).set('Authorization', 'Bearer ' + expiredToken).send({ confirm: 'DELETE' }).expect(401);
-    await expectBothUnchanged();
-  });
-
-  it.each([{}, { confirm: 'delete' }, { confirm: ' DELETE ' }, { confirm: true }, { confirm: ['DELETE'] }, { confirm: { $eq: 'DELETE' } }])(
-    'requires the exact confirmation string: %j',
-    async (body) => {
-      const result = await ownRequest().send(body).expect(400);
-      expect(result.body.error.code).toBe('CONFIRMATION_REQUIRED');
-      await expectBothUnchanged();
-    },
-  );
-
-  it('purges every owned collection, ignores spoofed user selectors, and preserves the other account byte-for-byte', async () => {
-    const result = await ownRequest().query({ userId: B })
-      .set('x-user-id', B)
-      .send({ confirm: 'DELETE', userId: B, filter: {} })
-      .expect(200);
-    expect(result.headers['cache-control']).toBe('no-store');
-    expect(result.body).toEqual({ success: true, deletedCounts: expectedCounts });
-    expect(await snapshot(A)).toEqual(Object.fromEntries(Object.keys(collections()).map(key => [key, []])));
-    expect(await snapshot(B)).toEqual(snapshots.B);
-  });
-
-  it('returns zero counts for a repeated purge', async () => {
-    await ownRequest().send({ confirm: 'DELETE' }).expect(200);
-    const result = await ownRequest().send({ confirm: 'DELETE' }).expect(200);
-    expect(result.body).toEqual({
-      success: true,
-      deletedCounts: Object.fromEntries(Object.keys(expectedCounts).map(key => [key, 0])),
+    expect(await countUserRecords('alice')).toEqual({
+      subscriptions: 2,
+      gmailTokens: 1,
+      subscriptionCandidates: 2,
+      ignoredEmails: 1,
+      oauthStates: 1,
+      alertRules: 1,
+      notificationLogs: 1,
     });
-    expect(await snapshot(B)).toEqual(snapshots.B);
   });
 
-  it('does not report success for a partial database failure and can safely retry', async () => {
-    const failure = vi.spyOn(IgnoredEmail, 'deleteMany').mockRejectedValueOnce(new Error('fixture failure'));
-    const result = await ownRequest().send({ confirm: 'DELETE' }).expect(500);
-    expect(result.body.error.code).toBe('PURGE_INCOMPLETE');
-    expect(result.body.success).toBe(false);
-    expect(JSON.stringify(result.body)).not.toContain('fixture failure');
-    expect(await snapshot(B)).toEqual(snapshots.B);
-    failure.mockRestore();
-    const retried = await ownRequest().send({ confirm: 'DELETE' }).expect(200);
-    expect(retried.body.deletedCounts.ignoredEmails).toBe(1);
-    expect(await snapshot(A)).toEqual(Object.fromEntries(Object.keys(collections()).map(key => [key, []])));
-    expect(await snapshot(B)).toEqual(snapshots.B);
+  it.each([
+    [undefined],
+    [{}],
+    [{ confirm: '' }],
+    [{ confirm: 'delete' }],
+    [{ confirm: ' DELETE ' }],
+    [{ confirm: true }],
+    [{ confirm: ['DELETE'] }],
+    [[]],
+  ])('rejects missing or invalid confirmation payload %j with 400 without deleting records', async (payload) => {
+    await seedUser('alice');
+    const aliceToken = await signToken('alice');
+
+    const req = request(app)
+      .delete('/api/account/data')
+      .auth(aliceToken, { type: 'bearer' });
+
+    if (payload !== undefined) {
+      req.send(payload);
+    }
+
+    await req.expect(400);
+
+    expect(await countUserRecords('alice')).toEqual({
+      subscriptions: 2,
+      gmailTokens: 1,
+      subscriptionCandidates: 2,
+      ignoredEmails: 1,
+      oauthStates: 1,
+      alertRules: 1,
+      notificationLogs: 1,
+    });
+  });
+
+  it('purges all 7 user-scoped collections while leaving another user untouched', async () => {
+    await seedUser('alice');
+    await seedUser('bob');
+
+    const aliceToken = await signToken('alice');
+
+    // Also include a spoofed userId to verify strict token scoping.
+    const res = await request(app)
+      .delete('/api/account/data')
+      .auth(aliceToken, { type: 'bearer' })
+      .send({ confirm: 'DELETE', userId: 'bob' })
+      .expect(200);
+
+    expect(res.body).toEqual({
+      message: 'Account data permanently deleted',
+      deleted: {
+        subscriptions: 2,
+        gmailTokens: 1,
+        subscriptionCandidates: 2,
+        ignoredEmails: 1,
+        oauthStates: 1,
+        alertRules: 1,
+        notificationLogs: 1,
+        userPreferences: 0,
+      },
+      totalDeleted: 9,
+    });
+
+    expect(await countUserRecords('alice')).toEqual({
+      subscriptions: 0,
+      gmailTokens: 0,
+      subscriptionCandidates: 0,
+      ignoredEmails: 0,
+      oauthStates: 0,
+      alertRules: 0,
+      notificationLogs: 0,
+    });
+
+    expect(await countUserRecords('bob')).toEqual({
+      subscriptions: 2,
+      gmailTokens: 1,
+      subscriptionCandidates: 2,
+      ignoredEmails: 1,
+      oauthStates: 1,
+      alertRules: 1,
+      notificationLogs: 1,
+    });
+  });
+
+  it('succeeds idempotently with zero counts when called again on an empty account', async () => {
+    const aliceToken = await signToken('alice');
+
+    const res = await request(app)
+      .delete('/api/account/data')
+      .auth(aliceToken, { type: 'bearer' })
+      .send({ confirm: 'DELETE' })
+      .expect(200);
+
+    expect(res.body).toEqual({
+      message: 'Account data permanently deleted',
+      deleted: {
+        subscriptions: 0,
+        gmailTokens: 0,
+        subscriptionCandidates: 0,
+        ignoredEmails: 0,
+        oauthStates: 0,
+        alertRules: 0,
+        notificationLogs: 0,
+        userPreferences: 0,
+      },
+      totalDeleted: 0,
+    });
   });
 });

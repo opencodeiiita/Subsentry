@@ -33,7 +33,6 @@ type Props = {
   apiBase: string;
   getToken: () => Promise<string | null>;
   refreshKey: number;
-  onMutatingChange?: (mutating: boolean) => void;
 };
 
 const statuses: Status[] = ['PENDING', 'APPROVED', 'REJECTED', 'MERGED'];
@@ -153,7 +152,7 @@ function CandidateCard({
   );
 }
 
-export default function CandidateReviewList({ apiBase, getToken, refreshKey, onMutatingChange }: Props) {
+export default function CandidateReviewList({ apiBase, getToken, refreshKey }: Props) {
   const [status, setStatus] = useState<Status>('PENDING');
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -197,7 +196,6 @@ export default function CandidateReviewList({ apiBase, getToken, refreshKey, onM
     if (mutation.current) return;
     mutation.current = true;
     setBusy(true);
-    onMutatingChange?.(true);
     setNotice('');
     try {
       const data = await request(path, { method: 'POST', body: JSON.stringify(body) });
@@ -215,7 +213,6 @@ export default function CandidateReviewList({ apiBase, getToken, refreshKey, onM
     } finally {
       mutation.current = false;
       setBusy(false);
-      onMutatingChange?.(false);
     }
   };
 

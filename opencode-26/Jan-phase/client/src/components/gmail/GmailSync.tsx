@@ -21,7 +21,6 @@ type Props = {
   storageKey: string;
   onSynced: () => void;
   onReconnect: () => void;
-  onScanningChange?: (scanning: boolean) => void;
 };
 
 const newScan = (daysBack: number): Progress => ({
@@ -49,7 +48,7 @@ const save = (key: string, progress: Progress | null) => {
 const errorText = (data: { error?: string | { message?: string } } | null) =>
   (typeof data?.error === 'string' ? data.error : data?.error?.message) || 'The scan failed. Please try again.';
 
-export default function GmailSync({ apiBase, getToken, storageKey, onSynced, onReconnect, onScanningChange }: Props) {
+export default function GmailSync({ apiBase, getToken, storageKey, onSynced, onReconnect }: Props) {
   const [progress, setProgress] = useState(() => readSaved(storageKey));
   const [daysBack, setDaysBack] = useState(progress?.daysBack ?? 90);
   const [paused, setPaused] = useState(progress !== null);
@@ -64,7 +63,6 @@ export default function GmailSync({ apiBase, getToken, storageKey, onSynced, onR
   const scan = async (from: Progress) => {
     setError('');
     setScanning(true);
-    onScanningChange?.(true);
     setProgress(from);
     try {
       const token = await getToken();
@@ -104,7 +102,6 @@ export default function GmailSync({ apiBase, getToken, storageKey, onSynced, onR
         : err instanceof Error ? err.message : 'The scan failed. Please try again.');
     } finally {
       setScanning(false);
-      onScanningChange?.(false);
     }
   };
 

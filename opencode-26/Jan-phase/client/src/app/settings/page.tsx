@@ -1,13 +1,14 @@
 'use client';
 
 import { useAuth } from '@clerk/nextjs';
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
+import { AlertTriangle, Loader2, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
 import GmailSync from '../../components/gmail/GmailSync';
 import { clearSyncProgress } from '../../components/gmail/GmailSyncPanel';
 import DashboardLayout from '../components/DashboardLayout';
-import { toApiError as accountApiError } from '../../lib/api';
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
@@ -126,15 +127,15 @@ function SettingsContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
-  const [showPurge, setShowPurge] = useState(false);
-  const [confirmation, setConfirmation] = useState('');
-  const [purging, setPurging] = useState(false);
-  const [purgeNotice, setPurgeNotice] = useState<{ message: string; isError: boolean } | null>(null);
-  const [gmailScanning, setGmailScanning] = useState(false);
-  const [candidateMutating, setCandidateMutating] = useState(false);
-  const purgeRequest = useRef(false);
-  const otherWorkBusy = Boolean(busy || alertsBusy || gmailScanning || candidateMutating);
-
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState('');
+  const [deletingAccountData, setDeletingAccountData] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteResult, setDeleteResult] = useState<{
+    message: string;
+    totalDeleted: number;
+    deleted: Record<string, number>;
+  } | null>(null);
 
   const requireReconnect = useCallback(() => {
     setTokenWarning(true);
@@ -590,72 +591,6 @@ function SettingsContent() {
     }
   };
 
-  const purgeAccountData = async () => {
-    if (confirmation !== 'DELETE' || !userId || otherWorkBusy || purgeRequest.current) return;
-    purgeRequest.current = true;
-    setPurging(true);
-    setPurgeNotice(null);
-    try {
-      const token = await getToken?.();
-      if (!token) throw new Error('Your session has expired. Please sign in again.');
-      const res = await fetch(`${API_BASE_URL}/api/account/data`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirm: confirmation }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || data?.success !== true || !data.deletedCounts) {
-        throw accountApiError(res, data, 'Could not confirm that your data was deleted. Please retry.');
-      }
-
-      // Clear the legacy session cursor for this mailbox and all persisted
-      // Gmail scan cursors belonging to this Clerk user, not every browser user.
-      clearSyncProgress(status?.email);
-      try {
-        const prefix = `subsentry:gmail-sync:${userId}:`;
-        for (let index = localStorage.length - 1; index >= 0; index -= 1) {
-          const key = localStorage.key(index);
-          if (key?.startsWith(prefix)) localStorage.removeItem(key);
-        }
-      } catch {
-        // Storage can be unavailable; the server purge still succeeded.
-      }
-      setTokenWarning(false);
-      setStatus({ connected: false });
-      setEmails([]);
-      setVerifiedEmails([]);
-      setParsedCount(null);
-      setSaveResult(null);
-      setDaysBack(30);
-      setSyncProgress({
-        daysBack: 30, pagesScanned: 0, scannedCount: 0, newCandidatesCount: 0,
-        skippedDuplicatesCount: 0, totalEstimate: 0, nextPageToken: null,
-        hasStarted: false, completed: false, pausedForRetry: false,
-      });
-      setCandidateRefresh((value) => value + 1);
-      setAlertRules(null);
-      setUpcomingAlerts([]);
-      setAlertsMessage(null);
-      setError(null);
-      setShowPurge(false);
-      setConfirmation('');
-      const count = Object.values(data.deletedCounts as Record<string, number>)
-        .reduce((sum, value) => sum + value, 0);
-      setPurgeNotice({ message: `Account data deleted. ${count} records removed.`, isError: false });
-      refreshStatus((value) => value + 1);
-      refreshAlertRules((value) => value + 1);
-    } catch (err) {
-      // Do not present a failed or partially completed server request as success.
-      setPurgeNotice({
-        message: err instanceof Error ? err.message : 'Unable to delete account data. Please retry.',
-        isError: true,
-      });
-    } finally {
-      purgeRequest.current = false;
-      setPurging(false);
-    }
-  };
-
   const stageSelected = async () => {
     if (!verifiedEmails.length) return;
     setError(null);
@@ -703,6 +638,75 @@ function SettingsContent() {
     }
   };
 
+  const handleDeleteAccountData = async () => {
+    if (deleteConfirmation !== 'DELETE' || deletingAccountData) return;
+    setDeletingAccountData(true);
+    setDeleteError(null);
+    setDeleteResult(null);
+
+    try {
+      const token = await getToken?.();
+      if (!token) {
+        throw new Error('Authentication required. Please sign in again.');
+      }
+
+      const res = await fetch(`${API_BASE_URL}/api/account/data`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ confirm: 'DELETE' }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.message || data?.error || 'Failed to delete account data');
+      }
+
+      // Reset local Gmail, sync, candidate, and alert state immediately.
+      setTokenWarning(false);
+      setError(null);
+      setStatus({ connected: false, needsReconnect: false });
+      setEmails([]);
+      setVerifiedEmails([]);
+      setParsedCount(null);
+      setSaveResult(null);
+      setSyncProgress({
+        daysBack: 30,
+        pagesScanned: 0,
+        scannedCount: 0,
+        newCandidatesCount: 0,
+        skippedDuplicatesCount: 0,
+        totalEstimate: 0,
+        nextPageToken: null,
+        hasStarted: false,
+        completed: false,
+        pausedForRetry: false,
+      });
+      if (userId) {
+        clearSyncProgress(userId);
+      }
+      setAlertRules({ daysBefore: 3, channels: ['email'], enabled: true, isDefault: true });
+      setUpcomingAlerts([]);
+      setAlertsMessage(null);
+      setCandidateRefresh((value) => value + 1);
+
+      setDeleteResult({
+        message: data?.message || 'Account data permanently deleted',
+        totalDeleted: Number(data?.totalDeleted ?? 0),
+        deleted: data?.deleted && typeof data.deleted === 'object' ? data.deleted : {},
+      });
+      setDeleteConfirmation('');
+      setDeleteDialogOpen(false);
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Failed to delete account data'
+      );
+    } finally {
+      setDeletingAccountData(false);
+    }
+  };
+
   const gmailNotice: GmailNotice | undefined = tokenWarning
     ? {
         message: 'Your Gmail access has expired or was revoked. Reconnect Gmail to keep scanning.',
@@ -714,7 +718,6 @@ function SettingsContent() {
   return (
     <DashboardLayout title="Settings" subtitle="Gmail ingestion controls">
       <div className="space-y-6">
-        <fieldset disabled={purging} className="min-w-0 space-y-6">
         {gmailNotice && (
           <div
             role="status"
@@ -804,7 +807,6 @@ function SettingsContent() {
             getToken={getToken}
             onSynced={() => setCandidateRefresh((value) => value + 1)}
             onReconnect={requireReconnect}
-            onScanningChange={setGmailScanning}
           />
         )}
 
@@ -955,7 +957,6 @@ function SettingsContent() {
           apiBase={API_BASE_URL}
           getToken={getToken}
           refreshKey={candidateRefresh}
-          onMutatingChange={setCandidateMutating}
         />
 
         <div className="rounded-2xl border border-white/10 bg-[#0b0f14] p-5">
@@ -1131,80 +1132,133 @@ function SettingsContent() {
             </div>
           </div>
         )}
-        </fieldset>
 
-        <section aria-labelledby="danger-heading" className="rounded-2xl border border-red-500/40 bg-[#180d10] p-5">
+        <div className="rounded-2xl border border-red-500/30 bg-red-950/10 p-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="max-w-2xl">
-              <p className="text-xs font-semibold uppercase tracking-widest text-red-300">Danger Zone</p>
-              <h2 id="danger-heading" className="mt-2 text-lg font-semibold text-white">Delete all account data</h2>
+              <div className="flex items-center gap-2 text-red-400">
+                <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <h2 className="text-lg font-semibold">Danger Zone</h2>
+              </div>
               <p className="mt-1 text-sm text-gray-300">
-                Permanently remove your subscriptions, Gmail connection and scan history,
-                review candidates, notification history, alert rules, and saved preferences from SubSentry.
-              </p>
-              <p className="mt-2 text-sm text-gray-400">
-                This cannot be undone. Your sign-in account, Gmail messages, and actual subscription
-                services will not be deleted or cancelled.
+                Permanently delete all of your SubSentry data, including subscriptions, Gmail
+                connection tokens, OAuth states, review candidates, ignored emails, alert rules,
+                and notification history. This action cannot be undone.
               </p>
             </div>
-            {!showPurge && (
-              <button
-                type="button"
-                onClick={() => { setShowPurge(true); setConfirmation(''); setPurgeNotice(null); }}
-                disabled={!userId || otherWorkBusy || purging}
-                className="rounded-lg border border-red-400 px-4 py-2 text-sm font-semibold text-red-200 hover:bg-red-950/50 disabled:opacity-50"
-              >
-                Delete data…
-              </button>
-            )}
-          </div>
-          {showPurge && (
-            <form
-              className="mt-5 space-y-3 border-t border-red-500/25 pt-4"
-              onSubmit={(event) => { event.preventDefault(); void purgeAccountData(); }}
-              aria-busy={purging}
+
+            <AlertDialog.Root
+              open={deleteDialogOpen}
+              onOpenChange={(open) => {
+                if (deletingAccountData) return;
+                setDeleteDialogOpen(open);
+                if (!open) {
+                  setDeleteConfirmation('');
+                  setDeleteError(null);
+                }
+              }}
             >
-              <label htmlFor="purge-confirmation" className="block text-sm font-medium text-red-100">
-                Type DELETE to confirm
-              </label>
-              <input
-                id="purge-confirmation"
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={confirmation}
-                onChange={(event) => setConfirmation(event.target.value)}
-                disabled={purging}
-                className="w-full max-w-xs rounded-lg border border-red-400/40 bg-[#0f1319] px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-red-400 disabled:opacity-50"
-              />
-              <div className="flex flex-wrap gap-3">
+              <AlertDialog.Trigger asChild>
                 <button
                   type="button"
-                  disabled={purging}
-                  onClick={() => { setShowPurge(false); setConfirmation(''); setPurgeNotice(null); }}
-                  className="rounded-lg border border-white/20 px-4 py-2 text-sm text-white disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/15 px-4 py-2 text-sm font-semibold text-red-200 transition-colors hover:bg-red-500/25 disabled:opacity-50"
                 >
-                  Cancel
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  Delete all account data
                 </button>
-                <button
-                  type="submit"
-                  disabled={confirmation !== 'DELETE' || purging || otherWorkBusy}
-                  className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                >
-                  {purging ? 'Deleting…' : 'Permanently delete'}
-                </button>
-              </div>
-            </form>
+              </AlertDialog.Trigger>
+
+              <AlertDialog.Portal>
+                <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm" />
+                <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-red-500/30 bg-[#0d1117] p-6 shadow-2xl">
+                  <AlertDialog.Title className="flex items-center gap-2 text-lg font-semibold text-white">
+                    <AlertTriangle className="h-5 w-5 text-red-400" aria-hidden="true" />
+                    Confirm permanent deletion
+                  </AlertDialog.Title>
+                  <AlertDialog.Description className="mt-2 text-sm text-gray-300">
+                    This will permanently erase all your SubSentry records across subscriptions,
+                    Gmail tokens, candidates, ignored emails, OAuth states, alert rules, and
+                    notification logs. Type <strong className="text-white">DELETE</strong> below to
+                    confirm.
+                  </AlertDialog.Description>
+
+                  <div className="mt-4">
+                    <label
+                      htmlFor="delete-account-confirm"
+                      className="block text-xs font-medium text-gray-400"
+                    >
+                      Confirmation phrase
+                    </label>
+                    <input
+                      id="delete-account-confirm"
+                      type="text"
+                      value={deleteConfirmation}
+                      onChange={(e) => setDeleteConfirmation(e.target.value)}
+                      placeholder="DELETE"
+                      autoComplete="off"
+                      disabled={deletingAccountData}
+                      className="mt-1.5 w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white outline-none focus:border-red-400"
+                    />
+                  </div>
+
+                  {deleteError && (
+                    <div
+                      role="alert"
+                      className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+                    >
+                      {deleteError}
+                    </div>
+                  )}
+
+                  <div className="mt-5 flex items-center justify-end gap-2">
+                    <AlertDialog.Cancel asChild>
+                      <button
+                        type="button"
+                        disabled={deletingAccountData}
+                        className="rounded-lg border border-white/15 px-4 py-2 text-sm text-gray-300 transition-colors hover:bg-white/5 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    </AlertDialog.Cancel>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteAccountData()}
+                      disabled={deleteConfirmation !== 'DELETE' || deletingAccountData}
+                      className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {deletingAccountData && (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      )}
+                      {deletingAccountData ? 'Deleting...' : 'Permanently delete'}
+                    </button>
+                  </div>
+                </AlertDialog.Content>
+              </AlertDialog.Portal>
+            </AlertDialog.Root>
+          </div>
+
+          {deleteResult && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-4 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+            >
+              <p className="font-medium">
+                {deleteResult.message} ({deleteResult.totalDeleted}{' '}
+                {deleteResult.totalDeleted === 1 ? 'record' : 'records'} removed).
+              </p>
+              <p className="mt-1 text-xs text-emerald-200/80">
+                Subscriptions: {deleteResult.deleted.subscriptions ?? 0} · Gmail tokens:{' '}
+                {deleteResult.deleted.gmailTokens ?? 0} · Candidates:{' '}
+                {deleteResult.deleted.subscriptionCandidates ?? 0} · Ignored emails:{' '}
+                {deleteResult.deleted.ignoredEmails ?? 0} · OAuth states:{' '}
+                {deleteResult.deleted.oauthStates ?? 0} · Alert rules:{' '}
+                {deleteResult.deleted.alertRules ?? 0} · Notifications:{' '}
+                {deleteResult.deleted.notificationLogs ?? 0}
+              </p>
+            </div>
           )}
-          {otherWorkBusy && !purging && (
-            <p className="mt-3 text-xs text-gray-400">Wait for other settings activity to finish before deleting.</p>
-          )}
-          {purgeNotice && (
-            <p role={purgeNotice.isError ? 'alert' : 'status'} className={`mt-4 text-sm ${purgeNotice.isError ? 'text-red-200' : 'text-emerald-200'}`}>
-              {purgeNotice.message}
-            </p>
-          )}
-        </section>
+        </div>
       </div>
     </DashboardLayout>
   );

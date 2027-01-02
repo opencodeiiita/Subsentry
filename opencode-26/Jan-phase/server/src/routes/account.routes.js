@@ -3,7 +3,7 @@ import requireAuth from '../middleware/requireAuth.js';
 import { deleteAccountData } from '../controllers/account.controller.js';
 
 const router = Router();
-router.use(requireAuth);
-router.delete('/data', deleteAccountData);
+
+router.delete('/data', requireAuth, deleteAccountData);
 
 export default router;
