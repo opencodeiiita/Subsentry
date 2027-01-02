@@ -124,3 +124,49 @@ export const deleteSubscription = async (req, res, next) => {
     return next(error);
   }
 };
+
+// This list intentionally excludes internal owner IDs and Gmail candidate references.
+const EXPORT_FIELDS = Object.freeze([
+  'name', 'amount', 'currency', 'billingCycle', 'category', 'renewalDate',
+  'isTrial', 'trialEndsAt', 'source', 'status', 'createdAt', 'updatedAt',
+]);
+
+function csvCell(value) {
+  if (value === null || value === undefined) return '""';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  let text = value instanceof Date ? value.toISOString() : String(value);
+  // Quoting alone cannot stop formulas. Protect initial tabs/newlines as well as
+  // formula markers after whitespace (including full-width spreadsheet operators).
+  if (/^[\t\r\n]|^\s*[=+\-@＝＋－＠]/u.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+export const exportSubscriptions = async (req, res, next) => {
+  try {
+    const format = req.query.format;
+    if (format !== 'csv' && format !== 'json') {
+      return res.status(400).json({ message: 'Export format must be csv or json.' });
+    }
+
+    const subscriptions = await Subscription.find({ userId: req.user.id })
+      .sort({ renewalDate: 1, _id: 1 })
+      .select(EXPORT_FIELDS.join(' ') + ' -_id')
+      .lean();
+
+    // Explicit projection again at the output boundary, preserving native amounts.
+    const rows = subscriptions.map((subscription) =>
+      Object.fromEntries(EXPORT_FIELDS.map((field) => [field, subscription[field] ?? null]))
+    );
+
+    res.set('Cache-Control', 'no-store');
+    res.attachment('subscriptions.' + format);
+    if (format === 'json') return res.json(rows);
+
+    const csv = [EXPORT_FIELDS.join(','), ...rows.map((row) =>
+      EXPORT_FIELDS.map((field) => csvCell(row[field])).join(',')
+    )].join('\r\n') + '\r\n';
+    return res.type('text/csv').send(csv);
+  } catch (error) {
+    return next(error);
+  }
+};

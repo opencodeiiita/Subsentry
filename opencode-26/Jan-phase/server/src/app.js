@@ -5,6 +5,7 @@ import express from 'express';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 import subscriptionRoutes from './routes/subscription.routes.js';
+import preferencesRoutes from './routes/preferences.routes.js';
 import gmailRoutes from './routes/gmail.routes.js';
 import analyticsRoutes from './routes/analytics.routes.js';
 import alertsRoutes from './routes/alerts.routes.js';
@@ -268,6 +269,7 @@ export function createApp() {
   app.use(['/api/gmail/emails', '/api/gmail/sync', '/api/gmail/parse', '/api/gmail/save'], gmailScanLimiter);
 
   app.use('/api/subscriptions', forwardAsyncErrors(subscriptionRoutes));
+  app.use('/api/preferences', forwardAsyncErrors(preferencesRoutes));
   app.use('/api/gmail', forwardAsyncErrors(gmailRoutes));
   app.use('/api/analytics', forwardAsyncErrors(analyticsRoutes));
   app.use('/api/alerts', forwardAsyncErrors(alertsRoutes));
