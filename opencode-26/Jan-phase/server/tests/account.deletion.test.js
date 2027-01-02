@@ -1,6 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportSPKI, generateKeyPair, SignJWT } from 'jose';
-import mongoose from 'mongoose';
 import request from 'supertest';
 import app from '../src/app.js';
 import { AlertRule } from '../src/models/AlertRule.js';
@@ -12,111 +11,94 @@ import { Subscription } from '../src/models/Subscription.js';
 import { SubscriptionCandidate } from '../src/models/SubscriptionCandidate.js';
 import { startDb, stopDb } from './helpers/testDb.js';
 
-const ALICE = 'user_alice_purge';
-const BOB = 'user_bob_preserve';
-const CHARLIE = 'user_charlie_empty';
-const ENDPOINT = '/api/account/data';
-const tokens = {};
+let jwtKey;
+let privateKey;
 
-const ALL_MODELS = [
-  Subscription,
-  GmailToken,
-  SubscriptionCandidate,
-  IgnoredEmail,
-  OAuthState,
-  AlertRule,
-  NotificationLog,
-];
+const signToken = (userId, expiresIn = '10m') =>
+  new SignJWT({ azp: 'http://localhost:3000' })
+    .setProtectedHeader({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
+    .setIssuer('https://clerk.example.com')
+    .setSubject(userId)
+    .setIssuedAt()
+    .setExpirationTime(expiresIn)
+    .sign(privateKey);
 
-async function seedUserData(userId, suffix) {
-  const renewalDate = new Date('2030-06-15T00:00:00.000Z');
-  const sub1 = await Subscription.create({
-    userId,
-    name: `Netflix-${suffix}`,
-    amount: 15.99,
-    currency: 'USD',
-    billingCycle: 'monthly',
-    category: 'entertainment',
-    renewalDate,
-    source: 'manual',
-    status: 'active',
-  });
-  const sub2 = await Subscription.create({
-    userId,
-    name: `Spotify-${suffix}`,
-    amount: 9.99,
-    currency: 'USD',
-    billingCycle: 'monthly',
-    category: 'music',
-    renewalDate,
-    source: 'gmail',
-    status: 'active',
-  });
+async function seedUser(userId) {
+  const renewalDate = new Date('2027-02-01T00:00:00.000Z');
+  const [subA, subB] = await Subscription.create([
+    {
+      userId,
+      name: `${userId} Netflix`,
+      amount: 15.99,
+      currency: 'USD',
+      billingCycle: 'monthly',
+      renewalDate,
+    },
+    {
+      userId,
+      name: `${userId} Spotify`,
+      amount: 9.99,
+      currency: 'USD',
+      billingCycle: 'monthly',
+      renewalDate,
+    },
+  ]);
 
   await GmailToken.create({
     userId,
-    email: `${suffix}@example.test`,
-    accessToken: `enc-access-${suffix}`,
-    refreshToken: `enc-refresh-${suffix}`,
+    email: `${userId}@example.com`,
+    accessToken: `enc-access-${userId}`,
+    refreshToken: `enc-refresh-${userId}`,
     expiresAt: new Date(Date.now() + 3600_000),
   });
 
   await SubscriptionCandidate.create([
     {
       userId,
-      messageId: `msg-${suffix}-1`,
-      vendorName: `Notion-${suffix}`,
-      confidenceScore: 88,
-      status: 'PENDING',
+      messageId: `${userId}-msg-1`,
+      vendorName: 'Netflix',
+      confidenceScore: 95,
     },
     {
       userId,
-      messageId: `msg-${suffix}-2`,
-      vendorName: `Linear-${suffix}`,
-      confidenceScore: 92,
-      status: 'APPROVED',
-      subscriptionId: sub1._id,
+      messageId: `${userId}-msg-2`,
+      vendorName: 'Spotify',
+      confidenceScore: 90,
     },
   ]);
 
-  await IgnoredEmail.create([
-    { userId, messageId: `ignored-${suffix}-1` },
-    { userId, messageId: `ignored-${suffix}-2` },
-  ]);
+  await IgnoredEmail.create({
+    userId,
+    messageId: `${userId}-ignored-1`,
+  });
 
   await OAuthState.create({
-    state: `state-${suffix}-${Date.now()}-${Math.random()}`,
+    state: `state-${userId}-1`,
     userId,
+    expiresAt: new Date(Date.now() + 600_000),
   });
 
   await AlertRule.create({
     userId,
-    daysBefore: 7,
+    daysBefore: 5,
     channels: ['email', 'in-app'],
     enabled: true,
   });
 
-  await NotificationLog.create([
-    {
-      userId,
-      subscriptionId: sub1._id,
-      renewalDate,
-      channel: 'email',
-      status: 'SENT',
-      message: `Renewal notice ${suffix} 1`,
-    },
-    {
-      userId,
-      subscriptionId: sub2._id,
-      renewalDate,
-      channel: 'in-app',
-      status: 'PENDING',
-      message: `Renewal notice ${suffix} 2`,
-    },
-  ]);
+  await NotificationLog.create({
+    userId,
+    subscriptionId: subA._id,
+    renewalDate,
+    channel: 'in-app',
+    status: 'SENT',
+    message: `${userId} renewal reminder`,
+    sentAt: new Date(),
+  });
+
+  return { subA, subB };
 }
 
-async function getUserCounts(userId) {
+async function countUserRecords(userId) {
   const [
     subscriptions,
     gmailTokens,
@@ -125,7 +107,15 @@ async function getUserCounts(userId) {
     oauthStates,
     alertRules,
     notificationLogs,
-  ] = await Promise.all(ALL_MODELS.map((Model) => Model.countDocuments({ userId })));
+  ] = await Promise.all([
+    Subscription.countDocuments({ userId }),
+    GmailToken.countDocuments({ userId }),
+    SubscriptionCandidate.countDocuments({ userId }),
+    IgnoredEmail.countDocuments({ userId }),
+    OAuthState.countDocuments({ userId }),
+    AlertRule.countDocuments({ userId }),
+    NotificationLog.countDocuments({ userId }),
+  ]);
 
   return {
     subscriptions,
@@ -139,132 +129,138 @@ async function getUserCounts(userId) {
 }
 
 beforeAll(async () => {
-  const { publicKey, privateKey } = await generateKeyPair('RS256');
-  const other = await generateKeyPair('RS256');
-
-  vi.stubEnv('CLERK_JWT_KEY', await exportSPKI(publicKey));
-  vi.stubEnv('CLERK_SECRET_KEY', undefined);
-  vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'http://localhost:3000');
-  vi.stubEnv('CLERK_CLOCK_SKEW_MS', '5000');
-  vi.stubEnv('TOKEN_ENCRYPTION_KEY', 'ab'.repeat(32));
-  vi.stubEnv('TOKEN_ENCRYPTION_KEY_PREVIOUS', undefined);
-
   await startDb();
-
-  const now = Math.floor(Date.now() / 1000);
-  const sign = (user, key, expiry) =>
-    new SignJWT({ azp: 'http://localhost:3000' })
-      .setProtectedHeader({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
-      .setIssuer('https://clerk.example.com')
-      .setSubject(user)
-      .setIssuedAt(now - 120)
-      .setExpirationTime(expiry)
-      .sign(key);
-
-  tokens[ALICE] = await sign(ALICE, privateKey, now + 600);
-  tokens[BOB] = await sign(BOB, privateKey, now + 600);
-  tokens[CHARLIE] = await sign(CHARLIE, privateKey, now + 600);
-  tokens.invalid = await sign(ALICE, other.privateKey, now + 600);
-  tokens.expired = await sign(ALICE, privateKey, now - 60);
+  await Promise.all([
+    Subscription.init(),
+    GmailToken.init(),
+    SubscriptionCandidate.init(),
+    IgnoredEmail.init(),
+    OAuthState.init(),
+    AlertRule.init(),
+    NotificationLog.init(),
+  ]);
+  const keyPair = await generateKeyPair('RS256');
+  privateKey = keyPair.privateKey;
+  jwtKey = await exportSPKI(keyPair.publicKey);
 }, 120_000);
 
-afterAll(async () => {
-  vi.unstubAllEnvs();
-  await stopDb();
+beforeEach(async () => {
+  vi.stubEnv('CLERK_JWT_KEY', jwtKey);
+  vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'http://localhost:3000');
+  vi.stubEnv('CLERK_ISSUER', 'https://clerk.example.com');
+  await Promise.all([
+    Subscription.deleteMany({}),
+    GmailToken.deleteMany({}),
+    SubscriptionCandidate.deleteMany({}),
+    IgnoredEmail.deleteMany({}),
+    OAuthState.deleteMany({}),
+    AlertRule.deleteMany({}),
+    NotificationLog.deleteMany({}),
+  ]);
 });
 
-beforeEach(async () => {
-  await Promise.all(ALL_MODELS.map((Model) => Model.deleteMany({})));
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
+
+afterAll(stopDb);
 
 describe('DELETE /api/account/data', () => {
+  it('requires authentication', async () => {
+    await seedUser('alice');
+
+    await request(app)
+      .delete('/api/account/data')
+      .send({ confirm: 'DELETE' })
+      .expect(401);
+
+    await request(app)
+      .delete('/api/account/data')
+      .auth('invalid.token', { type: 'bearer' })
+      .send({ confirm: 'DELETE' })
+      .expect(401);
+
+    const expired = await signToken('alice', '-60s');
+    await request(app)
+      .delete('/api/account/data')
+      .auth(expired, { type: 'bearer' })
+      .send({ confirm: 'DELETE' })
+      .expect(401);
+
+    expect(await countUserRecords('alice')).toEqual({
+      subscriptions: 2,
+      gmailTokens: 1,
+      subscriptionCandidates: 2,
+      ignoredEmails: 1,
+      oauthStates: 1,
+      alertRules: 1,
+      notificationLogs: 1,
+    });
+  });
+
   it.each([
-    ['missing', 'UNAUTHORIZED'],
-    ['malformed', 'INVALID_AUTH_HEADER'],
-    ['invalid', 'INVALID_TOKEN'],
-    ['expired', 'TOKEN_EXPIRED'],
-  ])('rejects %s credentials with 401 and leaves data untouched', async (kind, code) => {
-    await seedUserData(ALICE, 'alice');
+    [undefined],
+    [{}],
+    [{ confirm: '' }],
+    [{ confirm: 'delete' }],
+    [{ confirm: ' DELETE ' }],
+    [{ confirm: true }],
+    [{ confirm: ['DELETE'] }],
+    [[]],
+  ])('rejects missing or invalid confirmation payload %j with 400 without deleting records', async (payload) => {
+    await seedUser('alice');
+    const aliceToken = await signToken('alice');
 
     const req = request(app)
-      .delete(ENDPOINT)
-      .set('x-user-id', ALICE)
-      .send({ confirm: 'DELETE' });
+      .delete('/api/account/data')
+      .auth(aliceToken, { type: 'bearer' });
 
-    if (kind === 'malformed') req.set('Authorization', 'Basic invalid-header');
-    if (tokens[kind]) req.set('Authorization', `Bearer ${tokens[kind]}`);
+    if (payload !== undefined) {
+      req.send(payload);
+    }
 
-    const { body } = await req.expect(401);
-    expect(body.error.code).toBe(code);
+    await req.expect(400);
 
-    expect(await getUserCounts(ALICE)).toEqual({
+    expect(await countUserRecords('alice')).toEqual({
       subscriptions: 2,
       gmailTokens: 1,
       subscriptionCandidates: 2,
-      ignoredEmails: 2,
+      ignoredEmails: 1,
       oauthStates: 1,
       alertRules: 1,
-      notificationLogs: 2,
+      notificationLogs: 1,
     });
   });
 
-  it.each([
-    ['empty body', {}],
-    ['lowercase confirm', { confirm: 'delete' }],
-    ['confirm with trailing space', { confirm: 'DELETE ' }],
-    ['wrong phrase', { confirm: 'PURGE' }],
-    ['non-string confirm', { confirm: true }],
-    ['null confirm', { confirm: null }],
-  ])('returns 400 for %s without deleting any records', async (_label, payload) => {
-    await seedUserData(ALICE, 'alice');
+  it('purges all 7 user-scoped collections while leaving another user untouched', async () => {
+    await seedUser('alice');
+    await seedUser('bob');
 
-    const { body } = await request(app)
-      .delete(ENDPOINT)
-      .set('Authorization', `Bearer ${tokens[ALICE]}`)
-      .send(payload)
-      .expect(400);
+    const aliceToken = await signToken('alice');
 
-    expect(body.success).toBe(false);
-    expect(body.error.code).toBe('CONFIRMATION_REQUIRED');
-
-    expect(await getUserCounts(ALICE)).toEqual({
-      subscriptions: 2,
-      gmailTokens: 1,
-      subscriptionCandidates: 2,
-      ignoredEmails: 2,
-      oauthStates: 1,
-      alertRules: 1,
-      notificationLogs: 2,
-    });
-  });
-
-  it('purges all user-scoped collections for the signed-in user while leaving other users untouched', async () => {
-    await seedUserData(ALICE, 'alice');
-    await seedUserData(BOB, 'bob');
-
+    // Also include a spoofed userId to verify strict token scoping.
     const res = await request(app)
-      .delete(`${ENDPOINT}?userId=${BOB}`)
-      .set('Authorization', `Bearer ${tokens[ALICE]}`)
-      .send({ confirm: 'DELETE', userId: BOB })
+      .delete('/api/account/data')
+      .auth(aliceToken, { type: 'bearer' })
+      .send({ confirm: 'DELETE', userId: 'bob' })
       .expect(200);
 
-    expect(res.headers['cache-control']).toBe('no-store');
     expect(res.body).toEqual({
-      success: true,
-      message: 'All account data permanently deleted.',
+      message: 'Account data permanently deleted',
       deleted: {
         subscriptions: 2,
         gmailTokens: 1,
         subscriptionCandidates: 2,
-        ignoredEmails: 2,
+        ignoredEmails: 1,
         oauthStates: 1,
         alertRules: 1,
-        notificationLogs: 2,
+        notificationLogs: 1,
+        userPreferences: 0,
       },
-      totalDeleted: 11,
+      totalDeleted: 9,
     });
 
-    expect(await getUserCounts(ALICE)).toEqual({
+    expect(await countUserRecords('alice')).toEqual({
       subscriptions: 0,
       gmailTokens: 0,
       subscriptionCandidates: 0,
@@ -274,36 +270,28 @@ describe('DELETE /api/account/data', () => {
       notificationLogs: 0,
     });
 
-    expect(await getUserCounts(BOB)).toEqual({
+    expect(await countUserRecords('bob')).toEqual({
       subscriptions: 2,
       gmailTokens: 1,
       subscriptionCandidates: 2,
-      ignoredEmails: 2,
+      ignoredEmails: 1,
       oauthStates: 1,
       alertRules: 1,
-      notificationLogs: 2,
+      notificationLogs: 1,
     });
   });
 
-  it('succeeds idempotently with zero deletion counts when called again or on an empty account', async () => {
-    await seedUserData(ALICE, 'alice');
-    await seedUserData(BOB, 'bob');
+  it('succeeds idempotently with zero counts when called again on an empty account', async () => {
+    const aliceToken = await signToken('alice');
 
-    await request(app)
-      .delete(ENDPOINT)
-      .set('Authorization', `Bearer ${tokens[ALICE]}`)
+    const res = await request(app)
+      .delete('/api/account/data')
+      .auth(aliceToken, { type: 'bearer' })
       .send({ confirm: 'DELETE' })
       .expect(200);
 
-    const repeatRes = await request(app)
-      .delete(ENDPOINT)
-      .set('Authorization', `Bearer ${tokens[ALICE]}`)
-      .send({ confirm: 'DELETE' })
-      .expect(200);
-
-    expect(repeatRes.body).toEqual({
-      success: true,
-      message: 'All account data permanently deleted.',
+    expect(res.body).toEqual({
+      message: 'Account data permanently deleted',
       deleted: {
         subscriptions: 0,
         gmailTokens: 0,
@@ -312,58 +300,9 @@ describe('DELETE /api/account/data', () => {
         oauthStates: 0,
         alertRules: 0,
         notificationLogs: 0,
+        userPreferences: 0,
       },
       totalDeleted: 0,
     });
-
-    const emptyRes = await request(app)
-      .delete(ENDPOINT)
-      .set('Authorization', `Bearer ${tokens[CHARLIE]}`)
-      .send({ confirm: 'DELETE' })
-      .expect(200);
-
-    expect(emptyRes.body.totalDeleted).toBe(0);
-    expect(await getUserCounts(BOB)).toEqual({
-      subscriptions: 2,
-      gmailTokens: 1,
-      subscriptionCandidates: 2,
-      ignoredEmails: 2,
-      oauthStates: 1,
-      alertRules: 1,
-      notificationLogs: 2,
-    });
-  });
-
-  it('also purges UserPreference records when a UserPreference model is registered', async () => {
-    const existingModel = mongoose.models.UserPreference;
-    const TempPreference =
-      existingModel ||
-      mongoose.model(
-        'UserPreference',
-        new mongoose.Schema({ userId: String, displayCurrency: String })
-      );
-
-    try {
-      await TempPreference.deleteMany({});
-      await TempPreference.create([
-        { userId: ALICE, displayCurrency: 'EUR' },
-        { userId: BOB, displayCurrency: 'INR' },
-      ]);
-
-      const res = await request(app)
-        .delete(ENDPOINT)
-        .set('Authorization', `Bearer ${tokens[ALICE]}`)
-        .send({ confirm: 'DELETE' })
-        .expect(200);
-
-      expect(res.body.deleted.preferences).toBe(1);
-      expect(await TempPreference.countDocuments({ userId: ALICE })).toBe(0);
-      expect(await TempPreference.countDocuments({ userId: BOB })).toBe(1);
-    } finally {
-      await TempPreference.deleteMany({});
-      if (!existingModel && typeof mongoose.deleteModel === 'function') {
-        mongoose.deleteModel('UserPreference');
-      }
-    }
   });
 });

@@ -7,7 +7,7 @@ import { OAuthState } from '../models/OAuthState.js';
 import { Subscription } from '../models/Subscription.js';
 import { SubscriptionCandidate } from '../models/SubscriptionCandidate.js';
 
-const CONFIRM_PHRASE = 'DELETE';
+export const ACCOUNT_DELETE_CONFIRMATION = 'DELETE';
 
 const USER_SCOPED_MODELS = [
   ['subscriptions', Subscription],
@@ -19,63 +19,46 @@ const USER_SCOPED_MODELS = [
   ['notificationLogs', NotificationLog],
 ];
 
-function hasValidConfirmation(body) {
-  return (
-    body !== null &&
-    typeof body === 'object' &&
-    !Array.isArray(body) &&
-    body.confirm === CONFIRM_PHRASE
-  );
-}
-
 /**
- * Permanently delete all SubSentry records belonging to the authenticated user.
+ * Permanently delete all SubSentry data belonging to the authenticated user.
  * DELETE /api/account/data
  */
-export const purgeAccountData = async (req, res, next) => {
+export const deleteAccountData = async (req, res, next) => {
   try {
     const userId = req.user?.id;
     if (!userId) {
-      return res.status(401).json({
-        success: false,
-        message: 'Authentication required.',
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Authentication required.',
-        },
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({
+        message: 'Explicit confirmation required. Send { "confirm": "DELETE" }.',
       });
     }
 
-    if (!hasValidConfirmation(req.body)) {
+    if (req.body.confirm !== ACCOUNT_DELETE_CONFIRMATION) {
       return res.status(400).json({
-        success: false,
-        message: `Confirmation payload { confirm: "${CONFIRM_PHRASE}" } is required.`,
-        error: {
-          code: 'CONFIRMATION_REQUIRED',
-          message: `Confirmation payload { confirm: "${CONFIRM_PHRASE}" } is required.`,
-        },
+        message: 'Explicit confirmation required. Send { "confirm": "DELETE" }.',
       });
     }
 
     const targets = [...USER_SCOPED_MODELS];
     if (mongoose.models.UserPreference) {
-      targets.push(['preferences', mongoose.models.UserPreference]);
+      targets.push(['userPreferences', mongoose.models.UserPreference]);
     }
 
-    const counts = await Promise.all(
+    const results = await Promise.all(
       targets.map(async ([key, Model]) => {
         const result = await Model.deleteMany({ userId });
         return [key, result?.deletedCount ?? 0];
       })
     );
 
-    const deleted = Object.fromEntries(counts);
-    const totalDeleted = Object.values(deleted).reduce((sum, count) => sum + count, 0);
+    const deleted = Object.fromEntries(results);
+    const totalDeleted = results.reduce((sum, [, count]) => sum + count, 0);
 
-    res.setHeader('Cache-Control', 'no-store');
     return res.status(200).json({
-      success: true,
-      message: 'All account data permanently deleted.',
+      message: 'Account data permanently deleted',
       deleted,
       totalDeleted,
     });

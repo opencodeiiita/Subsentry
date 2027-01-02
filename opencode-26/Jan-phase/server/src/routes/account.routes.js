@@ -1,10 +1,9 @@
 import { Router } from 'express';
-import { purgeAccountData } from '../controllers/account.controller.js';
 import requireAuth from '../middleware/requireAuth.js';
+import { deleteAccountData } from '../controllers/account.controller.js';
 
 const router = Router();
 
-router.use(requireAuth);
-router.delete('/data', purgeAccountData);
+router.delete('/data', requireAuth, deleteAccountData);
 
 export default router;

@@ -5,7 +5,6 @@ import { format } from 'date-fns';
 import { DayPicker } from 'react-day-picker';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { Button } from './button';
 import * as Popover from '@radix-ui/react-popover';
 
 interface DatePickerProps {

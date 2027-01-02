@@ -10,11 +10,11 @@ import {
   getCategoryColor,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
+import { useDisplayCurrency } from '@/lib/useDisplayCurrency';
 import { MotionConfig } from 'framer-motion';
 import { Activity, AlertTriangle, BarChart3, Coins, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import CurrencyNote from '../components/CurrencyNote';
 import DashboardLayout from '../components/DashboardLayout';
 
 const API_BASE_URL =
@@ -59,7 +59,7 @@ export default function AnalyticsPage() {
   const [byCurrency, setByCurrency] = useState<CurrencyBreakdown[]>([]);
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
   const [trendSeries, setTrendSeries] = useState<TrendPoint[]>([]);
-  const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const { displayCurrency, setDisplayCurrency, currencyReady, currencySaving, currencyError } = useDisplayCurrency();
   const [activeCurrency, setActiveCurrency] = useState('USD');
   const [rateTimestamp, setRateTimestamp] = useState<string | null>(null);
   const [isEstimated, setIsEstimated] = useState(false);
@@ -69,6 +69,7 @@ export default function AnalyticsPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!currencyReady) return;
     let cancelled = false;
 
     const fetchAnalytics = async () => {
@@ -114,7 +115,7 @@ export default function AnalyticsPage() {
     return () => {
       cancelled = true;
     };
-  }, [getToken, displayCurrency]);
+  }, [getToken, displayCurrency, currencyReady]);
 
   const maxTrend = Math.max(0, ...trendSeries.map((point) => point.amount));
   const hasTrend = trendSeries.length > 0 && (categories.length > 0 || maxTrend > 0);
@@ -136,18 +137,23 @@ export default function AnalyticsPage() {
           )}
         </div>
 
-        <select
-          aria-label="Display currency"
-          value={displayCurrency}
-          onChange={(e) => setDisplayCurrency(e.target.value)}
-          className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
-        >
-          {CURRENCY_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-col items-end gap-1">
+          <select
+            aria-label="Display currency"
+            value={displayCurrency}
+            onChange={(e) => void setDisplayCurrency(e.target.value)}
+            disabled={!currencyReady || currencySaving}
+            className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {CURRENCY_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          {currencySaving && <span role="status" className="text-xs text-gray-400">Saving currency…</span>}
+          {currencyError && <span role="alert" className="text-xs text-amber-300">{currencyError}</span>}
+        </div>
       </div>
 
       {unsupportedCurrencies.length > 0 && (
