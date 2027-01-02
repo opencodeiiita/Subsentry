@@ -1,6 +1,8 @@
 'use client';
 
 import { useAuth } from '@clerk/nextjs';
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
+import { AlertTriangle, Loader2, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import CandidateReviewList from '../../components/gmail/CandidateReviewList';
@@ -125,6 +127,15 @@ function SettingsContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>('status');
   const [alertsBusy, setAlertsBusy] = useState<string | null>('rules');
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState('');
+  const [deletingAccountData, setDeletingAccountData] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteResult, setDeleteResult] = useState<{
+    message: string;
+    totalDeleted: number;
+    deleted: Record<string, number>;
+  } | null>(null);
 
   const requireReconnect = useCallback(() => {
     setTokenWarning(true);
@@ -627,6 +638,75 @@ function SettingsContent() {
     }
   };
 
+  const handleDeleteAccountData = async () => {
+    if (deleteConfirmation !== 'DELETE' || deletingAccountData) return;
+    setDeletingAccountData(true);
+    setDeleteError(null);
+    setDeleteResult(null);
+
+    try {
+      const token = await getToken?.();
+      if (!token) {
+        throw new Error('Authentication required. Please sign in again.');
+      }
+
+      const res = await fetch(`${API_BASE_URL}/api/account/data`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ confirm: 'DELETE' }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.message || data?.error || 'Failed to delete account data');
+      }
+
+      // Reset local Gmail, sync, candidate, and alert state immediately.
+      setTokenWarning(false);
+      setError(null);
+      setStatus({ connected: false, needsReconnect: false });
+      setEmails([]);
+      setVerifiedEmails([]);
+      setParsedCount(null);
+      setSaveResult(null);
+      setSyncProgress({
+        daysBack: 30,
+        pagesScanned: 0,
+        scannedCount: 0,
+        newCandidatesCount: 0,
+        skippedDuplicatesCount: 0,
+        totalEstimate: 0,
+        nextPageToken: null,
+        hasStarted: false,
+        completed: false,
+        pausedForRetry: false,
+      });
+      if (userId) {
+        clearSyncProgress(userId);
+      }
+      setAlertRules({ daysBefore: 3, channels: ['email'], enabled: true, isDefault: true });
+      setUpcomingAlerts([]);
+      setAlertsMessage(null);
+      setCandidateRefresh((value) => value + 1);
+
+      setDeleteResult({
+        message: data?.message || 'Account data permanently deleted',
+        totalDeleted: Number(data?.totalDeleted ?? 0),
+        deleted: data?.deleted && typeof data.deleted === 'object' ? data.deleted : {},
+      });
+      setDeleteConfirmation('');
+      setDeleteDialogOpen(false);
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Failed to delete account data'
+      );
+    } finally {
+      setDeletingAccountData(false);
+    }
+  };
+
   const gmailNotice: GmailNotice | undefined = tokenWarning
     ? {
         message: 'Your Gmail access has expired or was revoked. Reconnect Gmail to keep scanning.',
@@ -1052,6 +1132,133 @@ function SettingsContent() {
             </div>
           </div>
         )}
+
+        <div className="rounded-2xl border border-red-500/30 bg-red-950/10 p-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="max-w-2xl">
+              <div className="flex items-center gap-2 text-red-400">
+                <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <h2 className="text-lg font-semibold">Danger Zone</h2>
+              </div>
+              <p className="mt-1 text-sm text-gray-300">
+                Permanently delete all of your SubSentry data, including subscriptions, Gmail
+                connection tokens, OAuth states, review candidates, ignored emails, alert rules,
+                and notification history. This action cannot be undone.
+              </p>
+            </div>
+
+            <AlertDialog.Root
+              open={deleteDialogOpen}
+              onOpenChange={(open) => {
+                if (deletingAccountData) return;
+                setDeleteDialogOpen(open);
+                if (!open) {
+                  setDeleteConfirmation('');
+                  setDeleteError(null);
+                }
+              }}
+            >
+              <AlertDialog.Trigger asChild>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/15 px-4 py-2 text-sm font-semibold text-red-200 transition-colors hover:bg-red-500/25 disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  Delete all account data
+                </button>
+              </AlertDialog.Trigger>
+
+              <AlertDialog.Portal>
+                <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm" />
+                <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-red-500/30 bg-[#0d1117] p-6 shadow-2xl">
+                  <AlertDialog.Title className="flex items-center gap-2 text-lg font-semibold text-white">
+                    <AlertTriangle className="h-5 w-5 text-red-400" aria-hidden="true" />
+                    Confirm permanent deletion
+                  </AlertDialog.Title>
+                  <AlertDialog.Description className="mt-2 text-sm text-gray-300">
+                    This will permanently erase all your SubSentry records across subscriptions,
+                    Gmail tokens, candidates, ignored emails, OAuth states, alert rules, and
+                    notification logs. Type <strong className="text-white">DELETE</strong> below to
+                    confirm.
+                  </AlertDialog.Description>
+
+                  <div className="mt-4">
+                    <label
+                      htmlFor="delete-account-confirm"
+                      className="block text-xs font-medium text-gray-400"
+                    >
+                      Confirmation phrase
+                    </label>
+                    <input
+                      id="delete-account-confirm"
+                      type="text"
+                      value={deleteConfirmation}
+                      onChange={(e) => setDeleteConfirmation(e.target.value)}
+                      placeholder="DELETE"
+                      autoComplete="off"
+                      disabled={deletingAccountData}
+                      className="mt-1.5 w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white outline-none focus:border-red-400"
+                    />
+                  </div>
+
+                  {deleteError && (
+                    <div
+                      role="alert"
+                      className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+                    >
+                      {deleteError}
+                    </div>
+                  )}
+
+                  <div className="mt-5 flex items-center justify-end gap-2">
+                    <AlertDialog.Cancel asChild>
+                      <button
+                        type="button"
+                        disabled={deletingAccountData}
+                        className="rounded-lg border border-white/15 px-4 py-2 text-sm text-gray-300 transition-colors hover:bg-white/5 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    </AlertDialog.Cancel>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteAccountData()}
+                      disabled={deleteConfirmation !== 'DELETE' || deletingAccountData}
+                      className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {deletingAccountData && (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      )}
+                      {deletingAccountData ? 'Deleting...' : 'Permanently delete'}
+                    </button>
+                  </div>
+                </AlertDialog.Content>
+              </AlertDialog.Portal>
+            </AlertDialog.Root>
+          </div>
+
+          {deleteResult && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-4 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+            >
+              <p className="font-medium">
+                {deleteResult.message} ({deleteResult.totalDeleted}{' '}
+                {deleteResult.totalDeleted === 1 ? 'record' : 'records'} removed).
+              </p>
+              <p className="mt-1 text-xs text-emerald-200/80">
+                Subscriptions: {deleteResult.deleted.subscriptions ?? 0} · Gmail tokens:{' '}
+                {deleteResult.deleted.gmailTokens ?? 0} · Candidates:{' '}
+                {deleteResult.deleted.subscriptionCandidates ?? 0} · Ignored emails:{' '}
+                {deleteResult.deleted.ignoredEmails ?? 0} · OAuth states:{' '}
+                {deleteResult.deleted.oauthStates ?? 0} · Alert rules:{' '}
+                {deleteResult.deleted.alertRules ?? 0} · Notifications:{' '}
+                {deleteResult.deleted.notificationLogs ?? 0}
+              </p>
+            </div>
+          )}
+        </div>
       </div>
     </DashboardLayout>
   );
