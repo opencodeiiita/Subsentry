@@ -16,6 +16,9 @@ This project exists because of your time, effort, and curiosity.
 | <img src="https://github.com/KeerthanadeviBaskaran.png?size=80" width="48" alt="KeerthanadeviBaskaran avatar"> | **Keerthanadevi Baskaran** | 3rd year B.Tech AI and Data Science student interested in Python, Data Science, AI/ML, and open-source development. | [@KeerthanadeviBaskaran](https://github.com/KeerthanadeviBaskaran) |
 | <img src="https://github.com/ankush850.png?size=80" width="48" alt="ankush850 avatar"> | **Ankush Singh Rawat** | Looking to gain new experience in open source. | [@ankush850](https://github.com/ankush850) |
 | <img src="https://github.com/SK-boolean.png?size=80" width="48" alt="SK-boolean avatar"> | **Subham Kundu** | Second-year B.Tech CSE student at TMSL exploring software development and contributing to OpenCode'26.| [@SK-boolean](https://github.com/SK-boolean) |
+| <img src="https://github.com/EshaanSriSai.png?size=80" width="48" alt="EshaanSriSai avatar"> | **Sunkara Eshaan Sri Sai** | Web developer and open-source contributor exploring HTML, CSS, JavaScript, and building real-world projects. | [@EshaanSriSai](https://github.com/EshaanSriSai) |
+| <img src="https://github.com/smukherjee-07.png?size=80" width="48" alt="smukherjee-07 avatar"> | **Soumallaya Mukherjee** | Sophomore in CSE specializing in AI and ML at VIT Bhopal University. Building practical projects with Python, data structures, and algorithms. | [@smukherjee-07](https://github.com/smukherjee-07) |
+| <img src="https://github.com/Ohyesabhi28.png?size=80" width="48" alt="Ohyesabhi28 avatar"> | **Abhinav Nair** | B.Tech AI student at Amrita Vishwa Vidyapeetham, contributing to OpenCode'26. | [@Ohyesabhi28](https://github.com/Ohyesabhi28) |
 ---
 
 ## ➕ How to add yourself (append at the end)
@@ -165,7 +168,7 @@ Copy-paste this row at the **end of the table** and fill your details:
 | <img src="https://github.com/sumitjp07.png?size=80" width="48" alt="sumitjp07 avatar"> | **Sumit Patil** | B.Tech student and full-stack dev contributing to OpenCode'26. | [@sumitjp07](https://github.com/sumitjp07) |
 | <img src="https://github.com/gkm563.png?size=80" width="48" alt="gkm563 avatar"> | **Gautam Kumar Maurya** | Third-year B.Tech CSE student at UIT Prayagraj, MediaWiki contributor and WikiClub Tech UIT Envoy exploring open-source full-stack systems. | [@gkm563](https://github.com/gkm563) |
 | <img src="https://github.com/neerpatel2255.png?size=80" width="48" alt="neerpatel2255 avatar"> | **Neer Patel** | Second-year CSE (AI & ML) student at VIT Chennai interested in full-stack development and open source. | [@neerpatel2255](https://github.com/neerpatel2255) |
-| <img src="https://github.com/Ohyesabhi28.png?size=80" width="48" alt="Ohyesabhi28 avatar"> | **Abhinav Nair** | B.Tech AI student at Amrita Vishwa Vidyapeetham, contributing to OpenCode'26. | [@Ohyesabhi28](https://github.com/Ohyesabhi28) |
+| <img src="https://github.com/Aathi-27.png?size=80" width="48" alt="Aathi-27 avatar"> | **Aathithya Arasu S** | B.Tech IT student at IIIT Allahabad interested in AI/ML, backend systems and open source. | [@Aathi-27](https://github.com/Aathi-27) |
 ---
 
 ## 🧩 Notes
