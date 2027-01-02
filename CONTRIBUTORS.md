@@ -17,6 +17,7 @@ This project exists because of your time, effort, and curiosity.
 | <img src="https://github.com/ankush850.png?size=80" width="48" alt="ankush850 avatar"> | **Ankush Singh Rawat** | Looking to gain new experience in open source. | [@ankush850](https://github.com/ankush850) |
 | <img src="https://github.com/SK-boolean.png?size=80" width="48" alt="SK-boolean avatar"> | **Subham Kundu** | Second-year B.Tech CSE student at TMSL exploring software development and contributing to OpenCode'26.| [@SK-boolean](https://github.com/SK-boolean) |
 | <img src="https://github.com/EshaanSriSai.png?size=80" width="48" alt="EshaanSriSai avatar"> | **Sunkara Eshaan Sri Sai** | Web developer and open-source contributor exploring HTML, CSS, JavaScript, and building real-world projects. | [@EshaanSriSai](https://github.com/EshaanSriSai) |
+| <img src="https://github.com/smukherjee-07.png?size=80" width="48" alt="smukherjee-07 avatar"> | **Soumallaya Mukherjee** | Sophomore in CSE specializing in AI and ML at VIT Bhopal University. Building practical projects with Python, data structures, and algorithms. | [@smukherjee-07](https://github.com/smukherjee-07) |
 ---
 
 ## ➕ How to add yourself (append at the end)
