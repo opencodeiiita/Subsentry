@@ -2,11 +2,7 @@
 
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  getUserPreferences,
-  Subscription,
-  updateUserPreferences,
-} from '@/lib/api';
+import { Subscription } from '@/lib/api';
 import { getServiceColors, getServiceIcon } from '@/lib/service-icons';
 import {
   cn,
@@ -21,6 +17,7 @@ import {
   isUrgentRenewal,
 } from '@/lib/utils';
 import { useAuth } from '@clerk/nextjs';
+import { useDisplayCurrency } from '@/lib/useDisplayCurrency';
 import {
   AlertTriangle,
   ArrowRight,
@@ -49,9 +46,7 @@ export default function Dashboard() {
   const { getToken } = useAuth();
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [displayCurrency, setDisplayCurrency] = useState('USD');
-  const [prefsLoaded, setPrefsLoaded] = useState(false);
-  const [preferenceError, setPreferenceError] = useState<string | null>(null);
+  const { displayCurrency, setDisplayCurrency, currencyReady, currencySaving, currencyError } = useDisplayCurrency();
   const [analytics, setAnalytics] = useState<{
     monthlySpend?: number;
     yearlySpend?: number;
@@ -67,33 +62,7 @@ export default function Dashboard() {
   const [fxRates, setFxRates] = useState<Record<string, number>>(DEFAULT_FX_RATES);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const loadPreferences = async () => {
-      try {
-        const token = await getToken?.();
-        if (!token || cancelled) return;
-        const prefs = await getUserPreferences(token);
-        if (!cancelled && prefs.displayCurrency) {
-          setDisplayCurrency(prefs.displayCurrency);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.error('Failed to load currency preference', err);
-        }
-      } finally {
-        if (!cancelled) setPrefsLoaded(true);
-      }
-    };
-
-    loadPreferences();
-    return () => {
-      cancelled = true;
-    };
-  }, [getToken]);
-
-  useEffect(() => {
-    if (!prefsLoaded) return;
+    if (!currencyReady) return;
     let cancelled = false;
 
     const fetchData = async () => {
@@ -162,24 +131,7 @@ export default function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [getToken, displayCurrency, prefsLoaded]);
-
-  const handleCurrencyChange = async (nextCurrency: string) => {
-    const previousCurrency = displayCurrency;
-    setDisplayCurrency(nextCurrency);
-    setPreferenceError(null);
-
-    try {
-      const token = await getToken?.();
-      if (!token) return;
-      const saved = await updateUserPreferences(token, nextCurrency);
-      setDisplayCurrency(saved.displayCurrency);
-    } catch (err) {
-      console.error('Failed to save currency preference', err);
-      setDisplayCurrency(previousCurrency);
-      setPreferenceError('Could not save display currency preference. Reverted.');
-    }
-  };
+  }, [getToken, displayCurrency, currencyReady]);
 
   const urgentRenewals = subscriptions.filter(
     (s) => s.status === 'active' && isUrgentRenewal(s.renewalDate)
@@ -196,7 +148,7 @@ export default function Dashboard() {
 
   const activeCurrency = analytics?.displayCurrency || displayCurrency;
 
-  if (isLoading) {
+  if (isLoading || !currencyReady) {
     return (
       <DashboardLayout
         title="Dashboard"
@@ -305,27 +257,24 @@ export default function Dashboard() {
           )}
         </div>
 
-        <select
-          aria-label="Display currency"
-          value={displayCurrency}
-          onChange={(e) => void handleCurrencyChange(e.target.value)}
-          className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors"
-        >
-          {CURRENCY_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      {preferenceError && (
-        <div
-          role="alert"
-          className="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
-        >
-          {preferenceError}
+        <div className="flex flex-col items-end gap-1">
+          <select
+            aria-label="Display currency"
+            value={displayCurrency}
+            onChange={(e) => void setDisplayCurrency(e.target.value)}
+            disabled={!currencyReady || currencySaving}
+            className="appearance-none px-3 py-2 text-sm rounded-lg border border-[#2a2a2a] bg-[#0f0f0f] text-gray-300 outline-none cursor-pointer hover:border-[#3a3a3a] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {CURRENCY_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          {currencySaving && <span role="status" className="text-xs text-gray-400">Saving currency…</span>}
+          {currencyError && <span role="alert" className="text-xs text-amber-300">{currencyError}</span>}
         </div>
-      )}
+      </div>
       {unsupportedCurrencies.length > 0 && (
         <div
           role="alert"

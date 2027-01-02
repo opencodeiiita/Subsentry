@@ -75,7 +75,8 @@ export interface AnalyticsOverview {
     name: string;
     amount: number;
     currency: string;
-    billingCycle: string;
+    billingCycle?: string;
+    reason?: string;
   }[];
 }
 
@@ -91,7 +92,14 @@ export async function getAnalyticsOverview(
   if (!response.ok || !data) {
     throw new Error(data?.message || 'Failed to fetch analytics');
   }
-  return data;
+  // The analytics API currently calls excluded rows flaggedItems. Normalize it
+  // at the API boundary for CurrencyNote so subscription exports are reachable.
+  return {
+    ...data,
+    unconverted: Array.isArray(data.unconverted)
+      ? data.unconverted
+      : Array.isArray(data.flaggedItems) ? data.flaggedItems : [],
+  };
 }
 
 export async function getSubscriptions(token: string): Promise<SubscriptionResponse> {
@@ -185,72 +193,50 @@ export async function deleteSubscription(
 
 export interface UserPreferences {
   displayCurrency: string;
-  isDefault: boolean;
-  updatedAt?: string;
 }
 
-export async function getUserPreferences(token: string): Promise<UserPreferences> {
+export async function getPreferences(token: string): Promise<UserPreferences> {
   const response = await fetch(`${API_BASE_URL}/api/preferences`, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
   });
   const data = await response.json().catch(() => null);
-  if (!response.ok || typeof data?.displayCurrency !== 'string') {
-    throw new Error(data?.message || 'Failed to load preferences');
+  if (!response.ok || !data) {
+    throw toApiError(response, data, 'Could not load display currency');
   }
   return data;
 }
 
-export async function updateUserPreferences(
+export async function updatePreferences(
   token: string,
-  displayCurrency: string
+  displayCurrency: string,
 ): Promise<UserPreferences> {
   const response = await fetch(`${API_BASE_URL}/api/preferences`, {
     method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ displayCurrency }),
   });
   const data = await response.json().catch(() => null);
-  if (!response.ok || typeof data?.displayCurrency !== 'string') {
-    throw new Error(data?.message || 'Failed to save preferences');
+  if (!response.ok || !data) {
+    throw toApiError(response, data, 'Could not save display currency');
   }
   return data;
 }
 
-function parseExportFilename(disposition: string | null, format: 'csv' | 'json'): string {
-  if (disposition) {
-    const match = disposition.match(/filename="?([^";\r\n]+)"?/i);
-    if (match?.[1]) {
-      const cleaned = match[1].replace(/[\\/:*?"<>|]/g, '').trim();
-      if (cleaned) return cleaned;
-    }
-  }
-  return `subsentry-subscriptions.${format}`;
-}
+export type SubscriptionExportFormat = 'csv' | 'json';
 
-export async function exportSubscriptions(
+export async function getSubscriptionsExport(
   token: string,
-  format: 'csv' | 'json'
-): Promise<{ blob: Blob; filename: string }> {
+  format: SubscriptionExportFormat,
+): Promise<Blob> {
   const params = new URLSearchParams({ format });
   const response = await fetch(`${API_BASE_URL}/api/subscriptions/export?${params}`, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
   });
-
   if (!response.ok) {
     const data = await response.json().catch(() => null);
-    throw new Error(data?.message || 'Failed to export subscriptions');
+    throw toApiError(response, data, 'Could not export subscriptions');
   }
-
-  const blob = await response.blob();
-  const filename = parseExportFilename(response.headers.get('Content-Disposition'), format);
-  return { blob, filename };
+  return response.blob();
 }

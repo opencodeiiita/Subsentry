@@ -1,85 +1,46 @@
-import { UserPreference } from '../models/UserPreference.js';
-import {
-  DEFAULT_DISPLAY_CURRENCY,
-  STATIC_USD_RATES,
-  isSupportedCurrency,
-} from '../services/currencyConverter.js';
+import { UserPreference, DISPLAY_CURRENCIES } from '../models/UserPreference.js';
+import { DEFAULT_CURRENCY } from '../constants/subscription.constants.js';
 
-/**
- * Get persisted preferences for the authenticated user.
- * GET /api/preferences
- */
-export const getPreferences = async (req, res, next) => {
+function preferenceResponse(res, preference) {
+  res.set('Cache-Control', 'no-store');
+  return res.json({
+    displayCurrency: preference?.displayCurrency ?? DEFAULT_CURRENCY,
+  });
+}
+
+export async function getPreferences(req, res, next) {
   try {
-    const userId = req.user?.id;
-    if (!userId) {
-      return res.status(401).json({ message: 'Unauthorized' });
-    }
-
-    const preference = await UserPreference.findOne({ userId }).lean();
-    if (!preference) {
-      return res.status(200).json({
-        displayCurrency: DEFAULT_DISPLAY_CURRENCY,
-        isDefault: true,
-      });
-    }
-
-    const currency = isSupportedCurrency(preference.displayCurrency, STATIC_USD_RATES)
-      ? preference.displayCurrency
-      : DEFAULT_DISPLAY_CURRENCY;
-
-    return res.status(200).json({
-      displayCurrency: currency,
-      isDefault: false,
-      updatedAt: preference.updatedAt,
-    });
+    const preference = await UserPreference.findOne({ userId: req.user.id }).lean();
+    return preferenceResponse(res, preference);
   } catch (error) {
     return next(error);
   }
-};
+}
 
-/**
- * Persist display currency preference for the authenticated user.
- * PATCH /api/preferences
- */
-export const updatePreferences = async (req, res, next) => {
+export async function updatePreferences(req, res, next) {
+  const { body } = req;
+  if (!body || Array.isArray(body) || Object.keys(body).length !== 1 ||
+      !DISPLAY_CURRENCIES.includes(body.displayCurrency)) {
+    return res.status(400).json({ message: 'Provide one supported displayCurrency code.' });
+  }
   try {
-    const userId = req.user?.id;
-    if (!userId) {
-      return res.status(401).json({ message: 'Unauthorized' });
+    const update = { $set: { displayCurrency: body.displayCurrency } };
+    const owner = { userId: req.user.id };
+    let preference;
+    try {
+      preference = await UserPreference.findOneAndUpdate(owner, update, {
+        upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true,
+      }).lean();
+    } catch (error) {
+      // Two first-time saves can race on the unique owner index. Retry as an update.
+      if (error?.code !== 11000) throw error;
+      preference = await UserPreference.findOneAndUpdate(owner, update, {
+        new: true, runValidators: true,
+      }).lean();
+      if (!preference) throw error;
     }
-
-    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
-      return res.status(400).json({ message: 'Request body must be a JSON object' });
-    }
-
-    const { displayCurrency } = req.body;
-    if (typeof displayCurrency !== 'string' || !displayCurrency.trim()) {
-      return res.status(400).json({
-        message: 'displayCurrency is required and must be a supported ISO currency code',
-      });
-    }
-
-    const normalized = displayCurrency.trim().toUpperCase();
-    if (!isSupportedCurrency(normalized, STATIC_USD_RATES)) {
-      return res.status(400).json({
-        message: `Unsupported displayCurrency: ${normalized}`,
-        supportedCurrencies: Object.keys(STATIC_USD_RATES),
-      });
-    }
-
-    const preference = await UserPreference.findOneAndUpdate(
-      { userId },
-      { $set: { displayCurrency: normalized } },
-      { upsert: true, new: true, runValidators: true }
-    ).lean();
-
-    return res.status(200).json({
-      displayCurrency: preference.displayCurrency,
-      isDefault: false,
-      updatedAt: preference.updatedAt,
-    });
+    return preferenceResponse(res, preference);
   } catch (error) {
     return next(error);
   }
-};
+}

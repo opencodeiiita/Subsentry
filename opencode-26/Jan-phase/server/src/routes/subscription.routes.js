@@ -3,9 +3,9 @@ import requireAuth from '../middleware/requireAuth.js';
 import {
   createSubscription,
   getUserSubscriptions,
-  exportSubscriptions,
   updateSubscription,
   deleteSubscription,
+  exportSubscriptions,
 } from '../controllers/subscription.controller.js';
 
 const router = Router();
