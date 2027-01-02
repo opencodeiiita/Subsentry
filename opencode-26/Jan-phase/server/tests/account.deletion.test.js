@@ -255,6 +255,7 @@ describe('DELETE /api/account/data', () => {
         oauthStates: 1,
         alertRules: 1,
         notificationLogs: 1,
+        userPreferences: 0,
       },
       totalDeleted: 9,
     });
@@ -299,6 +300,7 @@ describe('DELETE /api/account/data', () => {
         oauthStates: 0,
         alertRules: 0,
         notificationLogs: 0,
+        userPreferences: 0,
       },
       totalDeleted: 0,
     });
